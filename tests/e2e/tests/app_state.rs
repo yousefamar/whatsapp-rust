@@ -41,7 +41,10 @@ async fn test_push_name_survives_reconnect() -> anyhow::Result<()> {
     client.wait_for_app_state_sync().await?;
 
     let name = "ReconnectTest";
-    client.client.profile().set_push_name(name).await?;
+    assert!(matches!(
+        client.client.profile().set_push_name(name).await?,
+        whatsapp_rust::PushNameOutcome::Synced
+    ));
     assert_eq!(client.client.push_name(), name);
     info!("Push name set to '{name}'");
 
@@ -144,9 +147,10 @@ async fn test_cross_collection_mutations() -> anyhow::Result<()> {
     info!("Mute (regular_high) succeeded");
 
     // Star requires a message ID — send a message first
-    let msg = wa::Message {
-        conversation: Some("Cross-collection test".to_string()),
-        ..Default::default()
+    let msg = {
+        let mut proto_contract_fixture = wa::Message::default();
+        proto_contract_fixture.conversation = Some("Cross-collection test".to_string());
+        proto_contract_fixture
     };
     let msg_id = client_a
         .client
@@ -157,7 +161,12 @@ async fn test_cross_collection_mutations() -> anyhow::Result<()> {
     client_a
         .client
         .chat_actions()
-        .star_message(&jid_b, None, &msg_id, true)
+        .star_message(&whatsapp_rust::MessageRef::new(
+            &jid_b,
+            msg_id.clone(),
+            None,
+            true,
+        )?)
         .await?;
     info!("Star (regular_high) succeeded");
 
@@ -180,15 +189,15 @@ async fn test_star_received_message() -> anyhow::Result<()> {
     let client_a = TestClient::connect("e2e_as_star_recv_a").await?;
     let mut client_b = TestClient::connect("e2e_as_star_recv_b").await?;
 
-    let jid_a = client_a.client.pn().expect("A should have JID").to_non_ad();
     let jid_b = client_b.client.pn().expect("B should have JID").to_non_ad();
 
     client_b.wait_for_app_state_sync().await?;
 
     // A sends a message to B
-    let msg = wa::Message {
-        conversation: Some("Star me from the other side!".to_string()),
-        ..Default::default()
+    let msg = {
+        let mut proto_contract_fixture = wa::Message::default();
+        proto_contract_fixture.conversation = Some("Star me from the other side!".to_string());
+        proto_contract_fixture
     };
     client_a.client.send_message(jid_b.clone(), msg).await?;
     info!("Client A sent message to B");
@@ -201,22 +210,14 @@ async fn test_star_received_message() -> anyhow::Result<()> {
         })
         .await?;
 
-    let msg_id = if let Some(m) = event
+    let received = event
         .messages()
         .find(|m| m.message.conversation.as_deref() == Some("Star me from the other side!"))
-    {
-        m.info.id.clone()
-    } else {
-        panic!("Expected Message event");
-    };
-    info!("Client B received message with id: {msg_id}");
-
-    // B stars the message (from_me=false — B received it, didn't send it)
-    client_b
-        .client
-        .chat_actions()
-        .star_message(&jid_a, None, &msg_id, false)
-        .await?;
+        .expect("Expected Message event");
+    let target = whatsapp_rust::MessageRef::from_info(&received.info)?;
+    assert!(!target.from_me(), "B must star an incoming message from A");
+    let msg_id = target.id();
+    client_b.client.chat_actions().star_message(&target).await?;
     info!("Client B starred received message {msg_id} (from_me=false)");
 
     client_a.disconnect().await;
@@ -262,7 +263,10 @@ async fn test_multi_device_app_state_sync() -> anyhow::Result<()> {
     // Use a unique push name each run so the test is idempotent even if the
     // mock server persists push_name state across sessions (like the real server).
     let new_name = format!("MultiDev_{}", wacore::time::now_millis());
-    client_a1.client.profile().set_push_name(&new_name).await?;
+    assert!(matches!(
+        client_a1.client.profile().set_push_name(&new_name).await?,
+        whatsapp_rust::PushNameOutcome::Synced
+    ));
     info!("A1 set push name to '{new_name}'");
 
     // A2 should receive SelfPushNameUpdated via ib dirty → re-sync → critical_block patch
@@ -347,11 +351,14 @@ async fn test_missing_key_request_rebuilds_primary_session() -> anyhow::Result<(
             .attr("to", requester_lid.to_string()),
     );
     let updated_name = e2e_tests::unique_push_name("key_recovery_update");
-    client_b
-        .client
-        .profile()
-        .set_push_name(&updated_name)
-        .await?;
+    assert!(matches!(
+        client_b
+            .client
+            .profile()
+            .set_push_name(&updated_name)
+            .await?,
+        whatsapp_rust::PushNameOutcome::Synced
+    ));
 
     tokio::time::timeout(tokio::time::Duration::from_secs(10), primary_request)
         .await

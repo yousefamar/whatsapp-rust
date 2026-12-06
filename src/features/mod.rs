@@ -9,23 +9,33 @@ mod chatstate;
 mod comments;
 mod community;
 mod contacts;
+mod creation;
 mod events;
+pub(crate) mod favorites;
+mod group_history;
 mod groups;
-pub(crate) use groups::GroupMetadataRegistry;
+pub(crate) use groups::{GroupMetadataRegistry, group_history_audience_is_current};
 pub(crate) mod labels;
 mod media_reupload;
 pub mod message_edit;
 mod mex;
+#[cfg(feature = "mobile-core")]
+mod mobile_api;
 pub(crate) mod newsletter;
+#[cfg(test)]
+mod picture_mutation_tests;
+mod pictures;
 mod polls;
 mod presence;
 mod profile;
 pub(crate) mod quick_replies;
 mod reaction;
 mod rotate_key;
+pub(crate) mod scheduled;
 mod signal;
 mod stanza;
 pub(crate) mod status;
+pub(crate) mod stickers;
 mod tctoken;
 
 pub use app_state_resync::{AppStateResyncMode, AppStateResyncReport};
@@ -49,67 +59,96 @@ pub use business::{
 };
 
 pub use chat_actions::{
-    AppStateError, ChatActions, SyncActionMessageRange, message_key, message_range,
+    AppStateError, ChatActions, ClearChatOptions, MediaDeletion, StarredMessages,
+    SyncActionMessageRange, message_range,
 };
 
 pub use community::{
-    Community, CommunityError, CommunitySubgroup, CreateCommunityOptions, CreateCommunityResult,
-    GroupType, LinkSubgroupsResult, UnlinkSubgroupsResult, group_type,
+    Community, CommunityConfigurationStep, CommunityError, CommunitySubgroup,
+    CreateCommunityOptions, CreateCommunityResult, CreateSubgroupOptions, LinkSubgroupOptions,
+    LinkSubgroupsResult, SubgroupFailure, SubgroupVisibility, UnlinkSubgroupsResult,
 };
 
-pub use chatstate::{ChatStateError, ChatStateType, Chatstate};
+pub use chatstate::{ChatActivity, ChatStateError, Chatstate};
 
 pub use comments::Comments;
+pub use scheduled::{
+    PreparedScheduledMessage, Scheduled, ScheduledAcknowledgement, ScheduledCryptoError,
+    ScheduledError, ScheduledMessage, ScheduledMessageMetadata, ScheduledRevealKey,
+    ScheduledSendResult, UnscheduledSendResult,
+};
 
 pub use contacts::{
-    ContactError, Contacts, IsOnWhatsAppResult, ProfilePicture, ProfilePictureLookup,
-    ProfilePictureLookupOptions, USERNAME_MAX_LENGTH, USERNAME_MIN_LENGTH, UserInfo,
+    ContactError, Contacts, IsOnWhatsAppResult, USERNAME_MAX_LENGTH, USERNAME_MIN_LENGTH, UserInfo,
     UsernameLookup, UsernameLookupError, UsernameLookupUser, UsyncSubprotocolError, VerifiedName,
 };
 
-pub use events::{EventCreationParams, EventResponseType, Events};
+pub use events::{CreatedEvent, EventCreationParams, EventRef, EventResponseType, Events};
+
+pub(crate) use group_history::group_history_bundle_fits_current_limits;
+pub use group_history::{GroupHistoryRetryToken, GroupHistoryShareOutcome, GroupHistorySkipReason};
 
 pub use groups::{
-    BatchGroupResult, CreateGroupResult, GroupAppealStatus, GroupCreateOptions, GroupDescription,
-    GroupEphemeralSettings, GroupError, GroupJoinError, GroupMessageReporter, GroupMetadata,
-    GroupParticipant, GroupParticipantDetails, GroupParticipantOptions, GroupPictureEntry,
-    GroupProfilePicture, GroupProfilePictureOutcome, GroupSubject, Groups, GrowthLockInfo,
-    InviteInfoError, JoinGroupResult, MemberAddMode, MemberLinkMode, MemberShareHistoryMode,
-    MembershipApprovalMode, MembershipRequest, ParticipantChangeResponse, ParticipantType,
-    PictureType, PreviousDescription, ReportedGroupMessage, ReportedGroupMessages,
+    CreateGroupResult, GroupAppealStatus, GroupCreateOptions, GroupDescription,
+    GroupEphemeralSettings, GroupError, GroupHierarchy, GroupHistoryAddResult, GroupJoinError,
+    GroupLookupResult, GroupMessageReporter, GroupMetadata, GroupMetadataResult, GroupOverview,
+    GroupOverviewResult, GroupParticipant, GroupParticipantDetails, GroupParticipantOptions,
+    GroupPictureEntry, GroupProfilePicture, GroupProfilePictureOutcome, GroupSubject, Groups,
+    GrowthLockInfo, HistorySharePreparation, InviteInfoError, JoinGroupResult, MemberAddMode,
+    MemberLinkMode, MemberShareHistoryMode, MembershipApprovalMode, MembershipRequest,
+    ParticipantChangeResponse, ParticipantType, PictureType, PreparedGroupHistoryShare,
+    PreviousDescription, ReportedGroupMessage, ReportedGroupMessages, SubgroupKind,
 };
 
-pub use labels::Labels;
+pub use labels::{ChatLabelChange, ChatLabelsRebuild, GuardedLabels, LabelWriteOutcome, Labels};
+pub use wacore::types::labels::{
+    ChatLabel, ChatLabelMembership, ChatLabelsSyncState, ChatLabelsView,
+};
 
+pub(crate) use media_reupload::MediaReuploadInFlight;
 pub use media_reupload::{
-    MediaRetryResult, MediaReupload, MediaReuploadError, MediaReuploadRequest,
+    MediaRetryResult, MediaReupload, MediaReuploadError, MediaReuploadPhase, MediaReuploadRequest,
 };
 
-pub use message_edit::{EncryptedEdit, MessageEditError, SecretEncKind, SecretEncrypted};
+pub use message_edit::{
+    EncryptedEdit, MessageEditError, SecretDecryptError, SecretEncKind, SecretEncrypted,
+};
 
 pub use mex::{
     CappingMvStatus, CappingOteStatus, CappingStatus, Mex, MexError, MexErrorExtensions,
     MexFatalError, MexGraphQLError, MexRequest, MexResponse, NewChatMessageCapping, OwnUsername,
     ReachoutTimelock,
 };
+pub use mex::{MexDoc, MexOperation};
 
 pub use newsletter::{
     Newsletter, NewsletterAdminInfo, NewsletterAdminProfile, NewsletterError, NewsletterFollower,
-    NewsletterMessage, NewsletterMessageType, NewsletterMetadata, NewsletterReactionCount,
+    NewsletterMediaType, NewsletterMessage, NewsletterMessageAssociationType,
+    NewsletterMessageType, NewsletterMetadata, NewsletterMyAddOns, NewsletterMyPollVote,
+    NewsletterMyReaction, NewsletterPollVote, NewsletterQuestionType, NewsletterReactionCount,
     NewsletterRole, NewsletterState, NewsletterVerification,
 };
 
-pub use polls::{PollError, PollOptionResult, PollVoteCiphertext, Polls};
+pub use pictures::{
+    Pictures, ProfilePicture, ProfilePictureLookup, ProfilePictureRequest, ProfilePictureTarget,
+    ProfilePictureType,
+};
+
+pub use polls::{CreatedPoll, PollError, PollOptionResult, PollRef, PollVoteCiphertext, Polls};
 
 pub use presence::{Presence, PresenceError, PresencePolicy, PresenceStatus};
 
-pub use profile::{Profile, ProfileError, SetProfilePictureResponse};
+pub use profile::{
+    Profile, ProfileError, PushNameOutcome, SetProfilePictureResponse, TextStatusExpiry,
+};
 
 pub use quick_replies::QuickReplies;
 
 pub use status::{Status, StatusPrivacySetting, StatusSendOptions};
 
-pub use signal::{Signal, SignalError, SignalSessionInfo, SignalSessionMigration};
+pub use signal::{
+    SecurityCodeVersion, Signal, SignalError, SignalSessionInfo, SignalSessionMigration,
+};
 pub(crate) use stanza::required_stanza_attr;
 pub use stanza::{
     MessageRetransmission, NackReason, RetryReason, RetryRequestError, RetryRequestOptions,
@@ -118,3 +157,12 @@ pub use stanza::{
 pub use wacore::message_processing::EncType;
 
 pub use tctoken::{TcToken, TcTokenError};
+
+#[cfg(feature = "mobile-core")]
+pub use mobile_api::{
+    MobileAppStatePolicy, MobileCompanionProvisionError, MobileCompanionSession,
+    MobileEphemeralKeyProvider, MobileLoginAttempt, MobileLoginOptionsProvider,
+    MobileMediaHttpProfile, PrimaryDeviceIdentityPolicy, PrimarySelfIdentityProfile,
+    RegisteredMobileSession, RegistrationLoginPhoneIdMapping, mobile, mobile_primary,
+    mobile_registration, mobile_session, validate_registration_login_profile,
+};

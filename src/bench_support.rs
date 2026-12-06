@@ -16,14 +16,17 @@
 //!   group-info IQ is issued, which is also why no IQ response has to be faked.
 //!
 //! Everything a real client resolves once and holds across sends — the
-//! `Arc<GroupInfo>`, the resolved device set, the sender key, the warm marks —
+//! `Arc<GroupRoutingInfo>`, the resolved device set, the sender key, the warm marks —
 //! is established in [`GroupSendHarness::new`](crate::bench_support::GroupSendHarness::new),
 //! outside anything a benchmark measures. That is deliberate: PR #1279 found that building an N-participant
-//! `GroupInfo` *inside* the measured body was the entirety of the apparent
+//! `GroupRoutingInfo` *inside* the measured body was the entirety of the apparent
 //! per-member growth in the `wacore` benchmark. A fixture that scales with the
 //! sweep parameter measures the fixture.
 //!
 //! Only compiled under the non-default `bench-harness` feature.
+
+pub mod connected_idle;
+pub use crate::client::{PrefetchCompletionGate, PrefetchHarness};
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -34,7 +37,7 @@ use crate::http::{HttpClient, HttpRequest, HttpResponse};
 use crate::runtime_impl::TokioRuntime;
 use crate::store::persistence_manager::PersistenceManager;
 use crate::transport::{Transport, TransportEvent, TransportFactory};
-use wacore::client::context::GroupInfo;
+use wacore::client::context::GroupRoutingInfo;
 use wacore::proto_helpers::MessageBuilderExt;
 use wacore::store::InMemoryBackend;
 use wacore::store::commands::DeviceCommand;
@@ -47,13 +50,21 @@ use waproto::whatsapp as wa;
 /// *scale*, so a single width could not distinguish "expensive" from "grows".
 pub const GROUP_SIZES: &[usize] = &[8, 32, 128, 512];
 
+/// Feed a decoded synthetic stanza through the real client dispatcher.
+///
+/// This fixture preserves parser, interceptor and observer behavior without exposing
+/// built-in handlers in production. It does not exercise the Noise read loop.
+pub async fn process_stanza(client: &Arc<Client>, node: Arc<wacore_binary::OwnedNodeRef>) {
+    client.process_node(node).await;
+}
+
 /// Discards every frame. The noise socket still encrypts and frames the stanza
 /// before handing it over, so the send path is complete up to the syscall.
 struct SinkTransport;
 
 #[async_trait::async_trait]
 impl Transport for SinkTransport {
-    async fn send(&self, _data: bytes::Bytes) -> Result<(), anyhow::Error> {
+    async fn send(&self, _data: bytes::Bytes) -> Result<(), crate::transport::TransportError> {
         Ok(())
     }
 
@@ -66,7 +77,10 @@ struct SinkTransportFactory;
 impl TransportFactory for SinkTransportFactory {
     async fn create_transport(
         &self,
-    ) -> Result<(Arc<dyn Transport>, async_channel::Receiver<TransportEvent>), anyhow::Error> {
+    ) -> Result<
+        (Arc<dyn Transport>, async_channel::Receiver<TransportEvent>),
+        crate::transport::TransportError,
+    > {
         let (_tx, rx) = async_channel::bounded(1);
         Ok((Arc::new(SinkTransport), rx))
     }
@@ -76,11 +90,8 @@ struct NoopHttpClient;
 
 #[async_trait::async_trait]
 impl HttpClient for NoopHttpClient {
-    async fn execute(&self, _request: HttpRequest) -> Result<HttpResponse, anyhow::Error> {
-        Ok(HttpResponse {
-            status_code: 200,
-            body: Vec::new(),
-        })
+    async fn execute(&self, _request: HttpRequest) -> Result<HttpResponse, crate::http::HttpError> {
+        Ok(HttpResponse::new(200, Vec::new()))
     }
 }
 
@@ -116,7 +127,7 @@ pub struct GroupSendHarness {
     group_jid_str: String,
     /// The very `Arc` the group cache serves the send path, so the harness can
     /// call the memoized resolver with the identity the memo is keyed on.
-    group_info: Arc<GroupInfo>,
+    group_info: Arc<GroupRoutingInfo>,
     own_sending_jid: Jid,
 }
 
@@ -212,25 +223,36 @@ impl GroupSendHarness {
 struct Fixture {
     client: Arc<Client>,
     group: Jid,
-    group_info: Arc<GroupInfo>,
+    group_info: Arc<GroupRoutingInfo>,
     own_sending_jid: Jid,
 }
 
-async fn build_fixture(group_size: usize) -> Fixture {
-    let backend = Arc::new(InMemoryBackend::new());
+async fn build_offline_client() -> Arc<Client> {
+    build_offline_client_with_http(Arc::new(NoopHttpClient)).await
+}
+
+pub(crate) async fn build_offline_client_with_http(http: Arc<dyn HttpClient>) -> Arc<Client> {
     let pm = Arc::new(
-        PersistenceManager::new(backend)
+        PersistenceManager::new(Arc::new(InMemoryBackend::new()))
             .await
             .expect("persistence manager"),
     );
-    let (client, _sync_rx) = Client::new(
-        Arc::new(TokioRuntime),
-        pm,
-        Arc::new(SinkTransportFactory),
-        Arc::new(NoopHttpClient),
-        None,
-    )
-    .await;
+    // Offline fixtures intentionally drop the manual receiver rather than starting
+    // a major-sync consumer they do not exercise.
+    Client::builder()
+        .with_runtime(TokioRuntime)
+        .with_persistence_manager(pm)
+        .with_transport_factory(SinkTransportFactory)
+        .with_http_client_arc(http)
+        .build()
+        .await
+        .expect("offline client")
+        .into_parts()
+        .0
+}
+
+async fn build_fixture(group_size: usize) -> Fixture {
+    let client = build_offline_client().await;
 
     let own_pn = Jid::new(OWN_USER, Server::Pn);
     let own_lid = Jid::new("100000000000001", Server::Lid);
@@ -280,7 +302,7 @@ async fn build_fixture(group_size: usize) -> Fixture {
     // Self is in the participant list, as the server's group metadata has it —
     // you are a member of the group you send to. Leaving it out is not a
     // harmless simplification: `ensure_self_in_group` runs per send and CLONES
-    // the whole `GroupInfo` when self is absent, so a self-less fixture charges
+    // the whole `GroupRoutingInfo` when self is absent, so a self-less fixture charges
     // every send an N-participant copy no real send performs. Measured both
     // ways at 512 members, that artifact alone is 22,836 instructions per send
     // (525,989 self-absent vs 503,153 self-present) — 45 instructions per
@@ -288,7 +310,7 @@ async fn build_fixture(group_size: usize) -> Fixture {
     // reports. Same class of error as the one PR #1279 removed from the
     // `wacore` sweep.
     participants.push(own_pn.to_non_ad());
-    let group_info = Arc::new(GroupInfo::new(participants, AddressingMode::Pn));
+    let group_info = Arc::new(GroupRoutingInfo::new(participants, AddressingMode::Pn));
     client
         .get_group_cache()
         .insert(group.clone(), Arc::clone(&group_info))
@@ -339,7 +361,7 @@ async fn seed_registry(client: &Arc<Client>, user: &str, devices: &[u16]) {
 
 /// Let the coalesced flush worker the warm-up sends armed fire and stand down.
 ///
-/// `persist_signal_state_pre_wire` arms a 25 ms worker on a lease-covered send
+/// `confirm_signal_state_pre_wire` arms a 25 ms worker on a lease-covered send
 /// instead of writing through. This fixture drives everything from `block_on`
 /// on a single-threaded runtime, so that worker can only ever run *inside* a
 /// later `block_on` — which, once sampling starts, means inside a measured
@@ -433,14 +455,19 @@ async fn establish_acknowledged_session(client: &Arc<Client>, peer: &Jid) -> Arc
             .await
             .expect("companion persistence manager"),
     );
-    let (peer_client, _sync_rx) = Client::new(
-        Arc::new(TokioRuntime),
-        peer_pm,
-        Arc::new(SinkTransportFactory),
-        Arc::new(NoopHttpClient),
-        None,
-    )
-    .await;
+    // Fixed-width synthetic input, matching the connected fixture's contract.
+    peer_pm
+        .modify_device(|device| device.registration_id = 0x2345_6789)
+        .await;
+    let (peer_client, _sync_rx) = Client::builder()
+        .with_runtime(TokioRuntime)
+        .with_persistence_manager(peer_pm)
+        .with_transport_factory(SinkTransportFactory)
+        .with_http_client(NoopHttpClient)
+        .build()
+        .await
+        .expect("offline client")
+        .into_parts();
 
     let own_snapshot = client.persistence_manager.get_device_snapshot();
     let own_address = own_snapshot
@@ -560,7 +587,7 @@ async fn install_offline_socket(client: &Arc<Client>) {
     );
     *client.noise_socket.lock().expect("noise socket mutex") = Some(Arc::new(noise_socket));
     client.set_connected_for_test(true);
-    client.is_running.store(true, Ordering::Release);
+    client.set_driver_running_for_test(true, Ordering::Release);
     client.enter_live_mode_for_tests();
 }
 
@@ -598,6 +625,9 @@ pub struct DmSendHarness {
     runtime: tokio::runtime::Runtime,
     client: Arc<Client>,
     to: Jid,
+    to_string: String,
+    quoted_message: wa::Message,
+    edit_target_id: crate::MessageId,
 }
 
 impl DmSendHarness {
@@ -607,10 +637,16 @@ impl DmSendHarness {
             .build()
             .expect("current-thread runtime");
         let (client, to) = runtime.block_on(build_dm_fixture(peer_devices, addressing));
+        let to_string = to.to_string();
+        let quoted_message = wa::Message::text("ping");
+        let edit_target_id = crate::MessageId::new("3EB0123456789ABCDEF0").expect("valid id");
         Self {
             runtime,
             client,
             to,
+            to_string,
+            quoted_message,
+            edit_target_id,
         }
     }
 
@@ -622,6 +658,41 @@ impl DmSendHarness {
                 .send_message(self.to.clone(), wa::Message::text("bench"))
                 .await
                 .expect("offline DM send must reach the sink");
+        });
+    }
+
+    /// One warm DM reply quoting a received message, measuring the exact callback-to-send path:
+    /// context building, quoted context info generation, and dispatch through `client.send()`.
+    pub fn warm_reply_quoting(&self) {
+        self.runtime.block_on(async {
+            let quote = wacore::proto_helpers::build_quote_context(
+                "3EB0123456789ABCDEF0",
+                &self.to_string,
+                &self.quoted_message,
+            );
+            self.client
+                .send(crate::SendRequest::new(
+                    &self.to,
+                    wa::Message::text_with_context("pong", quote),
+                ))
+                .await
+                .expect("offline DM reply must reach the sink");
+        });
+    }
+
+    /// One warm DM message edit, measuring the protocol message wrap,
+    /// cryptographic recipient packaging, and dispatch through `client.edit_message()`.
+    pub fn warm_edit(&self) {
+        self.runtime.block_on(async {
+            let target = crate::MessageRef::new(&self.to, self.edit_target_id.clone(), None, true)
+                .expect("valid target");
+            self.client
+                .edit_message(crate::EditRequest::new(
+                    target,
+                    wa::Message::text("edited bench content"),
+                ))
+                .await
+                .expect("offline DM edit must reach the sink");
         });
     }
 
@@ -637,20 +708,7 @@ async fn build_dm_fixture(peer_devices: usize, addressing: DmAddressing) -> (Arc
 
     assert!(peer_devices >= 1, "a recipient has at least its primary");
 
-    let backend = Arc::new(InMemoryBackend::new());
-    let pm = Arc::new(
-        PersistenceManager::new(backend)
-            .await
-            .expect("persistence manager"),
-    );
-    let (client, _sync_rx) = Client::new(
-        Arc::new(TokioRuntime),
-        pm,
-        Arc::new(SinkTransportFactory),
-        Arc::new(NoopHttpClient),
-        None,
-    )
-    .await;
+    let client = build_offline_client().await;
 
     let own_pn = Jid::new(OWN_USER, Server::Pn);
     let own_lid = Jid::new("100000000000001", Server::Lid);
@@ -932,6 +990,32 @@ impl ReceiveHarness {
         })
     }
 
+    /// Let the coalesced Signal-cache flush armed by the previous receive run
+    /// to completion, outside any measured region.
+    ///
+    /// Every successful receive arms the 25 ms flush worker. On this
+    /// current-thread runtime that worker only runs inside a later `block_on`,
+    /// so whether its flush lands in the next measured [`Self::receive`]
+    /// depends on how much real time passed in between. Call this from a
+    /// benchmark's untimed input setup, after building the stanza, so every
+    /// measured receive starts with the worker idle: it still pays to arm a
+    /// new worker, but never the previous receive's flush.
+    pub fn settle_signal_flush(&self) {
+        self.runtime
+            .block_on(settle_signal_flush_worker(&self.client));
+        // The settled flush frees many small chunks into glibc's fastbins, and
+        // glibc only merges them (`malloc_consolidate`) and sorts the merged
+        // chunks into bins on the next request too large for the small bins.
+        // Without this, that request is the measured receive's spawn of a new
+        // flush worker, which then pays for cleaning up the previous flush's
+        // garbage: up to +250 µs on `dm_receive` under the MALLOC_* settings
+        // pinned in the CodSpeed workflow. A 100 KiB request is above the
+        // small-bin and tcache limits, below the 128 KiB mmap threshold, and
+        // matches no free chunk exactly, so glibc consolidates and walks the
+        // whole unsorted bin here, outside the measured region.
+        drop(std::hint::black_box(Vec::<u8>::with_capacity(100 * 1024)));
+    }
+
     /// Receive a burst of stanzas within a single runtime entry (`block_on`),
     /// awaiting each `handle_incoming_message` inline and flushing outbound receipts,
     /// matching the exact decrypt, event, and receipt work of [`Self::receive`]
@@ -950,32 +1034,73 @@ impl ReceiveHarness {
         });
     }
 
+    /// Plaintext-only allocation control: bypass classification and Signal crypto,
+    /// but keep decode, special handling, dispatch and receipt flush unchanged.
+    /// Inputs are moved, never cloned. The counts are `(dispatched, skdm_only)`;
+    /// suppressed resends count as dispatched, so also check `messages_delivered`.
+    pub fn plaintext_burst(
+        &self,
+        payloads: Vec<(Vec<u8>, Arc<wacore::types::message::MessageInfo>)>,
+    ) -> (usize, usize) {
+        self.runtime.block_on(self.handle_plaintext_batch(payloads))
+    }
+
+    /// The harness entry's state size, separating runtime-entry future moves
+    /// (and any size-triggered Tokio box) from per-message application costs.
+    pub fn plaintext_burst_future_bytes(&self) -> usize {
+        size_of_val(&self.handle_plaintext_batch(Vec::new()))
+    }
+
+    async fn handle_plaintext_batch(
+        &self,
+        payloads: Vec<(Vec<u8>, Arc<wacore::types::message::MessageInfo>)>,
+    ) -> (usize, usize) {
+        let mut counts = (0, 0);
+        for (payload, info) in payloads {
+            let outcome = self
+                .client
+                .handle_decrypted_plaintext("msg", payload, 2, 0, Default::default(), &info)
+                .await
+                .expect("plaintext handling failed");
+            let (dispatched, skdm_only) = outcome.flags();
+            counts.0 += usize::from(dispatched);
+            counts.1 += usize::from(skdm_only);
+        }
+        self.client
+            .outbound_flush
+            .flush(&*self.client.runtime, std::time::Duration::from_secs(5))
+            .await;
+        counts
+    }
+
     /// Enqueue stanzas through the real production `MessageHandler::handle_inline` into
     /// chat lanes, driving the lane workers to process them, and flush outbound receipts.
     pub fn enqueue_and_drain(&self, nodes: &[Arc<wacore_binary::OwnedNodeRef>]) {
         self.runtime.block_on(async {
-            let target = self.messages_delivered() + nodes.len() as u64;
-            for node in nodes {
-                let mut cancelled = false;
-                let accepted = crate::handlers::message::MessageHandler::handle_inline(
-                    Arc::clone(&self.client),
-                    Arc::clone(node),
-                    &mut cancelled,
-                )
-                .await;
-                assert!(accepted && !cancelled, "message enqueue failed");
-            }
-            tokio::time::timeout(std::time::Duration::from_secs(30), async {
-                while self.messages_delivered() < target {
-                    tokio::task::yield_now().await;
+            for window in nodes.chunks(crate::inbound_queue::CHAT_QUEUE_ITEMS) {
+                let target = self.messages_delivered() + window.len() as u64;
+                for node in window {
+                    let mut cancelled = false;
+                    let accepted = crate::handlers::message::MessageHandler::handle_inline(
+                        Arc::clone(&self.client),
+                        Arc::clone(node),
+                        &mut cancelled,
+                    )
+                    .await;
+                    assert!(accepted && !cancelled, "message enqueue failed");
                 }
-            })
-            .await
-            .expect("lane delivery timed out: a decrypt, commit, or worker failed");
-            self.client
-                .outbound_flush
-                .flush(&*self.client.runtime, std::time::Duration::from_secs(5))
-                .await;
+                tokio::time::timeout(std::time::Duration::from_secs(30), async {
+                    while self.messages_delivered() < target {
+                        tokio::task::yield_now().await;
+                    }
+                })
+                .await
+                .expect("lane delivery timed out: a decrypt, commit, or worker failed");
+                self.client
+                    .outbound_flush
+                    .flush(&*self.client.runtime, std::time::Duration::from_secs(5))
+                    .await;
+            }
         });
     }
 
@@ -1076,15 +1201,19 @@ impl ReceiveHarness {
     }
 
     /// Run a whole batch of stanzas under one `block_on`, as an offline drain
-    /// does: the read loop hands the queue over without yielding to anything
-    /// else between items, so the per-item cost includes whatever the ack
-    /// worker gets to do in the gaps.
+    /// does, including the reader's runtime-defined cooperative yields so lane
+    /// and ACK workers get the same scheduling opportunities as production.
     pub fn process_burst(&self, nodes: &[Arc<wacore_binary::OwnedNodeRef>]) {
         self.runtime.block_on(async {
-            for node in nodes {
+            for (index, node) in nodes.iter().enumerate() {
                 Arc::clone(&self.client)
                     .process_node(Arc::clone(node))
                     .await;
+                if ((index + 1) as u32).is_multiple_of(self.client.runtime.yield_frequency())
+                    && let Some(turn) = self.client.runtime.yield_now()
+                {
+                    turn.await;
+                }
             }
         });
     }
@@ -1242,29 +1371,59 @@ impl MultiLaneReceiveHarness {
     /// their respective chat lanes, await their processing, and flush outbound receipts.
     pub fn enqueue_and_drain(&self, nodes: &[Arc<wacore_binary::OwnedNodeRef>]) {
         self.runtime.block_on(async {
-            let target = self.messages_delivered() + nodes.len() as u64;
-            for node in nodes {
-                let mut cancelled = false;
-                let accepted = crate::handlers::message::MessageHandler::handle_inline(
-                    Arc::clone(&self.client),
-                    Arc::clone(node),
-                    &mut cancelled,
-                )
-                .await;
-                assert!(accepted && !cancelled, "message enqueue failed");
+            // Throughput inputs must respect the admission window; overload is
+            // measured separately with a deliberately blocked receiver.
+            for window in nodes.chunks(crate::inbound_queue::CHAT_QUEUE_ITEMS) {
+                let target = self.enqueue_batch(window).await;
+                self.drain_until(target).await;
             }
-            tokio::time::timeout(std::time::Duration::from_secs(30), async {
-                while self.messages_delivered() < target {
-                    tokio::task::yield_now().await;
-                }
-            })
-            .await
-            .expect("lane delivery timed out: a decrypt, commit, or worker failed");
-            self.client
-                .outbound_flush
-                .flush(&*self.client.runtime, std::time::Duration::from_secs(5))
-                .await;
         });
+    }
+
+    /// Enqueue without polling spawned workers, returning the delivery count to
+    /// pass to [`Self::drain`]. An isolated measurement must fail if enqueue yields
+    /// rather than silently including decrypt work from the runtime scheduler.
+    pub fn enqueue(&self, nodes: &[Arc<wacore_binary::OwnedNodeRef>]) -> u64 {
+        use futures::FutureExt;
+
+        let _runtime = self.runtime.enter();
+        self.enqueue_batch(nodes)
+            .now_or_never()
+            .expect("isolated enqueue yielded: worker work would contaminate the measurement")
+    }
+
+    /// Complete a previous [`Self::enqueue`], including outbound receipts.
+    pub fn drain(&self, target: u64) {
+        self.runtime.block_on(self.drain_until(target));
+    }
+
+    async fn enqueue_batch(&self, nodes: &[Arc<wacore_binary::OwnedNodeRef>]) -> u64 {
+        let target = self.messages_delivered() + nodes.len() as u64;
+        for node in nodes {
+            let mut cancelled = false;
+            let accepted = crate::handlers::message::MessageHandler::handle_inline(
+                Arc::clone(&self.client),
+                Arc::clone(node),
+                &mut cancelled,
+            )
+            .await;
+            assert!(accepted && !cancelled, "message enqueue failed");
+        }
+        target
+    }
+
+    async fn drain_until(&self, target: u64) {
+        tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            while self.messages_delivered() < target {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("lane delivery timed out: a decrypt, commit, or worker failed");
+        self.client
+            .outbound_flush
+            .flush(&*self.client.runtime, std::time::Duration::from_secs(5))
+            .await;
     }
 
     /// Receive a burst of stanzas within a single runtime entry (`block_on`),
@@ -1353,20 +1512,7 @@ async fn build_multilane_receive_fixture(
     use wacore::libsignal::protocol::create_sender_key_distribution_message;
     use wacore::types::jid::{JidExt, make_sender_key_name};
 
-    let backend = Arc::new(InMemoryBackend::new());
-    let pm = Arc::new(
-        PersistenceManager::new(backend)
-            .await
-            .expect("persistence manager"),
-    );
-    let (client, _sync_rx) = Client::new(
-        Arc::new(TokioRuntime),
-        pm,
-        Arc::new(SinkTransportFactory),
-        Arc::new(NoopHttpClient),
-        None,
-    )
-    .await;
+    let client = build_offline_client().await;
 
     let own_pn = Jid::new(OWN_USER, Server::Pn);
     let own_lid = Jid::new("100000000000001", Server::Lid);
@@ -1411,7 +1557,8 @@ async fn build_multilane_receive_fixture(
                 &format!("bench-skdm-{i}"),
                 skdm.serialized(),
             )
-            .await;
+            .await
+            .expect("fixture sender key must install");
 
         groups.push(group);
         group_sender_keys.push(group_sender_key);
@@ -1469,20 +1616,7 @@ async fn build_receive_fixture() -> ReceiveFixture {
     use wacore::libsignal::protocol::create_sender_key_distribution_message;
     use wacore::types::jid::{JidExt, make_sender_key_name};
 
-    let backend = Arc::new(InMemoryBackend::new());
-    let pm = Arc::new(
-        PersistenceManager::new(backend)
-            .await
-            .expect("persistence manager"),
-    );
-    let (client, _sync_rx) = Client::new(
-        Arc::new(TokioRuntime),
-        pm,
-        Arc::new(SinkTransportFactory),
-        Arc::new(NoopHttpClient),
-        None,
-    )
-    .await;
+    let client = build_offline_client().await;
 
     let own_pn = Jid::new(OWN_USER, Server::Pn);
     let own_lid = Jid::new("100000000000001", Server::Lid);
@@ -1520,7 +1654,8 @@ async fn build_receive_fixture() -> ReceiveFixture {
     };
     client
         .handle_sender_key_distribution_message(&group, &peer_jid, "bench-skdm", skdm.serialized())
-        .await;
+        .await
+        .expect("fixture sender key must install");
 
     let counter = Arc::new(MessageCounter {
         delivered: portable_atomic::AtomicU64::new(0),
@@ -1573,7 +1708,7 @@ pub const SCALE_GROUP_MEMBERS: usize = 64;
 pub struct GroupScaleHarness {
     runtime: tokio::runtime::Runtime,
     client: Arc<Client>,
-    groups: Vec<(Jid, Arc<GroupInfo>)>,
+    groups: Vec<(Jid, Arc<GroupRoutingInfo>)>,
     own_sending_jid: Jid,
 }
 
@@ -1685,21 +1820,8 @@ impl GroupScaleHarness {
 async fn build_scale_fixture(
     groups: usize,
     members: usize,
-) -> (Arc<Client>, Vec<(Jid, Arc<GroupInfo>)>, Jid) {
-    let backend = Arc::new(InMemoryBackend::new());
-    let pm = Arc::new(
-        PersistenceManager::new(backend)
-            .await
-            .expect("persistence manager"),
-    );
-    let (client, _sync_rx) = Client::new(
-        Arc::new(TokioRuntime),
-        pm,
-        Arc::new(SinkTransportFactory),
-        Arc::new(NoopHttpClient),
-        None,
-    )
-    .await;
+) -> (Arc<Client>, Vec<(Jid, Arc<GroupRoutingInfo>)>, Jid) {
+    let client = build_offline_client().await;
 
     let own_pn = Jid::new(OWN_USER, Server::Pn);
     let own_lid = Jid::new("100000000000001", Server::Lid);
@@ -1752,7 +1874,7 @@ async fn build_scale_fixture(
             participants.push(Jid::new(lid.as_str(), Server::Lid));
         }
         participants.push(own_pn.to_non_ad());
-        let info = Arc::new(GroupInfo::new(participants, AddressingMode::Lid));
+        let info = Arc::new(GroupRoutingInfo::new(participants, AddressingMode::Lid));
         let group: Jid = format!("12036300000000{g:04}@g.us")
             .parse()
             .expect("group jid");
@@ -1772,4 +1894,74 @@ async fn build_scale_fixture(
 
     install_offline_socket(&client).await;
     (client, group_list, own_pn)
+}
+
+/// Deterministic blocked-worker fixture for CodSpeed Memory and Simulation.
+/// Payload construction stays outside the measured admission loop.
+///
+/// A lane holds `CHAT_QUEUE_ITEMS` items or `CHAT_BYTES` of them, whichever
+/// comes first, so the fixture needs more items than the queue holds and small
+/// enough payloads that the item limit is what stops admission: at 64 KiB each,
+/// the 16 MiB chat budget filled after 256 of the 512 items and `saturate`
+/// never reached the count it asserts.
+pub struct InboundQueueHarness {
+    nodes: Vec<Arc<wacore_binary::OwnedNodeRef>>,
+}
+impl Default for InboundQueueHarness {
+    fn default() -> Self {
+        use wacore_binary::builder::NodeBuilder;
+        Self {
+            nodes: (0..1024)
+                .map(|id| {
+                    decoded(
+                        &NodeBuilder::new("message")
+                            .attr("from", "120363000000042@g.us")
+                            .attr("id", id.to_string())
+                            .bytes(vec![id as u8; 8 * 1024])
+                            .build(),
+                    )
+                })
+                .collect(),
+        }
+    }
+}
+impl InboundQueueHarness {
+    /// The receiver deliberately never polls. Admission must finish without it.
+    pub fn saturate(&self) -> usize {
+        let budgets = crate::inbound_queue::QueueBudgets::default();
+        let (queue_tx, rx) =
+            crate::inbound_queue::ChatQueueSender::bounded(crate::inbound_queue::CHAT_QUEUE_ITEMS);
+        let lane = ChatLane {
+            generation: 0,
+            queue_tx,
+            enqueue_lock: Arc::default(),
+            worker_running: Arc::default(),
+            byte_budget: Arc::new(crate::inbound_queue::ByteBudget::new(
+                crate::inbound_queue::CHAT_BYTES,
+            )),
+        };
+        let enqueue = lane
+            .enqueue_lock
+            .try_lock()
+            .expect("exclusive benchmark enqueue");
+        let accepted = self
+            .nodes
+            .iter()
+            .filter(|node| {
+                lane.try_enqueue_scoped(
+                    &budgets,
+                    &enqueue,
+                    Arc::clone(node),
+                    wacore::runtime::ShutdownSignal::never(),
+                    None,
+                )
+                .is_ok()
+            })
+            .count();
+        assert_eq!(accepted, crate::inbound_queue::CHAT_QUEUE_ITEMS);
+        assert_eq!(rx.len(), accepted);
+        drop(rx);
+        assert_eq!(budgets.chat.available(), 32 * 1024 * 1024);
+        accepted
+    }
 }

@@ -16,8 +16,8 @@ The modules are not vendored — they are WhatsApp's artifacts, and a copy
 committed here would drift from the capture every offset in this file was read
 out of.
 
-Historical measurements and superseded hypotheses are in the
-[investigation archive](../../agent_docs/voip_oracle_history.md).
+Capture hashes and selectors live in `wasm.lock.json` and `specs/`.
+See [verification instructions](../../agent_docs/testing.md) for coverage limits.
 
 ## Getting set up
 
@@ -56,6 +56,65 @@ module so slowly that a run looks hung.
 Tests skip when a module they need is absent, and **a skipped run is not a
 passing run** — check for `skipping:` in the output before trusting green.
 
+The slow signaling gate is stricter. Run it with `cargo xt oracle conformance
+--slow`; it requires every capture and runs each signaling/video scenario in a
+fresh process through nextest's `oracle` profile, serially and without retries.
+Pull requests, pushes, manual runs and the weekly schedule select this gate. Its JUnit
+report retains successful and failed scenario output in the CI evidence artifact.
+Missing captures, overflow, unavailable memory evidence, startup failures and
+unqualified probes fail the gate rather than returning a passing test. Assertion
+failures remain protocol mismatches; a quiet log is only a prerequisite for the
+scenario's explicit outcome assertion.
+
+Native bridge strings and wire JIDs have different representations. The
+preserved Web caller passes `peer_jid.toString()` to the incoming-offer bridge;
+`WAWebWid` normalizes PN users to `c.us` for this representation. Keep canonical
+`s.whatsapp.net` JIDs in encoded nodes. The Web bridge base64-encodes the full
+`encodeStanza` output, including its flag byte; the Windows helper
+`WAWebSerializeVoipWapNode` removes that byte and is a different path.
+
+These distinctions were checked in whatspec commit
+`587a514bf2032286c6d6d6622e4420281460db20`, schema `4.3.0`, WA snapshot
+`2.3000.1047483476`, 579 bundles, set hash
+`05609307e68b0f6ccfd2a121a573049999e38b752cfe7155ebbe5c661805751b`.
+All bundle sizes and SHA-256 hashes were verified against its lock. Complete
+AST-extracted modules and byte ranges in the unmodified inputs:
+
+| Module | Bundle SHA-256 | Byte range |
+| --- | --- | --- |
+| `WAWebVoipStackInterfaceWeb` | `431712818bb02e6d5cb2ae144decac6448b5245a6bef4c27d793d6267b6c7fe9` | 113185..140304 |
+| `WAWebHandleVoipCall` | `9b681e073f14f9d50e3dc12b456e4f980b554eff4d58827bc91c90a697e9ca38` | 526377..541162 |
+| `WAWebHandleVoipCallOffer` | `ab02ff22d8f464fdf7ebfdfb0b2f8d380c2595dd232c10f5499be1d3790dec08` | 920..7440 |
+| `WAWebVoipValidateAndDecryptEnc` | `9b681e073f14f9d50e3dc12b456e4f980b554eff4d58827bc91c90a697e9ca38` | 5486913..5490169 |
+| `WAWebWid` | `09d91fdc4089c50ab1d35dd6c796ee82ef4c3296710316d20383c85738b871b8` | 2728079..2737165 |
+
+The immutable source archive is
+[`bundles-2.3000.1047483476-05609307e68b0f6ccfd2a121a573049999e38b752cfe7155ebbe5c661805751b.tar.xz`](https://github.com/oxidezap/whatspec/releases/download/bundle-store/bundles-2.3000.1047483476-05609307e68b0f6ccfd2a121a573049999e38b752cfe7155ebbe5c661805751b.tar.xz).
+This JavaScript snapshot is newer than the pinned `JgwtTQVeWPm` engine. It
+establishes the inspected bridge behavior, not full-call compatibility or server
+behavior. Runtime conformance still requires the exact WASM in `wasm.lock.json`.
+The signaling fixtures use matching creator/peer LIDs. This capture rejects
+PN device identities in the native bridge. Argument 4 is elapsed milliseconds,
+defaulting to zero, and argument 5 is a Unix timestamp in seconds. Passing the
+Unix timestamp as elapsed time makes a fresh offer appear expired. The native
+fixture carries a synthetic 32-byte call key in `<enc>`, matching the stage
+after `WAWebVoipValidateAndDecryptEnc` replaces Signal ciphertext with decrypted
+content. It does not exercise Signal decryption.
+The fresh incoming fixture deliberately has no relay allocation. Its expected
+outcome is native status `70020` after parsing, the missing-relay diagnostic,
+and completed call cleanup. The suite checks that rejected settings are not exposed through
+`getVoipParam` and no active call remains. Outgoing audio and video scenarios require actual signaling
+callbacks. These observations do not qualify an accepted incoming media call.
+
+
+The pinned `JgwtTQVeWPm` bytes are preserved in the `bundle-store` asset
+`wasm-60c151934cdcd6a1ac7dc8e705e8b9f9d73ef785efc3a268b687e5bc76a05310.tar.xz`,
+whose archive SHA-256 is
+`bc84395c074b7ca0175ba284eb780a24e921341a68106b883d62d58ab5c1b3dd`.
+The module's own SHA-256 is independently pinned in `wasm.lock.json`.
+Use `Runtime::try_process_queued_calls` and `try_settle` when collecting evidence;
+their compatibility wrappers log errors, which cannot establish a successful drain.
+
 ### Following a capture forward
 
 WhatsApp renames these files on every rollout, so the ids below are the capture
@@ -78,22 +137,10 @@ and [`unwasm`](https://github.com/oxidezap/unwasm) read the same bytes — an in
 means nothing otherwise. `JgwtTQVeWPm` has since rolled off whatspec's set too;
 the CDN still serves it, which is why the lock records the url.
 
-**What that bump cost, measured.** Four of the six modules are byte-identical
-across the two sets, so only the engine moved. Of its functions, **6,561 carry
-forward one-to-one** under `unwasm`'s fingerprint — which is the tool to reach
-for, since it hashes a body's shape and signature while dropping exactly what a
-rebuild changes. What did not carry is the code WhatsApp actually edited:
-`make_and_cache_offer` and its callers, which is why the offer-guard offsets in
-`signaling.rs` are marked as needing re-derivation rather than carried over.
-
-The newer engine comes up under this host environment and registers its API, so
-the *harness* moves forward unchanged. The recorded positions do not:
-`abi_inference.rs` asks for `infer_index(&bytes, 13_364)` and
-`signaling.rs` reads absolute address `1_719_816` — running the suite against
-the newer engine fails the first of those, and the reads that still succeed are
-answering about different code. Treat a capture bump as a re-derivation of every
-index, slot and address in the tests, `README.md` and `agent_docs/voip_oracle_status.md`, and
-bump the lock only once that is done.
+Function indices, slots, addresses and callback ABIs are capture-specific.
+Use signature/body fingerprints to locate candidates, then re-derive every
+selector and expectation before changing the lock. Matching imports and a
+successful startup alone do not establish compatibility with a new capture.
 
 ## Usage
 
@@ -134,7 +181,7 @@ JgwtTQVeWPm -> traced.wasm (10650966 bytes, was 10650934), markers call env::on_
 `--value FUNC:LOCAL` reports a parameter rather than just presence, which is the
 difference between "`free` trapped" and "`free` was handed `1`". That one
 distinction is what identified the startup failure on this capture — see
-`agent_docs/voip_oracle_status.md`.
+`tests/threading.rs`.
 
 **It marks the call site, not the body**, and that is the point: the previous
 attempt at the same question patched the *bodies* of two functions with ten and
@@ -262,9 +309,9 @@ embind signature:
 - **The argument order.** `handleIncomingSignalingOffer` starts with five
   consecutive strings; the log echoes arguments 2 and 3 as *platform* and
   *version*, which is how they were identified.
-- **The stanza encoding.** WhatsApp Web's bridge calls
-  `handleIncomingSignalingOffer(serializeVoipWapNode(node), ...)`, and that
-  helper is `base64(encodeStanza(node))` with the transport flag byte dropped.
+- **The stanza encoding.** The preserved Web bridge passes
+  `base64(encodeStanza(node))` to `handleIncomingSignalingOffer`, including
+  the transport flag byte. `serializeVoipWapNode` is the Windows helper.
   Dropping it makes the engine's reader fail at the first token
   (`invalid list size`); keeping it parses cleanly. Only the real implementation
   could settle that one-byte question.
@@ -454,7 +501,7 @@ reject logs after guest-memory corruption.
 ## Known limits
 
 - Full audio/video callback ABIs and end-to-end signaling/IQ equivalence remain
-  work for differential adapters. See the [coverage matrix](../../agent_docs/voip_conformance.md).
+  work for differential adapters. See the [coverage matrix](../../agent_docs/testing.md).
   The 26 ignored signaling scenarios are not proof of conformance.
 - `Refuse` rejects worker creation; `Spawn` permits real concurrent workers.
   `PretendSuccess` is a diagnostic hypothesis and does not run a worker.
@@ -499,10 +546,9 @@ The signaling tests bring up PJSIP's worker pool and are `#[ignore]`d; see
 
 ## Driving the VoIP engine
 
-`agent_docs/voip_oracle_status.md` is the place to start: where an outgoing call currently stops,
-what the engine expects from the environment that a host has to supply, and a
-table of hypotheses already ruled out by measurement — several of them
-expensive, none worth repeating.
+Start with `examples/outgoing_call.rs` and `tests/signaling.rs` for host setup,
+current assertions and explicit unsupported paths. Read `AGENTS.md` before
+enabling main-runtime registration or interpreting an ignored scenario.
 
 Two tools exist because inference from disassembly kept being wrong:
 
@@ -528,8 +574,9 @@ tool; it is not affiliated with, authorised by, or endorsed by WhatsApp or Meta.
 
 `cargo xt mlow verify` re-derives the codec corpus from the pinned
 J/S captures. The lock verifies every output and selector; the capture CI
-runs both modules independently. See [mlow_derivation.md](../../agent_docs/mlow_derivation.md) for the
-recovered layouts, DSP boundaries, migration refusals and measured results.
+runs both modules independently. The recipes in `specs/` carry selectors and
+DSP boundaries; fixture provenance is in
+[`PROVENANCE.md`](../../wacore/src/voip/mlow/testdata/PROVENANCE.md).
 
 ## Task layout and generated specs
 

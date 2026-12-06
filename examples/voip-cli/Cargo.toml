@@ -5,7 +5,7 @@
 # it explicitly with `cargo run -p whatsapp-rust-voip-cli`.
 [package]
 name = "whatsapp-rust-voip-cli"
-version = "0.7.0"
+version = "0.8.0"
 edition = "2024"
 rust-version.workspace = true
 license = "MIT"
@@ -26,7 +26,7 @@ hex = { workspace = true }
 log = { workspace = true }
 portable-atomic = { workspace = true }
 rand = { workspace = true }
-ringbuf = "0.5"
+ringbuf = "0.6"
 tokio = { workspace = true, features = ["full"] }
 wacore = { path = "../../wacore", features = ["voip"] }
 whatsapp-rust = { path = "../..", features = [

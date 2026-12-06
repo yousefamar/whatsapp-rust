@@ -5,12 +5,18 @@
 
 pub mod abprops;
 pub mod appstate;
+pub mod community_create;
 pub mod enums;
+pub mod group_normalization;
+pub mod iq_conformance;
+pub mod iq_contextual;
+pub mod iq_pilots;
 pub mod iq_targets;
 pub mod join_shapes;
 pub mod mex;
 pub mod notif;
 pub mod proto;
+pub mod token_maps;
 pub mod tokens;
 pub mod version;
 pub mod wam;
@@ -39,3 +45,11 @@ mod tests {
         );
     }
 }
+
+pub mod group_create_conformance;
+pub mod group_envelope_normalization;
+pub mod group_link_normalization;
+
+pub mod group_envelope_conformance;
+
+pub mod group_actions_conformance;

@@ -83,6 +83,8 @@ fn fixture(n: usize) -> &'static Fixture {
                     for i in 0..m {
                         cache.add(&entry(i)).await;
                     }
+                    // Complete bootstrap before measuring steady-state lookups.
+                    cache.warm_up([]).await;
                 });
                 Fixture {
                     cache,
@@ -153,5 +155,30 @@ fn pn_lookup_by_lid_miss(bencher: divan::Bencher, n: usize) {
                 as usize;
         }
         black_box(absent)
+    });
+}
+
+/// Startup publication after the storage scan. Inputs already own the two
+/// identifier allocations, as `mapping_to_entry` does before cache insertion.
+#[divan::bench(args = [64usize, 512, 3443, 4096])]
+fn lid_pn_warm_up(bencher: divan::Bencher, n: usize) {
+    bencher
+        .counter(ItemsCount::new(n))
+        .with_inputs(|| (LidPnCache::new(), (0..n).map(entry).collect::<Vec<_>>()))
+        .bench_values(|(cache, entries)| {
+            block_on(cache.warm_up(entries));
+            black_box(cache)
+        });
+}
+
+#[divan::bench(args = ENTRY_COUNTS)]
+fn lid_pn_update_existing(bencher: divan::Bencher, n: usize) {
+    let cache = LidPnCache::new();
+    let entries: Vec<_> = (0..n).map(entry).collect();
+    block_on(cache.warm_up(entries.iter().cloned()));
+    bencher.counter(ItemsCount::new(n)).bench(|| {
+        for entry in &entries {
+            block_on(cache.add(black_box(entry)));
+        }
     });
 }

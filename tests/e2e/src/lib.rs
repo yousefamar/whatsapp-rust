@@ -6,9 +6,9 @@
 // `#[cfg(test)]`, so clippy's allow-print-in-tests does not reach it.
 #![allow(clippy::print_stderr)]
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
+use anyhow::Context as _;
 use wacore::net::{HttpClient, HttpRequest};
 use wacore::store::InMemoryBackend;
 use wacore::store::traits::{AppSyncStore, TcTokenEntry};
@@ -20,9 +20,40 @@ use whatsapp_rust::waproto::whatsapp as wa;
 use whatsapp_rust_tokio_transport::TokioWebSocketTransportFactory;
 use whatsapp_rust_ureq_http_client::UreqHttpClient;
 
+async fn wait_for_initial_prekeys(
+    client: &whatsapp_rust::Client,
+    timeout: tokio::time::Duration,
+) -> anyhow::Result<()> {
+    tokio::time::timeout(timeout, async {
+        let mut tick = tokio::time::interval(tokio::time::Duration::from_millis(20));
+        loop {
+            if client
+                .persistence_manager()
+                .get_device_snapshot()
+                .server_has_prekeys
+            {
+                return;
+            }
+            tick.tick().await;
+        }
+    })
+    .await
+    .context("initial prekey upload was not acknowledged")
+}
+
 /// Returns the mock server WebSocket URL from env, or the default.
 pub fn mock_server_url() -> String {
     std::env::var("MOCK_SERVER_URL").unwrap_or_else(|_| "wss://127.0.0.1:8080/ws/chat".to_string())
+}
+
+fn mock_server_authority() -> String {
+    let ws = mock_server_url();
+    let after_scheme = ws.split("://").nth(1).unwrap_or(&ws);
+    after_scheme
+        .split('/')
+        .next()
+        .unwrap_or(after_scheme)
+        .to_owned()
 }
 
 /// Translate the `MOCK_SERVER_URL` (a `ws[s]://host:port/ws/chat` WebSocket
@@ -36,8 +67,7 @@ fn mock_admin_scan_qr_url() -> String {
     } else {
         "http://"
     };
-    let after_scheme = ws.split("://").nth(1).unwrap_or(&ws);
-    let host_port = after_scheme.split('/').next().unwrap_or(after_scheme);
+    let host_port = mock_server_authority();
     format!("{http_scheme}{host_port}/admin/mock-phone/scan-qr")
 }
 
@@ -53,12 +83,7 @@ fn spawn_qr_autoresponder_http(
         let http = UreqHttpClient::new();
         while let Ok(event) = event_rx.recv().await {
             if let Event::PairingQrCode(qr) = &*event {
-                let req = HttpRequest {
-                    url: url.clone(),
-                    method: "POST".into(),
-                    headers: HashMap::new(),
-                    body: Some(qr.code.as_bytes().to_vec().into()),
-                };
+                let req = HttpRequest::post(url.clone()).with_body(qr.code.as_bytes().to_vec());
                 match http.execute(req).await {
                     Ok(resp) if (200..300).contains(&resp.status_code) => return,
                     Ok(resp) => {
@@ -99,6 +124,7 @@ pub fn scenario_push_name(prefix: &str, flags: &[&str]) -> String {
 pub struct TestClient {
     pub client: Arc<whatsapp_rust::client::Client>,
     pub event_rx: async_channel::Receiver<Arc<Event>>,
+    event_handler: Arc<ChannelEventHandler>,
     pub run_handle: whatsapp_rust::bot::BotHandle,
     /// The concrete backend, retained for its test hooks
     /// (`session_batch_write_count`, `set_fail_session_writes`).
@@ -116,7 +142,7 @@ async fn connect_diagnostics(
         Err(_) => format!(
             "diagnostics_timed_out_after={}s, socket_connected={}, logged_in={}",
             TIMEOUT.as_secs(),
-            client.is_connected(),
+            client.is_socket_connected(),
             client.is_logged_in(),
         ),
     }
@@ -145,6 +171,7 @@ async fn collect_connect_diagnostics(
     let primary_lid = snapshot.lid.as_ref().map(|jid| jid.to_non_ad());
     let has_pn = snapshot.pn.is_some();
     let has_lid = snapshot.lid.is_some();
+    let prekeys_uploaded = snapshot.server_has_prekeys;
     drop(snapshot);
 
     let (primary_pn_session, primary_lid_session) = futures::join!(
@@ -155,12 +182,13 @@ async fn collect_connect_diagnostics(
     let report = client.memory_report().await;
 
     format!(
-        "socket_connected={}, logged_in={}, has_pn={}, has_lid={}, sync_keys={}, \
+        "socket_connected={}, logged_in={}, has_pn={}, has_lid={}, prekeys_uploaded={}, sync_keys={}, \
          primary_pn_session={}, primary_lid_session={}, app_state_requests={}, app_state_syncs={}",
-        client.is_connected(),
+        client.is_socket_connected(),
         client.is_logged_in(),
         has_pn,
         has_lid,
+        prekeys_uploaded,
         sync_keys,
         primary_pn_session,
         primary_lid_session,
@@ -170,8 +198,7 @@ async fn collect_connect_diagnostics(
 }
 
 impl TestClient {
-    /// Create a client, connect to the mock server, and wait for PairSuccess + Connected.
-    /// Returns the connected TestClient with its JID available via `client.pn()`.
+    /// Connect, wait for readiness and initial prekey publication, then drain startup sync.
     pub async fn connect(prefix: &str) -> anyhow::Result<Self> {
         Self::connect_inner(prefix, Some(unique_push_name(prefix))).await
     }
@@ -209,6 +236,15 @@ impl TestClient {
             )
             .with_version((2, 3000, 0));
 
+        // The mock's static media shares this explicitly configured endpoint.
+        // This authorizes only its exact HTTPS authority, leaving TLS policy
+        // in the test transport and keeping production defaults unchanged.
+        let mut options = builder.client_options().clone();
+        options.additional_static_media_hosts = vec![whatsapp_rust::download::MediaHost::new(
+            mock_server_authority(),
+        )];
+        builder = builder.with_client_options(options);
+
         let push_name_pre_seeded = push_name.is_some();
         if let Some(name) = push_name {
             builder = builder.with_push_name(name);
@@ -221,7 +257,7 @@ impl TestClient {
         if push_name_pre_seeded {
             client.set_force_active_delivery_receipts(true);
         }
-        client.subscribe_handler(event_handler).detach();
+        client.subscribe_handler(event_handler.clone()).detach();
 
         // The mock server no longer auto-pairs (legacy timer is off by
         // default). Spawn an out-of-process "phone" that POSTs the first
@@ -235,45 +271,41 @@ impl TestClient {
 
         let run_handle = bot.spawn();
 
-        // Readiness gate: `wait_for_connected` resolves on the canonical
+        // Readiness gate: `wait_for_session_ready` resolves on the canonical
         // `is_ready` signal (`dispatch_connected`, after the critical sync) via
         // a notifier, so it does not race event arrival order or fall back to an
         // orthogonal signal — the earlier flake, where a fixed 30s wait for
         // `Connected` timed out under CI load. PairSuccess/Connected still land
-        // in the unbounded `event_rx`; the predicate-filtered `wait_for_event`
+        // in the bounded `event_rx`; the predicate-filtered `wait_for_event`
         // discards them.
-        if let Err(e) = client
-            .wait_for_connected(tokio::time::Duration::from_secs(60))
-            .await
-        {
-            let diagnostics = connect_diagnostics(&client, &backend).await;
-            client.disconnect().await;
-            drop(run_handle);
-            return Err(anyhow::anyhow!(
-                "{prefix}: client never became ready after pairing ({diagnostics}): {e}"
-            ));
+        let startup = async {
+            client
+                .wait_for_session_ready(tokio::time::Duration::from_secs(60))
+                .await
+                .context("client did not become ready after pairing")?;
+            // Ready/offline-sync completion does not wait for key publication.
+            // A new companion cannot receive its first peer message until the
+            // server acknowledges this upload. Check state, not elapsed time.
+            wait_for_initial_prekeys(&client, tokio::time::Duration::from_secs(30)).await?;
+            client
+                .wait_for_startup_sync(tokio::time::Duration::from_secs(30))
+                .await
+                .context("startup sync did not settle")
         }
-
-        // Drain the initial startup sync (offline messages + history) so tests
-        // start from a quiescent state. This is a hard requirement, not
-        // best-effort: a timeout here means a real startup hang or a mid-sync
-        // client that would make assertions race changing state, so it fails
-        // the connect.
-        if let Err(e) = client
-            .wait_for_startup_sync(tokio::time::Duration::from_secs(30))
-            .await
-        {
+        .await;
+        if let Err(e) = startup {
             let diagnostics = connect_diagnostics(&client, &backend).await;
-            client.disconnect().await;
+            let _ = client.shutdown().await;
             drop(run_handle);
             return Err(anyhow::anyhow!(
-                "{prefix}: startup sync did not settle ({diagnostics}): {e}"
+                "{prefix}: startup did not settle ({diagnostics}): {e:#}"
             ));
         }
 
         Ok(Self {
             client,
             event_rx,
+            event_handler,
             run_handle,
             backend,
         })
@@ -328,15 +360,12 @@ impl TestClient {
         }
     }
 
-    pub fn sent_message_waiter(
-        &self,
-        msg_id: &str,
-    ) -> futures::channel::oneshot::Receiver<Arc<Node>> {
+    pub fn sent_message_waiter(&self, msg_id: &str) -> whatsapp_rust::NodeWaiter<Node> {
         self.client
             .wait_for_sent_node(whatsapp_rust::NodeFilter::tag("message").attr("id", msg_id))
     }
 
-    pub fn next_sent_message_waiter(&self) -> futures::channel::oneshot::Receiver<Arc<Node>> {
+    pub fn next_sent_message_waiter(&self) -> whatsapp_rust::NodeWaiter<Node> {
         self.client
             .wait_for_sent_node(whatsapp_rust::NodeFilter::tag("message"))
     }
@@ -377,17 +406,42 @@ impl TestClient {
         F: FnMut(&Event) -> bool,
     {
         let timeout = tokio::time::Duration::from_secs(timeout_secs);
-        tokio::time::timeout(timeout, async {
+        // Record only event kinds, never message bodies, identities or tokens.
+        // Preserve the same receiver, predicate and deadline while distinguishing
+        // missing delivery from a full/closed event mailbox on a timeout.
+        let mut observed = Vec::new();
+        let result = tokio::time::timeout(timeout, async {
             loop {
                 match self.event_rx.recv().await {
-                    Ok(event) if predicate(&event) => return Ok(event),
-                    Ok(_) => continue,
+                    Ok(event) => {
+                        let kind = event.kind();
+                        if let Some((_, count)) =
+                            observed.iter_mut().find(|(seen, _)| *seen == kind)
+                        {
+                            *count += 1_u64;
+                        } else {
+                            observed.push((kind, 1_u64));
+                        }
+                        if predicate(&event) {
+                            return Ok(event);
+                        }
+                    }
                     Err(e) => return Err(anyhow::anyhow!("Event channel closed: {e}")),
                 }
             }
         })
-        .await
-        .map_err(|_| anyhow::anyhow!("Timed out waiting for event"))?
+        .await;
+        match result {
+            Ok(result) => result,
+            Err(_) => {
+                let stats = self.event_handler.stats();
+                let diagnostics = connect_diagnostics(&self.client, &self.backend).await;
+                Err(anyhow::anyhow!(
+                    "Timed out waiting for event: observed={observed:?}, queued={}, channel={stats:?}, {diagnostics}",
+                    self.event_rx.len()
+                ))
+            }
+        }
     }
 
     /// Wait for a text message with specific content.
@@ -546,14 +600,14 @@ impl TestClient {
         let deadline = tokio::time::Instant::now() + tokio::time::Duration::from_secs(timeout_secs);
 
         loop {
-            if !self.client.is_connected() {
+            if !self.client.is_socket_connected() {
                 return Ok(());
             }
 
             // Re-sample the flag: the teardown runs on another task and can flip it
             // between the check above and the deadline expiring, and a disconnect
             // that lands in that window is a success, not a timeout.
-            if tokio::time::Instant::now() >= deadline && self.client.is_connected() {
+            if tokio::time::Instant::now() >= deadline && self.client.is_socket_connected() {
                 return Err(anyhow::anyhow!(
                     "Timed out after {timeout_secs}s waiting for the client to go offline"
                 ));
@@ -597,9 +651,23 @@ impl TestClient {
         Ok(())
     }
 
+    /// Model the primary separately from this companion's socket.
+    pub async fn take_primary_offline(&self) -> anyhow::Result<()> {
+        let url = mock_admin_scan_qr_url().replace("/scan-qr", "/offline");
+        let response = UreqHttpClient::new()
+            .execute(HttpRequest::post(url).with_body(self.jid().await.user.as_bytes().to_vec()))
+            .await?;
+        anyhow::ensure!(
+            (200..300).contains(&response.status_code),
+            "taking simulated primary offline returned {}",
+            response.status_code
+        );
+        Ok(())
+    }
+
     /// Disconnect and wait for the run task to complete cleanly.
     pub async fn disconnect(self) {
-        self.client.disconnect().await;
+        let _ = self.client.shutdown().await;
         let run_handle = self.run_handle;
 
         match tokio::time::timeout(tokio::time::Duration::from_secs(5), run_handle).await {
@@ -667,9 +735,10 @@ pub async fn scan_sessions(
 
 /// Build a simple text message.
 pub fn text_msg(text: &str) -> wa::Message {
-    wa::Message {
-        conversation: Some(text.to_string()),
-        ..Default::default()
+    {
+        let mut proto_contract_fixture = wa::Message::default();
+        proto_contract_fixture.conversation = Some(text.to_string());
+        proto_contract_fixture
     }
 }
 
@@ -683,5 +752,62 @@ pub async fn send_and_expect_text(
 ) -> anyhow::Result<String> {
     let result = sender.send_message(to.clone(), text_msg(text)).await?;
     receiver.wait_for_text(text, timeout_secs).await?;
-    Ok(result.message_id)
+    Ok(result.message_id.into_string())
+}
+
+#[cfg(test)]
+mod startup_tests {
+    use super::*;
+
+    async fn unconnected_client() -> Arc<whatsapp_rust::Client> {
+        Bot::builder()
+            .with_backend_arc(Arc::new(InMemoryBackend::new()))
+            .with_transport_factory(TokioWebSocketTransportFactory::new())
+            .with_http_client(UreqHttpClient::new())
+            .with_runtime(whatsapp_rust::TokioRuntime)
+            .build()
+            .await
+            .unwrap()
+            .client()
+    }
+
+    #[tokio::test]
+    async fn initial_prekey_barrier_waits_for_acknowledged_upload() {
+        let client = unconnected_client().await;
+        assert!(
+            !client
+                .persistence_manager()
+                .get_device_snapshot()
+                .server_has_prekeys
+        );
+        let mut waiting = Box::pin(wait_for_initial_prekeys(
+            &client,
+            tokio::time::Duration::from_secs(5),
+        ));
+        assert!(futures::poll!(waiting.as_mut()).is_pending());
+        client
+            .persistence_manager()
+            .modify_device(|device| device.server_has_prekeys = true)
+            .await;
+        waiting.await.unwrap();
+        wait_for_initial_prekeys(&client, tokio::time::Duration::ZERO)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn initial_prekey_barrier_fails_without_publishing_the_flag() {
+        let client = unconnected_client().await;
+        assert!(
+            wait_for_initial_prekeys(&client, tokio::time::Duration::ZERO)
+                .await
+                .is_err()
+        );
+        assert!(
+            !client
+                .persistence_manager()
+                .get_device_snapshot()
+                .server_has_prekeys
+        );
+    }
 }

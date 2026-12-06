@@ -9,6 +9,7 @@
 
 use crate::appstate::hash::HashState;
 use crate::store::error::Result;
+use crate::types::labels::{ChatLabelsView, LabelCommit};
 use async_trait::async_trait;
 use bytes::Bytes;
 use serde::{Deserialize, Serialize};
@@ -18,7 +19,171 @@ use wacore_binary::Jid;
 
 /// Inline protocol-sized message secret. The array makes invalid lengths
 /// unrepresentable without a heap allocation or pointer indirection per row.
-pub type MessageSecret = [u8; crate::reporting_token::MESSAGE_SECRET_SIZE];
+pub type MessageSecretBytes = [u8; crate::reporting_token::MESSAGE_SECRET_SIZE];
+
+/// Encoded prekeys with consecutive IDs held in one buffer.
+pub struct PackedPreKeys {
+    pub(crate) first: u32,
+    bytes: Bytes,
+    ends: Box<[u32]>,
+}
+
+impl PackedPreKeys {
+    // A removed record's end is still the next record's start.
+    const REMOVED: u32 = 1 << 31;
+
+    /// Build a batch from the exclusive byte ends of its nonempty records.
+    /// IDs starting at `first` must fit in `u32`.
+    pub fn new(first: u32, bytes: Bytes, ends: Vec<u32>) -> Result<Self> {
+        if ends.is_empty()
+            || ends[0] == 0
+            || ends.last().map(|&end| end as usize) != Some(bytes.len())
+            || bytes.len() >= Self::REMOVED as usize
+            || ends.windows(2).any(|pair| pair[0] >= pair[1])
+            || u32::try_from(ends.len() - 1)
+                .ok()
+                .and_then(|last| first.checked_add(last))
+                .is_none()
+        {
+            return Err(crate::store::error::StoreError::Validation(
+                "invalid packed prekey batch".into(),
+            ));
+        }
+        Ok(Self {
+            first,
+            bytes,
+            ends: ends.into_boxed_slice(),
+        })
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.ends.len()
+    }
+
+    pub(crate) fn get(&self, index: usize) -> Option<Bytes> {
+        Some(self.bytes.slice(self.range(index)?))
+    }
+
+    fn range(&self, index: usize) -> Option<std::ops::Range<usize>> {
+        let end = self.ends[index];
+        if end & Self::REMOVED != 0 {
+            return None;
+        }
+        let start = if index == 0 {
+            0
+        } else {
+            self.ends[index - 1] & !Self::REMOVED
+        };
+        Some(start as usize..end as usize)
+    }
+
+    pub(crate) fn remove(&mut self, index: usize) -> bool {
+        let end = &mut self.ends[index];
+        let removed = *end & Self::REMOVED != 0;
+        *end |= Self::REMOVED;
+        !removed
+    }
+
+    pub(crate) fn compact_sparse_payload(&mut self) {
+        let live_bytes = self.records().map(|(_, record)| record.len()).sum();
+        if live_bytes > self.bytes.len() / 2 {
+            return;
+        }
+        let mut payload = Vec::with_capacity(live_bytes);
+        let mut start = 0;
+        for marker in &mut self.ends {
+            let end = (*marker & !Self::REMOVED) as usize;
+            let removed = *marker & Self::REMOVED;
+            if removed == 0 {
+                payload.extend_from_slice(&self.bytes[start..end]);
+            }
+            *marker = payload.len() as u32 | removed;
+            start = end;
+        }
+        self.bytes = Bytes::from(payload);
+    }
+
+    pub(crate) fn last_present(&self) -> Option<usize> {
+        self.ends.iter().rposition(|end| end & Self::REMOVED == 0)
+    }
+
+    pub(crate) fn heap_bytes(&self) -> usize {
+        self.bytes.len() + size_of_val(self.ends.as_ref())
+    }
+
+    /// Borrow the IDs and encoded payloads without creating per-row buffers.
+    pub fn records(&self) -> impl Iterator<Item = (u32, &[u8])> {
+        (0..self.len()).filter_map(|index| {
+            self.range(index)
+                .map(|range| (self.first + index as u32, &self.bytes[range]))
+        })
+    }
+
+    /// Convert this batch to individual ID and encoded-record pairs.
+    pub fn into_records(self) -> Vec<(u32, Bytes)> {
+        let mut records = Vec::with_capacity(self.len());
+        records.extend((0..self.len()).filter_map(|index| {
+            self.get(index)
+                .map(|bytes| (self.first + index as u32, bytes))
+        }));
+        records
+    }
+}
+
+#[cfg(test)]
+mod packed_prekey_tests {
+    use super::*;
+
+    #[test]
+    fn packed_prekeys_reject_invalid_offsets_and_overflowing_ids() {
+        let bytes = Bytes::from_static(b"abc");
+        for ends in [vec![], vec![0, 3], vec![1, 1, 3], vec![2, 1, 3], vec![2]] {
+            assert!(PackedPreKeys::new(1, bytes.clone(), ends).is_err());
+        }
+        assert!(PackedPreKeys::new(u32::MAX, bytes, vec![1, 3]).is_err());
+    }
+
+    #[test]
+    fn packed_prekeys_accept_the_last_representable_id() {
+        let batch =
+            PackedPreKeys::new(u32::MAX - 1, Bytes::from_static(b"abc"), vec![1, 3]).unwrap();
+        assert_eq!(
+            batch.records().collect::<Vec<_>>(),
+            vec![(u32::MAX - 1, &b"a"[..]), (u32::MAX, &b"bc"[..])],
+        );
+    }
+}
+
+pub use crate::types::message_secret::{InvalidMessageSecret, MessageSecret};
+
+/// A validated stored secret and the parent's event time in Unix seconds.
+/// `None` means unknown, not the Unix epoch. Retention deadlines remain a
+/// separate persisted property and are not changed by this read projection.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct StoredMessageSecret {
+    pub secret: MessageSecret,
+    pub message_ts: Option<i64>,
+}
+
+impl StoredMessageSecret {
+    pub fn new(secret: MessageSecret, message_ts: Option<i64>) -> Self {
+        Self {
+            secret,
+            message_ts: message_ts.filter(|ts| *ts != 0),
+        }
+    }
+
+    /// Validate bytes read from storage, mapping malformed rows to a typed
+    /// invalid-data error without truncating, padding or logging their contents.
+    pub fn from_stored_bytes(secret: &[u8], message_ts: i64) -> Result<Self> {
+        Ok(Self::new(
+            MessageSecret::try_from(secret)
+                .map_err(crate::store::error::StoreError::InvalidMessageSecret)?,
+            Some(message_ts),
+        ))
+    }
+}
 
 /// App state synchronization key for WhatsApp's app state protocol.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -67,7 +232,7 @@ pub struct MsgSecretEntry {
     /// Message identifier. `Arc<str>` keeps entry clones used by buffered
     /// persistence cheap without changing the serialized representation.
     pub msg_id: Arc<str>,
-    pub secret: MessageSecret,
+    pub secret: MessageSecretBytes,
     /// Absolute unix-seconds retention deadline. `0` means never expire.
     /// Computed by the caller from the parent message's event time plus a
     /// per-add-on-kind horizon (see `MsgSecretRetention`). The store prunes
@@ -104,7 +269,7 @@ impl MsgSecretEntry {
         chat: &Jid,
         sender: &Jid,
         msg_id: &str,
-        secret: MessageSecret,
+        secret: MessageSecretBytes,
         expires_at: i64,
         message_ts: i64,
     ) -> Self {
@@ -223,7 +388,7 @@ mod device_info_tests {
 
     /// The packed layout is the whole point; a field added carelessly would
     /// undo it silently. Exact: the packing is the contract. Rebaseline per
-    /// [layout asserts](../../../agent_docs/layout_asserts.md).
+    /// [layout asserts](../../../agent_docs/testing.md).
     #[test]
     fn a_device_entry_is_eight_bytes() {
         assert_eq!(size_of::<DeviceInfo>(), 8);
@@ -295,7 +460,7 @@ mod device_info_tests {
     /// `Option<Box<str>>` rather than `String` + `Vec` + `Option<String>` is
     /// what keeps it within 64 bytes instead of 88. Budget, not contract:
     /// a smaller record is never a failure. Rebaseline per
-    /// [layout asserts](../../../agent_docs/layout_asserts.md).
+    /// [layout asserts](../../../agent_docs/testing.md).
     #[test]
     fn a_device_list_record_fits_sixty_four_bytes() {
         assert!(
@@ -545,6 +710,13 @@ impl crate::stats::HeapSize for DeviceListRecord {
 ///
 /// Handles identity keys, sessions, pre-keys, signed pre-keys, and sender keys
 /// for end-to-end encryption.
+///
+/// Default batch writes run individual operations in order and stop on the
+/// first error. Earlier writes may already have committed. Implementations
+/// used with [`crate::store::SignalStoreCache`] must allow the same snapshot
+/// to be written again after a failed flush. This does not make a batch atomic.
+/// Serialize session ratchet operations separately, as required by the sending
+/// context; a backend's per-method lock does not cover a read-modify-write cycle.
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 pub trait SignalStore: Send + Sync {
@@ -566,6 +738,15 @@ pub trait SignalStore: Send + Sync {
 
     /// Load an identity key for a remote address (always 32 bytes).
     async fn load_identity(&self, address: &str) -> Result<Option<[u8; 32]>>;
+
+    /// Load only the stored identities for the requested addresses.
+    /// Returns `None` when the backend does not provide a batch read.
+    async fn load_identities_batch(
+        &self,
+        _addresses: &[Arc<str>],
+    ) -> Result<Option<Vec<(Arc<str>, [u8; 32])>>> {
+        Ok(None)
+    }
 
     /// Delete an identity key.
     async fn delete_identity(&self, address: &str) -> Result<()>;
@@ -641,6 +822,19 @@ pub trait SignalStore: Send + Sync {
         Ok(true)
     }
 
+    /// Enumerate this user's addresses retained in sessions, identities or
+    /// sender-key device tracking, across all address namespaces. Recovery uses
+    /// this only when a verified account key changes without an old device list.
+    /// Backends without enumeration fail closed rather than retaining orphaned
+    /// companion state under the replacement key.
+    async fn get_signal_addresses_for_user(&self, user: &str) -> Result<Vec<Arc<str>>> {
+        let _ = user;
+        Err(crate::store::error::StoreError::Io(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "backend cannot enumerate orphaned device state for hosted identity recovery",
+        )))
+    }
+
     // --- PreKey Operations ---
 
     /// Store a pre-key.
@@ -653,6 +847,13 @@ pub trait SignalStore: Send + Sync {
             self.store_prekey(*id, record, uploaded).await?;
         }
         Ok(())
+    }
+
+    /// Store a generated batch. Backends without packed storage use their
+    /// existing batch write, including any atomicity guarantees it provides.
+    async fn store_packed_prekeys(&self, keys: PackedPreKeys, uploaded: bool) -> Result<()> {
+        self.store_prekeys_batch(&keys.into_records(), uploaded)
+            .await
     }
 
     /// Load a pre-key by ID.
@@ -806,29 +1007,25 @@ pub trait AppSyncStore: Send + Sync {
     /// Persist one applied patch as a unit: the collection's new version, the
     /// index MACs the patch removed and the MACs it added.
     ///
-    /// The default issues the three single-purpose writes in that order, so a
-    /// backend without transactions keeps its current behaviour. A backend
-    /// with them should override this with one: a paged incremental sync
-    /// commits hundreds of small patches, and on SQLite each write was its own
-    /// permit, `spawn_blocking` and WAL commit — two thirds of what a small
-    /// patch cost to persist.
+    /// Required atomic operation: the version and MAC changes must become visible
+    /// together within this backend's device scope. Apply removals before additions
+    /// when an index occurs in both. Even after an error or cancellation, storage
+    /// must contain either the previous state or the complete new patch, never a
+    /// new version paired with only some of its MAC changes.
+    ///
+    /// Use one transaction or one shared state lock, not separate get/set calls,
+    /// a non-transactional batch, or a later flush. `Ok` confirms the backend's
+    /// persistence boundary. An error is not a rollback guarantee: a post-commit
+    /// durability barrier can fail after the complete patch became visible. Keep
+    /// that cause observable; do not report such a failure as success. Recovering
+    /// delivery after a post-commit failure requires more than atomicity alone.
     async fn commit_patch(
         &self,
         name: &str,
         state: HashState,
         removed_index_macs: &[Vec<u8>],
         added: &[AppStateMutationMAC],
-    ) -> Result<()> {
-        let version = state.version;
-        self.set_version(name, state).await?;
-        if !removed_index_macs.is_empty() {
-            self.delete_mutation_macs(name, removed_index_macs).await?;
-        }
-        if !added.is_empty() {
-            self.put_mutation_macs(name, version, added).await?;
-        }
-        Ok(())
-    }
+    ) -> Result<()>;
 
     /// Delete every mutation MAC for a collection. Called on snapshot re-sync so the
     /// MAC store is rebuilt from the snapshot, matching the ltHash baseline; leftover
@@ -837,6 +1034,55 @@ pub trait AppSyncStore: Send + Sync {
 
     /// Get the most recently stored app state sync key ID.
     async fn get_latest_sync_key_id(&self) -> Result<Option<Vec<u8>>>;
+
+    /// Atomically commit a patch alongside materialized chat label mutations for
+    /// the `regular` collection. Backends without dedicated label tables may use
+    /// the default delegation to [`Self::commit_patch`].
+    async fn commit_patch_with_labels(
+        &self,
+        name: &str,
+        state: HashState,
+        removed_index_macs: &[Vec<u8>],
+        added: &[AppStateMutationMAC],
+        _label_commit: Option<LabelCommit<'_>>,
+    ) -> Result<()> {
+        self.commit_patch(name, state, removed_index_macs, added)
+            .await
+    }
+
+    /// Atomically commit a snapshot baseline (clearing prior MACs, inserting new
+    /// MACs, updating collection version, and replacing materialized chat labels
+    /// when applicable). Backends must perform this in a single transaction or
+    /// shared lock so snapshot MACs, version state, and label projection commit
+    /// atomically.
+    ///
+    /// For `regular`, `None` invalidates the projection. Pass a replacement
+    /// commit with no operations to record a confirmed empty projection.
+    async fn commit_snapshot_with_labels(
+        &self,
+        name: &str,
+        state: HashState,
+        mutation_macs: &[AppStateMutationMAC],
+        label_commit: Option<LabelCommit<'_>>,
+    ) -> Result<()>;
+
+    /// Atomically update collection version state alongside materialized label
+    /// state (used when confirming an empty `regular` bootstrap or finalizing a
+    /// snapshot without delta patches).
+    async fn set_version_with_labels(
+        &self,
+        name: &str,
+        state: HashState,
+        _label_commit: Option<LabelCommit<'_>>,
+    ) -> Result<()> {
+        self.set_version(name, state).await
+    }
+
+    /// Read custom chat labels and current memberships anchored at this device's
+    /// verified `regular` collection position.
+    async fn read_chat_labels(&self) -> Result<ChatLabelsView> {
+        Ok(ChatLabelsView::uninitialized())
+    }
 }
 
 /// Error returned by the default pending-inbound methods so a backend that does
@@ -855,6 +1101,12 @@ fn unsupported_pending_inbound() -> crate::store::error::StoreError {
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 pub trait ProtocolStore: Send + Sync {
+    /// The clock used for locally generated storage timestamps.
+    #[cfg(feature = "instance-clock")]
+    fn clock(&self) -> Option<&Arc<dyn crate::time::Clock>> {
+        None
+    }
+
     // --- Per-Device Sender Key Tracking (matches WA Web's participant.senderKey Map) ---
 
     /// Get the sender key distribution status for all known devices in a group.
@@ -969,7 +1221,7 @@ pub trait ProtocolStore: Send + Sync {
     // --- Group Metadata Cache (WA Web participant-phash re-query skip) ---
 
     /// Get the persisted, opaque serialized group metadata blob for `group_jid`.
-    /// The blob is a caller-serialized GroupInfo snapshot; backends without group
+    /// The blob is a caller-serialized GroupRoutingInfo snapshot; backends without group
     /// persistence return `None` (the group is then re-queried in full).
     async fn get_group_metadata(&self, _group_jid: &str) -> Result<Option<Vec<u8>>> {
         Ok(None)
@@ -1030,33 +1282,16 @@ pub trait ProtocolStore: Send + Sync {
     /// concurrent writers (post-send issuance, history sync) converge regardless
     /// of ordering and never regress the sender bucket.
     ///
-    /// Must be atomic w.r.t. [`put_tc_token`](Self::put_tc_token): the sender-side
-    /// issuance path and the notification writer both touch the same row, so a
-    /// non-atomic read-modify-write could drop a real token for a placeholder.
-    /// The default is a read-modify-write for third-party backends; the built-in
-    /// stores override it with a single atomic upsert.
-    async fn touch_tc_token_sender_timestamp(
-        &self,
-        jid: &str,
-        sender_timestamp: i64,
-    ) -> Result<()> {
-        let entry = match self.get_tc_token(jid).await? {
-            Some(existing) => TcTokenEntry {
-                sender_timestamp: Some(
-                    existing
-                        .sender_timestamp
-                        .map_or(sender_timestamp, |e| e.max(sender_timestamp)),
-                ),
-                ..existing
-            },
-            None => TcTokenEntry {
-                token: Vec::new(),
-                token_timestamp: sender_timestamp,
-                sender_timestamp: Some(sender_timestamp),
-            },
-        };
-        self.put_tc_token(jid, &entry).await
-    }
+    /// Required atomic merge, serialized against all writers of this row, including
+    /// [`store_received_tc_token`](Self::store_received_tc_token) and
+    /// [`put_tc_token`](Self::put_tc_token). Preserve the received token's bytes and
+    /// timestamp; a new placeholder uses `sender_timestamp` for its token timestamp.
+    /// A read followed by a write can lose a concurrent token or sender update.
+    /// Use a transaction, conditional update/CAS retry, or a lock shared by every
+    /// writer in the backend's device scope. An adapter-local lock is insufficient
+    /// if another adapter or process can write the same row.
+    async fn touch_tc_token_sender_timestamp(&self, jid: &str, sender_timestamp: i64)
+    -> Result<()>;
 
     /// Store a token received from a contact, preserving any existing
     /// `sender_timestamp`. The symmetric counterpart of
@@ -1066,47 +1301,47 @@ pub trait ProtocolStore: Send + Sync {
     ///
     /// **Newer-wins**: the token pair is overwritten only when the stored token
     /// is a byte-less placeholder or the incoming `token_timestamp` is at least
-    /// as new — a stale write must not clobber a fresher real token. Doing this
-    /// in the store (atomically for the built-in backends) is what lets the
-    /// concurrent history-sync and privacy-notification writers converge without
-    /// a lock. Same atomicity requirement as the sender bucket — the default
-    /// read-modify-write here is a best-effort for third-party backends.
+    /// as new; a stale write must not clobber a fresher real token. Equal timestamps
+    /// accept the incoming bytes. On insertion, `sender_timestamp` is `None`.
+    ///
+    /// Required atomic merge with the same backend-wide serialization requirement
+    /// as [`touch_tc_token_sender_timestamp`](Self::touch_tc_token_sender_timestamp).
+    /// The comparison and preservation must observe the row at the atomic update,
+    /// not a stale snapshot obtained through a separate read.
     async fn store_received_tc_token(
         &self,
         jid: &str,
         token: &[u8],
         token_timestamp: i64,
-    ) -> Result<()> {
-        let existing = self.get_tc_token(jid).await?;
-        // Keep a fresher real token; a placeholder never blocks the first real one.
-        if let Some(existing) = &existing
-            && !existing.token.is_empty()
-            && token_timestamp < existing.token_timestamp
-        {
-            return Ok(());
-        }
-        let sender_timestamp = existing.and_then(|existing| existing.sender_timestamp);
-        self.put_tc_token(
-            jid,
-            &TcTokenEntry {
-                token: token.to_vec(),
-                token_timestamp,
-                sender_timestamp,
-            },
-        )
-        .await
-    }
+    ) -> Result<()>;
 
     // --- Sent Message Store (retry support, matches WA Web's getMessageTable) ---
 
     /// Store a sent message's serialized payload for retry handling.
-    /// Called after each send_message(); the payload is the protobuf-encoded Message.
+    /// The payload is opaque to the backend. Ordinary sends store a protobuf-encoded
+    /// Message. Scheduled sends prefix it with local retry metadata.
     async fn store_sent_message(
         &self,
         chat_jid: &str,
         message_id: &str,
         payload: &[u8],
     ) -> Result<()>;
+
+    /// Store a scheduled retry record with expiration measured from publication.
+    /// Backends with timestamp-based expiry can use `scheduled_at` as the earliest
+    /// insertion timestamp. Scheduled records require non-consuming reads via
+    /// [`Self::get_sent_message`]. The default checks read support and uses the
+    /// backend's usual expiry policy.
+    async fn store_scheduled_sent_message(
+        &self,
+        chat_jid: &str,
+        message_id: &str,
+        payload: &[u8],
+        _scheduled_at: i64,
+    ) -> Result<()> {
+        self.get_sent_message(chat_jid, message_id).await?;
+        self.store_sent_message(chat_jid, message_id, payload).await
+    }
 
     /// Read a sent payload without removing it or refreshing its expiry.
     /// Cancellation, including detached backend I/O, must leave the row unchanged.
@@ -1176,6 +1411,99 @@ pub trait ProtocolStore: Send + Sync {
         Ok(0)
     }
 
+    /// Read a pending row without allocating its payload above `max_bytes`.
+    /// Oversized or non-BLOB rows are errors, distinct from absence. Empty bytes
+    /// are a present row; envelope validation belongs to the decoder. The length
+    /// check and read must observe the same row. This optional contract has no
+    /// fallback to the unbounded getter. The supplied lease must cover the
+    /// maximum returned payload before this operation starts.
+    async fn read_pending_inbound_bounded(
+        &self,
+        _key: PendingInboundKey<'_>,
+        _max_bytes: usize,
+        _lease: PendingInboundLease,
+    ) -> Result<Option<PendingInboundRecord>> {
+        Err(unsupported_pending_inbound())
+    }
+
+    /// Read the unique physical row for a group's non-device sender identity.
+    /// Return its actual sender spelling for subsequent CAS. Discover at most
+    /// 400 same-chat/id sender keys, each at most 128 bytes, before copying any
+    /// payload. Ambiguous aliases, invalid/oversized metadata and oversized
+    /// payloads are errors, never absence. Discovery and payload must share a
+    /// snapshot, and detached readers retain the supplied mutation-owner lease.
+    async fn read_pending_inbound_group_bounded(
+        &self,
+        _key: PendingInboundKey<'_>,
+        _max_bytes: usize,
+        _lease: PendingInboundLease,
+    ) -> Result<Option<(String, PendingInboundRecord)>> {
+        Err(unsupported_pending_inbound())
+    }
+
+    /// Replace only the exact revision observed by the owner. Absence is an
+    /// explicit expected revision. Backends must compare and write atomically,
+    /// and reject oversized existing or replacement payloads before copying. An
+    /// already installed identical replacement is an idempotent success only
+    /// because each new envelope carries its unique operation identifier.
+    /// The owned payload and its lease stay alive through all detached workers.
+    ///
+    /// The caller must retain exclusive ownership until detached workers and
+    /// retries finish, including after cancellation. Revision checks alone do
+    /// not prevent an absent-row ABA after a successor creates and deletes it.
+    async fn replace_pending_inbound_if(
+        &self,
+        _key: PendingInboundKey<'_>,
+        _expected: PendingInboundRevision,
+        _replacement: PendingInboundPayload,
+        _max_bytes: usize,
+    ) -> Result<PendingInboundMutation> {
+        Err(unsupported_pending_inbound())
+    }
+
+    /// Whether this backend can insert fresh journal rows in one transaction.
+    fn supports_pending_insert_batch(&self) -> bool {
+        false
+    }
+
+    /// Insert rows in order while their keys are absent. Identical revisions
+    /// are idempotent. A conflict leaves that row untouched and commits only the preceding rows.
+    async fn insert_pending_batch_if_missing(
+        &self,
+        _rows: &[(PendingInboundKey<'_>, &PendingInboundPayload)],
+        _max_bytes: usize,
+    ) -> Result<PendingInboundMutation> {
+        Err(unsupported_pending_inbound())
+    }
+
+    /// Delete only the exact stored bytes observed by the current owner, in one
+    /// atomic operation. Missing expected and stored revisions are a no-op
+    /// success; a present expected revision against absence is a conflict.
+    /// The same worker-terminal ownership rule as conditional
+    /// replacement applies. A conflicting revision must remain untouched.
+    async fn delete_pending_inbound_if(
+        &self,
+        _key: PendingInboundKey<'_>,
+        _expected: PendingInboundRevision,
+        _max_bytes: usize,
+        _lease: PendingInboundLease,
+    ) -> Result<PendingInboundMutation> {
+        Err(unsupported_pending_inbound())
+    }
+
+    /// Conditionally clean a group of pending rows, retaining the mutation lease.
+    /// An applied result means every revision matched. A conflict leaves that
+    /// row untouched while still deleting the other matching revisions.
+    /// Backends without this operation return `None`.
+    async fn delete_pending_inbound_batch_if(
+        &self,
+        _rows: &[(PendingInboundKey<'_>, PendingInboundRevision)],
+        _max_bytes: usize,
+        _lease: PendingInboundLease,
+    ) -> Result<Option<PendingInboundMutation>> {
+        Ok(None)
+    }
+
     /// Batched [`store_pending_inbound`](Self::store_pending_inbound): the
     /// offline drain buffers one commit-batch of messages per call, so backends
     /// should override this with a single transaction (the bundled SqliteStore
@@ -1218,12 +1546,177 @@ pub struct PendingInboundKey<'a> {
     pub id: &'a str,
 }
 
+/// Revision of the exact stored bytes, including legacy encodings. New raw
+/// envelopes must include a distinct operation identifier so successive writes
+/// with equal plaintext still have different revisions. No decode or re-encode
+/// participates in this identity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PendingInboundRevision(Option<[u8; 32]>);
+
+impl PendingInboundRevision {
+    pub const fn missing() -> Self {
+        Self(None)
+    }
+
+    pub fn for_bytes(bytes: &[u8]) -> Self {
+        use sha2::Digest;
+        Self(Some(sha2::Sha256::digest(bytes).into()))
+    }
+}
+
+/// Opaque ownership retained by every detached pending-row worker and result.
+/// The caller supplies its identity lock and byte-budget reservation together.
+/// Cloning this token must not reacquire the lock or release its reservation.
+/// Backends must capture a clone in every retry factory and detached worker.
+#[derive(Clone)]
+pub struct PendingInboundLease {
+    _keepalive: Arc<dyn crate::sync_marker::MaybeSendSync>,
+}
+
+impl PendingInboundLease {
+    pub fn new(owner: Arc<dyn crate::sync_marker::MaybeSendSync>) -> Self {
+        Self { _keepalive: owner }
+    }
+}
+
+impl std::fmt::Debug for PendingInboundLease {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PendingInboundLease")
+            .finish_non_exhaustive()
+    }
+}
+
+/// Immutable replacement bytes and the ownership that accounts for them.
+/// The caller reserves before allocating; the lease must also cover bounded
+/// prior-row scratch. SQLite's internal copies need separate peak accounting.
+#[derive(Debug, Clone)]
+pub struct PendingInboundPayload {
+    bytes: Bytes,
+    revision: PendingInboundRevision,
+    // Fields drop in declaration order: bytes must die before their charge.
+    lease: PendingInboundLease,
+}
+
+impl PendingInboundPayload {
+    pub fn new(bytes: Bytes, lease: PendingInboundLease) -> Self {
+        let revision = PendingInboundRevision::for_bytes(&bytes);
+        Self {
+            bytes,
+            revision,
+            lease,
+        }
+    }
+
+    /// Revision computed once from the immutable replacement bytes.
+    pub const fn revision(&self) -> PendingInboundRevision {
+        self.revision
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    pub fn lease(&self) -> PendingInboundLease {
+        self.lease.clone()
+    }
+}
+
+/// One bounded pending row, with its revision computed from the original bytes.
+/// Keep this wrapper, or a clone of its lease, while decoded data remains live.
+#[derive(Debug)]
+pub struct PendingInboundRecord {
+    bytes: Vec<u8>,
+    revision: PendingInboundRevision,
+    lease: PendingInboundLease,
+}
+
+impl PendingInboundRecord {
+    pub fn new(bytes: Vec<u8>, lease: PendingInboundLease) -> Self {
+        let revision = PendingInboundRevision::for_bytes(&bytes);
+        Self {
+            bytes,
+            revision,
+            lease,
+        }
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    /// Transfer the owned backing without copying it. Keep the returned lease
+    /// through decoding, then release mutation exclusion before a new write.
+    pub fn into_bytes(self) -> (Bytes, PendingInboundLease) {
+        (Bytes::from(self.bytes), self.lease)
+    }
+
+    pub const fn revision(&self) -> PendingInboundRevision {
+        self.revision
+    }
+
+    pub fn lease(&self) -> PendingInboundLease {
+        self.lease.clone()
+    }
+}
+
+/// Select a unique non-device group sender from bounded physical metadata.
+/// `None` marks metadata withheld by a backend's preallocation length check.
+#[inline(never)]
+pub fn pending_group_sender(
+    senders: &mut dyn Iterator<Item = Option<&str>>,
+    sender: &str,
+) -> Result<Option<String>> {
+    let invalid = |message: &str| crate::store::error::StoreError::Validation(message.to_owned());
+    if sender.len() > 128 {
+        return Err(invalid("group pending sender exceeds bound"));
+    }
+    let canonical = sender
+        .parse::<Jid>()
+        .map_err(|_| invalid("invalid group pending sender"))?
+        .to_non_ad();
+    let mut selected = None;
+    for (index, spelling) in senders.enumerate() {
+        if index >= 400 {
+            return Err(invalid("pending group sender count exceeds bound"));
+        }
+        let spelling = spelling
+            .filter(|value| value.len() <= 128)
+            .ok_or_else(|| invalid("pending group sender metadata exceeds bound"))?;
+        let physical = spelling
+            .parse::<Jid>()
+            .map_err(|_| invalid("invalid pending group sender metadata"))?;
+        if physical.to_non_ad() == canonical {
+            if selected.is_some() {
+                return Err(invalid("ambiguous pending group sender aliases"));
+            }
+            selected = Some(spelling);
+        }
+    }
+    Ok(selected.map(str::to_owned))
+}
+
+/// Result of an atomic conditional pending-row mutation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum PendingInboundMutation {
+    Applied,
+    Conflict,
+}
+
 /// Device data persistence operations.
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 pub trait DeviceStore: Send + Sync {
     /// Save device data.
     async fn save(&self, device: &crate::store::Device) -> Result<()>;
+
+    /// Atomically initialize an entirely empty namespace with supplied mobile keys.
+    /// Backends must reject any existing device or scoped protocol material.
+    async fn initialize_mobile_device(&self, _device: &crate::store::Device) -> Result<()> {
+        Err(crate::store::error::StoreError::InvalidConfig(
+            "atomic mobile initialization is unsupported by this backend".into(),
+        ))
+    }
 
     /// Load device data.
     async fn load(&self) -> Result<Option<crate::store::Device>>;
@@ -1320,28 +1813,32 @@ pub trait MsgSecretStore: Send + Sync {
     /// (the later non-zero parent time wins; a `0` never clobbers a known one).
     async fn put_msg_secrets(&self, entries: Vec<MsgSecretEntry>) -> Result<usize>;
 
-    /// Fetch the persisted secret; returns `None` if absent.
+    /// Read a validated secret and all available parent timestamp metadata.
+    ///
+    /// Required deliberately: an adapter migration must choose whether its
+    /// timestamp is known, rather than inheriting a default that silently loses
+    /// it. Backends without timestamps explicitly return `message_ts: None`.
+    /// Malformed persisted bytes must return `StoreError::InvalidMessageSecret`.
+    async fn get_stored_msg_secret(
+        &self,
+        chat: &str,
+        sender: &str,
+        msg_id: &str,
+    ) -> Result<Option<StoredMessageSecret>>;
+
+    /// Explicit byte-only interoperability projection. Prefer
+    /// [`Self::get_stored_msg_secret`] when the parent time matters. Even this
+    /// projection validates the persisted bytes through the named read.
     async fn get_msg_secret(
         &self,
         chat: &str,
         sender: &str,
         msg_id: &str,
-    ) -> Result<Option<Vec<u8>>>;
-
-    /// Fetch the secret together with the parent message's event time
-    /// (`message_ts`, `0` when unknown), so the receive path can enforce the
-    /// edit-processing window. Default pairs `get_msg_secret` with `0`;
-    /// backends that store `message_ts` override this.
-    async fn get_msg_secret_with_ts(
-        &self,
-        chat: &str,
-        sender: &str,
-        msg_id: &str,
-    ) -> Result<Option<(Vec<u8>, i64)>> {
+    ) -> Result<Option<Vec<u8>>> {
         Ok(self
-            .get_msg_secret(chat, sender, msg_id)
+            .get_stored_msg_secret(chat, sender, msg_id)
             .await?
-            .map(|secret| (secret, 0)))
+            .map(|stored| stored.secret.into_bytes().to_vec()))
     }
 
     /// Delete rows whose non-zero `expires_at` is at or before
@@ -1376,7 +1873,53 @@ pub trait Backend:
 {
 }
 
+impl dyn Backend + '_ {
+    #[inline]
+    pub fn instance_clock(&self) -> Option<&Arc<dyn crate::time::Clock>> {
+        #[cfg(feature = "instance-clock")]
+        return self.clock();
+        #[cfg(not(feature = "instance-clock"))]
+        None
+    }
+}
+
 impl<T> Backend for T where
     T: SignalStore + AppSyncStore + ProtocolStore + MsgSecretStore + DeviceStore + Send + Sync
 {
+}
+
+#[cfg(test)]
+mod pending_group_metadata_tests {
+    use super::*;
+
+    #[test]
+    fn pending_bounded_group_metadata_rejects_ambiguity_and_limits() {
+        assert_eq!(
+            pending_group_sender(
+                &mut [Some("200:75@lid"), Some("200:75@s.whatsapp.net")].into_iter(),
+                "200@lid"
+            )
+            .unwrap(),
+            Some("200:75@lid".into())
+        );
+        assert!(
+            pending_group_sender(
+                &mut [Some("200@lid"), Some("200:75@lid")].into_iter(),
+                "200@lid"
+            )
+            .is_err()
+        );
+        assert!(pending_group_sender(&mut [None].into_iter(), "200@lid").is_err());
+        let huge = format!("{}:75@lid", "2".repeat(129));
+        assert!(pending_group_sender(&mut [Some(huge.as_str())].into_iter(), "200@lid").is_err());
+        assert!(
+            pending_group_sender(&mut std::iter::repeat_n(Some("300@lid"), 401), "200@lid")
+                .is_err()
+        );
+        assert!(
+            pending_group_sender(&mut std::iter::repeat_n(Some("300@lid"), 400), "200@lid")
+                .unwrap()
+                .is_none()
+        );
+    }
 }

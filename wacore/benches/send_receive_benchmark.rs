@@ -1,18 +1,17 @@
 //! Full send/receive pipeline benchmarks using real `prepare_*_stanza` functions.
 
-// Tests/benches exercise the raw buffa API.
 #![allow(clippy::disallowed_methods)]
 
 use async_trait::async_trait;
-use buffa::Message as ProtoMessage;
 use std::collections::HashMap;
+use waproto::protobuf::Message as ProtoMessage;
 
 /// SipHash with fixed keys: the default RandomState seeds per process, so
 /// bucket layout (and thus cache behavior) differed between benchmark runs.
 type DetState = std::hash::BuildHasherDefault<std::hash::DefaultHasher>;
 type DetHashMap<K, V> = HashMap<K, V, DetState>;
 use std::hint::black_box;
-use wacore::client::context::{GroupInfo, SendContextResolver};
+use wacore::client::context::{GroupRoutingInfo, SendContextResolver};
 use wacore::messages::MessageUtils;
 use wacore::runtime::{AbortHandle, Runtime};
 use wacore::send::{
@@ -26,13 +25,12 @@ use wacore_binary::jid::Jid;
 use wacore_binary::marshal::marshal;
 use wacore_binary::node::{Node, NodeContent};
 use wacore_libsignal::protocol::{
-    CiphertextMessage, Direction, GenericSignedPreKey, IdentityChange, IdentityKey,
-    IdentityKeyPair, IdentityKeyStore, KeyPair, PreKeyBundle, PreKeyId, PreKeyRecord,
-    PreKeySignalMessage, PreKeyStore, ProtocolAddress, SenderKeyRecord, SenderKeyStore,
-    SessionRecord, SessionStore, SignalMessage, SignedPreKeyId, SignedPreKeyRecord,
-    SignedPreKeyStore, Timestamp, UsePQRatchet, create_sender_key_distribution_message,
-    group_decrypt, message_decrypt, message_encrypt, process_prekey_bundle,
-    process_sender_key_distribution_message,
+    CiphertextMessage, Direction, IdentityChange, IdentityKey, IdentityKeyPair, IdentityKeyStore,
+    KeyPair, PreKeyBundle, PreKeyId, PreKeyRecord, PreKeySignalMessage, PreKeyStore,
+    ProtocolAddress, SenderKeyRecord, SenderKeyStore, SessionRecord, SessionStore, SignalMessage,
+    SignedPreKeyId, SignedPreKeyRecord, SignedPreKeyStore, Timestamp, UsePQRatchet,
+    create_sender_key_distribution_message, group_decrypt, message_decrypt, message_encrypt,
+    process_prekey_bundle, process_sender_key_distribution_message,
 };
 use wacore_libsignal::store::sender_key_name::SenderKeyName;
 use waproto::whatsapp as wa;
@@ -311,7 +309,8 @@ impl User {
             .calculate_signature(&spk_pair.public_key.serialize(), &mut rng)
             .unwrap();
         let spk_record =
-            SignedPreKeyRecord::new(spk_id, Timestamp::from_epoch_millis(0), &spk_pair, &spk_sig);
+            SignedPreKeyRecord::new(spk_id, Timestamp::from_epoch_millis(0), &spk_pair, &spk_sig)
+                .expect("valid synthetic signed prekey");
 
         let mut prekeys = MemPreKeyStore(DetHashMap::default());
         let mut signed_prekeys = MemSignedPreKeyStore(DetHashMap::default());
@@ -441,23 +440,35 @@ struct MockResolver(Vec<Jid>);
 
 #[async_trait]
 impl SendContextResolver for MockResolver {
-    async fn resolve_devices(&self, _: &[Jid]) -> Result<Vec<Jid>, anyhow::Error> {
+    async fn lock_device_sessions(&self, _: &[Jid]) -> wacore::client::context::SessionLockGuard {
+        // This fixture runs pairwise session operations sequentially.
+        wacore::client::context::SessionLockGuard::none()
+    }
+
+    async fn resolve_devices(
+        &self,
+        _: &[Jid],
+    ) -> Result<Vec<Jid>, wacore::client::context::SendContextError> {
         Ok(self.0.clone())
     }
-    async fn fetch_prekeys(&self, _: &[Jid]) -> Result<HashMap<Jid, PreKeyBundle>, anyhow::Error> {
+    async fn fetch_prekeys(
+        &self,
+        _: &[Jid],
+    ) -> Result<HashMap<Jid, PreKeyBundle>, wacore::client::context::SendContextError> {
         Ok(HashMap::new())
     }
     async fn fetch_prekeys_for_identity_check(
         &self,
         _: &[Jid],
-    ) -> Result<wacore::prekeys::PreKeyFetchOutcome, anyhow::Error> {
+    ) -> Result<wacore::prekeys::PreKeyFetchOutcome, wacore::client::context::SendContextError>
+    {
         Ok(wacore::prekeys::PreKeyFetchOutcome::default())
     }
-    async fn resolve_group_info(
+    async fn resolve_group_routing_info(
         &self,
         _: &Jid,
-    ) -> Result<std::sync::Arc<GroupInfo>, anyhow::Error> {
-        Ok(std::sync::Arc::new(GroupInfo::new(
+    ) -> Result<std::sync::Arc<GroupRoutingInfo>, wacore::client::context::SendContextError> {
+        Ok(std::sync::Arc::new(GroupRoutingInfo::new(
             self.0.clone(),
             AddressingMode::Pn,
         )))
@@ -469,9 +480,10 @@ impl SendContextResolver for MockResolver {
 // ---------------------------------------------------------------------------
 
 fn text_msg() -> wa::Message {
-    wa::Message {
-        conversation: Some("Hello, this is a benchmark message.".to_string()),
-        ..Default::default()
+    {
+        let mut proto = wa::Message::default();
+        proto.conversation = Some("Hello, this is a benchmark message.".to_string());
+        proto
     }
 }
 
@@ -593,11 +605,13 @@ fn decrypt_group(
 /// Only the bytes matter here — it is serialised into the stanza, never
 /// validated by the sender.
 fn bench_account() -> wa::ADVSignedDeviceIdentity {
-    wa::ADVSignedDeviceIdentity {
-        details: Some(vec![0xAD; 32]),
-        account_signature_key: Some(vec![0xAC; 32]),
-        account_signature: Some(vec![0x51; 64]),
-        device_signature: Some(vec![0xD5; 64]),
+    {
+        let mut proto = wa::ADVSignedDeviceIdentity::default();
+        proto.details = Some(vec![0xAD; 32]);
+        proto.account_signature_key = Some(vec![0xAC; 32]);
+        proto.account_signature = Some(vec![0x51; 64]);
+        proto.device_signature = Some(vec![0xD5; 64]);
+        proto
     }
 }
 
@@ -664,7 +678,7 @@ struct GrpSendData {
     /// instructions at 512 members, and the entire reason this benchmark
     /// appeared to scale with group size while `prepare_group_stanza` itself is
     /// flat (334.0K at 8 members, 334.1K at 512).
-    group_info: GroupInfo,
+    group_info: GroupRoutingInfo,
     /// Warm-send fixture: the resolved set with its phash memo pre-warmed in
     /// setup, like the per-group device memo serves production repeat sends.
     resolved_for_phash: Option<std::sync::Arc<wacore::send::ResolvedGroupDevices>>,
@@ -720,7 +734,7 @@ fn setup_group_send(n: usize) -> GrpSendData {
     if !participants.iter().any(|p| p.is_same_user_as(&own_base)) {
         participants.push(own_base);
     }
-    let group_info = GroupInfo::new(participants, AddressingMode::Pn);
+    let group_info = GroupRoutingInfo::new(participants, AddressingMode::Pn);
 
     GrpSendData {
         alice,
@@ -797,7 +811,8 @@ fn setup_group_recv() -> GrpRecvData {
     // (server strips <participants> before forwarding to recipients)
     let resolver = MockResolver(vec![bob.jid.clone()]);
     let own_jid = alice.jid.clone();
-    let group_info = GroupInfo::new(vec![bob.jid.clone(), alice.jid.clone()], AddressingMode::Pn);
+    let group_info =
+        GroupRoutingInfo::new(vec![bob.jid.clone(), alice.jid.clone()], AddressingMode::Pn);
 
     let mut stores = SignalStores {
         sender_key_store: &mut alice.sender_keys,
@@ -950,6 +965,7 @@ fn run_dm_fanout(d: &mut DmFanoutData) {
             own_lid: None,
             account: Some(&d.account),
             to: &d.to_jid,
+            peer_recipient_pn: None,
             message: &d.msg,
             message_id: "b-dm",
             edit: None,
@@ -970,6 +986,48 @@ fn bench_dm_send(bencher: divan::Bencher) {
     bencher
         .with_inputs(setup_dm_fanout_1)
         .bench_refs(run_dm_fanout);
+}
+
+/// One addressed retry using the same synthetic, acknowledged-session fixture
+/// as the normal send benchmarks. Includes padding, encryption and wire encoding.
+#[divan::bench(args = [false, true])]
+fn bench_pairwise_retry(bencher: divan::Bencher, view_once: bool) {
+    bencher
+        .with_inputs(|| {
+            let mut data = setup_dm_send();
+            data.msg = {
+                let mut proto = wa::Message::default();
+                proto.image_message = Some({
+                    let mut proto = wa::message::ImageMessage::default();
+                    proto.view_once = Some(view_once);
+                    proto
+                })
+                .into();
+                proto
+            };
+            data
+        })
+        .bench_refs(|data| {
+            let node = futures::executor::block_on(wacore::send::prepare_pairwise_retry_stanza(
+                &mut data.alice.sessions,
+                &mut data.alice.identity,
+                wacore::send::PairwiseRetryRequest {
+                    destination: wacore::send::PairwiseRetryDestination::Direct {
+                        to: data.bob_jid.clone(),
+                        recipient: None,
+                    },
+                    encryption_jid: data.bob_jid.clone(),
+                    message: &data.msg,
+                    message_id: "b-retry".into(),
+                    retry_count: 1,
+                    account: Some(&data.account),
+                    edit: None,
+                    pre_encoded: None,
+                },
+            ))
+            .expect("synthetic acknowledged session must prepare a retry stanza");
+            black_box(marshal(&node).expect("synthetic retry stanza must encode"));
+        });
 }
 
 /// Multi-device recipient: the shape that actually spawns encrypt tasks.

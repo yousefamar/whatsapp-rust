@@ -1,22 +1,144 @@
 //! Tokio WebSocket transport for whatsapp-rust.
 //!
-//! For custom connections, use [`from_websocket`].
+//! For custom byte streams (including proxy tunnels), use
+//! [`TokioWebSocketTransportFactory::with_dialer`]. For already-upgraded sockets,
+//! use [`from_websocket`]. This transport requires a native Tokio runtime; it
+//! does not support browser WASM.
+
+#[cfg(feature = "tcp")]
+mod tcp;
+#[cfg(feature = "tcp")]
+pub use tcp::{TokioTcpTransportFactory, from_byte_stream};
 
 use async_trait::async_trait;
 use bytes::Bytes;
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
 use log::{debug, warn};
-use std::sync::{Arc, Once};
+use rustls::crypto::CryptoProvider;
+use std::sync::Arc;
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, OnceCell};
+use tokio_rustls::TlsConnector;
 use tokio_websockets::{ClientBuilder, Message, WebSocketStream};
 use wacore::net::{
-    DisconnectReason, Transport, TransportEvent, TransportFactory, WHATSAPP_WEB_ORIGIN,
-    WHATSAPP_WEB_WS_URL,
+    DisconnectReason, Transport, TransportError, TransportEvent, TransportFactory,
+    WHATSAPP_WEB_ORIGIN, WHATSAPP_WEB_WS_URL,
 };
 
 pub use tokio_websockets::Connector;
+
+/// Typed error for [`TokioWebSocketTransportFactory`] and associated transport adapters.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum TokioTransportError {
+    #[error("Socket is closed")]
+    SocketClosed,
+
+    #[error("WebSocket send error: {0}")]
+    WebSocketSend(#[source] tokio_websockets::Error),
+
+    #[error("WebSocket connect failed: {0}")]
+    Connect(#[source] tokio_websockets::Error),
+
+    #[error("Stream dial failed: {0}")]
+    Dial(#[source] Box<TokioTransportError>),
+
+    #[error("Failed to parse URL")]
+    UrlParse(#[source] http::uri::InvalidUri),
+
+    #[error("Invalid Origin {origin:?}: {source}")]
+    InvalidOrigin {
+        origin: String,
+        #[source]
+        source: http::header::InvalidHeaderValue,
+    },
+
+    #[error("Failed to set Origin header: {0}")]
+    SetOriginHeader(#[source] tokio_websockets::Error),
+
+    #[error("cannot resolve host")]
+    CannotResolveHost,
+
+    #[error("No rustls crypto provider configured")]
+    MissingCryptoProvider,
+
+    #[error("Invalid rustls client configuration")]
+    TlsConfig(#[source] rustls::Error),
+
+    #[error("unsupported scheme")]
+    UnsupportedScheme,
+
+    #[error("Invalid URL port")]
+    InvalidPort,
+
+    #[cfg(feature = "tcp")]
+    #[error("invalid bracketed IPv6 TCP host")]
+    InvalidBracketedIpv6,
+
+    #[cfg(feature = "tcp")]
+    #[error("TCP destination requires a host without URL syntax and a nonzero port")]
+    InvalidTcpDestination,
+
+    #[cfg(feature = "tcp")]
+    #[error("TCP connection failed: {0}")]
+    TcpConnect(#[source] std::io::Error),
+
+    #[cfg(feature = "tcp")]
+    #[error("setting TCP_NODELAY: {0}")]
+    TcpNoDelay(#[source] std::io::Error),
+
+    #[cfg(feature = "tcp")]
+    #[error("TCP transport is closed")]
+    TcpClosed,
+
+    #[cfg(feature = "tcp")]
+    #[error("TCP transport closed during write")]
+    TcpClosedDuringWrite,
+
+    #[cfg(feature = "tcp")]
+    #[error("TCP write failed: {0}")]
+    TcpWrite(#[source] std::io::Error),
+
+    #[cfg(feature = "tcp")]
+    #[error("TCP flush failed: {0}")]
+    TcpFlush(#[source] std::io::Error),
+
+    #[error("{0}")]
+    Custom(#[source] Box<dyn std::error::Error + Send + Sync>),
+
+    #[error("{0}")]
+    Io(#[from] std::io::Error),
+}
+
+impl TokioTransportError {
+    pub fn custom(err: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Self {
+        Self::Custom(err.into())
+    }
+}
+
+/// A connected byte stream on which the factory performs TLS and WebSocket upgrade.
+pub trait DialStream: AsyncRead + AsyncWrite + Send + Unpin {}
+
+impl<S: AsyncRead + AsyncWrite + Send + Unpin> DialStream for S {}
+
+/// Type-erased stream returned by a [`StreamDialer`].
+pub type BoxedStream = Box<dyn DialStream>;
+
+/// Supplies a connected, unencrypted byte stream, without a WebSocket upgrade.
+///
+/// `host` is the URL hostname (IPv6 without brackets), and `port` is its explicit
+/// port or 80/443 for ws/wss. A tunnel must target these, not replace the URL:
+/// the factory still uses the URL for TLS verification/SNI and HTTP Host/path.
+/// Implementations own DNS, proxy negotiation, authentication and socket options.
+///
+/// The future is awaited inline, inside the client's existing transport timeout.
+/// Cancellation drops it (and any stream it owns); implementations must not leave
+/// detached connection tasks running. Errors retain their source chain.
+#[async_trait]
+pub trait StreamDialer: Send + Sync {
+    async fn dial(&self, host: &str, port: u16) -> Result<BoxedStream, TokioTransportError>;
+}
 
 const EVENT_CHANNEL_CAPACITY: usize = 64;
 
@@ -41,7 +163,34 @@ fn transport_resource_estimate() -> wacore::stats::TransportResourceReport {
     }
 }
 
-static CRYPTO_PROVIDER_INIT: Once = Once::new();
+#[cfg(any(feature = "ring", feature = "aws-lc-rs"))]
+static BUILT_IN_PROVIDER: std::sync::LazyLock<Arc<CryptoProvider>> =
+    std::sync::LazyLock::new(|| {
+        #[cfg(feature = "aws-lc-rs")]
+        let provider = rustls::crypto::aws_lc_rs::default_provider();
+        #[cfg(all(feature = "ring", not(feature = "aws-lc-rs")))]
+        let provider = rustls::crypto::ring::default_provider();
+        Arc::new(provider)
+    });
+
+fn tls_provider() -> Result<Arc<CryptoProvider>, TokioTransportError> {
+    if let Some(provider) = CryptoProvider::get_default() {
+        return Ok(Arc::clone(provider));
+    }
+    #[cfg(any(feature = "ring", feature = "aws-lc-rs"))]
+    return Ok(Arc::clone(&BUILT_IN_PROVIDER));
+
+    #[cfg(not(any(feature = "ring", feature = "aws-lc-rs")))]
+    Err(TokioTransportError::MissingCryptoProvider)
+}
+
+#[cfg(not(feature = "danger-skip-tls-verify"))]
+static DEFAULT_WEBPKI_ROOTS: std::sync::LazyLock<Arc<rustls::RootCertStore>> =
+    std::sync::LazyLock::new(|| {
+        let mut roots = rustls::RootCertStore::empty();
+        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        Arc::new(roots)
+    });
 
 /// rustls 0.23.43 divides this budget by eight to size its server-name queue,
 /// then evicts when the queue reaches capacity. Two slots retain one name;
@@ -64,18 +213,16 @@ fn size_for_one_host(mut config: rustls::ClientConfig) -> rustls::ClientConfig {
 /// hosts it still works, but only the most recent ones keep their tickets; size
 /// it back up if that is the shape you need.
 ///
-/// On first call, installs `ring` as the global rustls crypto provider
-/// (no-op if one is already installed).
-pub fn default_tls_connector() -> Connector {
-    CRYPTO_PROVIDER_INIT.call_once(|| {
-        let _ = rustls::crypto::ring::default_provider().install_default();
-    });
+/// Uses the application's installed rustls provider when available. Otherwise,
+/// AWS-LC takes precedence over Ring when both Cargo features are enabled.
+/// Returns an error if neither source supplies a usable provider.
+pub fn default_tls_connector() -> Result<Connector, TokioTransportError> {
+    let builder = rustls::ClientConfig::builder_with_provider(tls_provider()?)
+        .with_safe_default_protocol_versions()
+        .map_err(TokioTransportError::TlsConfig)?;
 
     #[cfg(feature = "danger-skip-tls-verify")]
-    {
-        use std::sync::Arc as StdArc;
-        use tokio_rustls::TlsConnector;
-
+    let builder = {
         warn!("TLS certificate verification is DISABLED");
 
         #[derive(Debug)]
@@ -129,32 +276,16 @@ pub fn default_tls_connector() -> Connector {
             }
         }
 
-        let config = size_for_one_host(
-            rustls::ClientConfig::builder()
-                .dangerous()
-                .with_custom_certificate_verifier(StdArc::new(NoVerifier))
-                .with_no_client_auth(),
-        );
-
-        Connector::Rustls(TlsConnector::from(StdArc::new(config)))
-    }
+        builder
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(NoVerifier))
+    };
 
     #[cfg(not(feature = "danger-skip-tls-verify"))]
-    {
-        use std::sync::Arc as StdArc;
-        use tokio_rustls::TlsConnector;
+    let builder = builder.with_root_certificates(Arc::clone(&DEFAULT_WEBPKI_ROOTS));
 
-        let mut root_store = rustls::RootCertStore::empty();
-        root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-
-        let config = size_for_one_host(
-            rustls::ClientConfig::builder()
-                .with_root_certificates(root_store)
-                .with_no_client_auth(),
-        );
-
-        Connector::Rustls(TlsConnector::from(StdArc::new(config)))
-    }
+    let config = size_for_one_host(builder.with_no_client_auth());
+    Ok(Connector::Rustls(TlsConnector::from(Arc::new(config))))
 }
 
 type Sink<S> = SplitSink<WebSocketStream<S>, Message>;
@@ -177,15 +308,13 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> WsTransport<S> {
 
 #[async_trait]
 impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> Transport for WsTransport<S> {
-    async fn send(&self, data: Bytes) -> Result<(), anyhow::Error> {
+    async fn send(&self, data: Bytes) -> Result<(), TransportError> {
         let mut guard = self.sink.lock().await;
-        let sink = guard
-            .as_mut()
-            .ok_or_else(|| anyhow::anyhow!("Socket is closed"))?;
+        let sink = guard.as_mut().ok_or(TokioTransportError::SocketClosed)?;
         debug!("--> Sending {} bytes", data.len());
         sink.send(Message::binary(data))
             .await
-            .map_err(|e| anyhow::anyhow!("WebSocket send error: {e}"))?;
+            .map_err(TokioTransportError::WebSocketSend)?;
         Ok(())
     }
 
@@ -244,6 +373,26 @@ fn handoff_bytes(payload: tokio_websockets::Payload) -> Bytes {
     }
 }
 
+macro_rules! until_shutdown {
+    ($shutdown:expr, $future:expr) => {{
+        let mut work = ::std::pin::pin!($future);
+        let mut stop = ::std::pin::pin!(($shutdown).changed());
+        ::std::future::poll_fn(|cx| {
+            if !tokio::task::coop::has_budget_remaining() {
+                // Register a wake without spending budget before polling the branches.
+                let _ = tokio::task::coop::poll_proceed(cx);
+                return ::std::task::Poll::Pending;
+            }
+            if ::std::future::Future::poll(stop.as_mut(), cx).is_ready() {
+                ::std::task::Poll::Ready(None)
+            } else {
+                ::std::future::Future::poll(work.as_mut(), cx).map(Some)
+            }
+        })
+        .await
+    }};
+}
+
 async fn read_pump<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     mut stream: SplitStream<WebSocketStream<S>>,
     tx: async_channel::Sender<TransportEvent>,
@@ -255,60 +404,68 @@ async fn read_pump<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     // abrupt EOF or a read error in the logs.
     let mut reason = DisconnectReason::Unknown;
     loop {
-        tokio::select! {
-            biased;
-            _ = shutdown.changed() => break,
-            next = stream.next() => match next {
-                Some(Ok(msg)) if msg.is_binary() => {
-                    let payload = msg.into_payload();
-                    debug!("<-- Received WebSocket data: {} bytes", payload.len());
-                    let bytes = handoff_bytes(payload);
-                    tokio::select! {
-                        biased;
-                        _ = shutdown.changed() => break,
-                        r = tx.send(TransportEvent::DataReceived(bytes)) => {
-                            if r.is_err() {
-                                warn!("Event receiver dropped");
-                                break;
-                            }
-                        }
-                    }
-                }
-                Some(Ok(msg)) if msg.is_close() => {
-                    reason = match msg.as_close() {
-                        Some((code, text)) => DisconnectReason::ServerClose {
-                            code: Some(u16::from(code)),
-                            reason: text.to_owned(),
-                        },
-                        None => DisconnectReason::ServerClose {
-                            code: None,
-                            reason: String::new(),
-                        },
-                    };
-                    debug!("Received close frame: {reason}");
+        let Some(next) = until_shutdown!(shutdown, stream.next()) else {
+            break;
+        };
+        match next {
+            Some(Ok(msg)) if msg.is_binary() => {
+                let payload = msg.into_payload();
+                debug!("<-- Received WebSocket data: {} bytes", payload.len());
+                let bytes = handoff_bytes(payload);
+                let Some(result) =
+                    until_shutdown!(shutdown, tx.send(TransportEvent::DataReceived(bytes)))
+                else {
+                    break;
+                };
+                if result.is_err() {
+                    warn!("Event receiver dropped");
                     break;
                 }
-                Some(Ok(_)) => {} // ping/pong/text handled by tokio-websockets
-                Some(Err(e)) => {
-                    reason = DisconnectReason::ReadError(e.to_string());
-                    warn!("WebSocket read error: {e}");
-                    break;
-                }
-                None => {
-                    reason = DisconnectReason::StreamEnded;
-                    debug!("WebSocket stream ended");
-                    break;
-                }
-            },
+            }
+            Some(Ok(msg)) if msg.is_close() => {
+                reason = match msg.as_close() {
+                    Some((code, text)) => DisconnectReason::ServerClose {
+                        code: Some(u16::from(code)),
+                        reason: text.to_owned(),
+                    },
+                    None => DisconnectReason::ServerClose {
+                        code: None,
+                        reason: String::new(),
+                    },
+                };
+                debug!("Received close frame: {reason}");
+                break;
+            }
+            Some(Ok(_)) => {} // ping/pong/text handled by tokio-websockets
+            Some(Err(e)) => {
+                reason = DisconnectReason::ReadError(e.to_string());
+                warn!("WebSocket read error: {e}");
+                break;
+            }
+            None => {
+                reason = DisconnectReason::StreamEnded;
+                debug!("WebSocket stream ended");
+                break;
+            }
         }
     }
 
-    let _ = tx.send(TransportEvent::Disconnected(reason)).await;
+    if *shutdown.borrow() {
+        let _ = tokio::time::timeout(
+            std::time::Duration::from_millis(500),
+            tx.send(TransportEvent::Disconnected(reason)),
+        )
+        .await;
+    } else {
+        let _ = until_shutdown!(shutdown, tx.send(TransportEvent::Disconnected(reason)));
+    }
 }
 
 /// Wraps an already-upgraded [`WebSocketStream`] into a [`Transport`] + event channel.
 ///
-/// Useful for custom connection strategies (e.g. IPv4 preference, TCP keepalive).
+/// For custom dialing (e.g. proxy tunnels, IPv4 preference, TCP keepalive), prefer
+/// [`TokioWebSocketTransportFactory::with_dialer`] to retain the canonical upgrade.
+/// This function remains available when the caller intentionally owns the upgrade.
 pub fn from_websocket<S>(
     ws: WebSocketStream<S>,
 ) -> (Arc<dyn Transport>, async_channel::Receiver<TransportEvent>)
@@ -331,15 +488,17 @@ where
 
 /// Default [`TransportFactory`] using system DNS, TCP, and TLS.
 ///
-/// For custom connection logic, use [`from_websocket`] directly.
+/// Use [`Self::with_dialer`] to replace only the connection step while retaining
+/// TLS configuration, resumption, and the canonical WebSocket upgrade.
 pub struct TokioWebSocketTransportFactory {
     url: String,
     connector: Option<Connector>,
     /// Built on the first dial and kept. Rebuilding it per connection cost a
     /// fresh TLS config every reconnect and left the resumption store inside
     /// it permanently empty, so resumption could never fire.
-    default_connector: std::sync::OnceLock<Connector>,
+    default_connector: OnceCell<Connector>,
     origin: Option<String>,
+    dialer: Option<Arc<dyn StreamDialer>>,
 }
 
 impl TokioWebSocketTransportFactory {
@@ -347,13 +506,48 @@ impl TokioWebSocketTransportFactory {
         Self {
             url: WHATSAPP_WEB_WS_URL.to_string(),
             connector: None,
-            default_connector: std::sync::OnceLock::new(),
+            default_connector: OnceCell::new(),
             origin: Some(WHATSAPP_WEB_ORIGIN.to_string()),
+            dialer: None,
         }
     }
 
     pub fn with_url(mut self, url: impl Into<String>) -> Self {
         self.url = url.into();
+        self
+    }
+
+    /// Replace system DNS/TCP dialing with a caller-supplied connected byte stream.
+    ///
+    /// The factory still performs TLS for `wss` using its retained default or
+    /// [`Self::with_connector`] connector, then the same upgrade and Origin policy
+    /// as direct dialing. `ws` stays plaintext, even with a TLS connector selected.
+    /// The hook accepts `ws`/`wss` URLs with a hostname and a valid optional `u16`
+    /// port; malformed destinations are rejected before the dialer runs. The
+    /// no-hook path retains tokio-websockets' URL handling.
+    /// No proxy protocol is implemented here. Unlike [`from_websocket`], the caller
+    /// must supply a stream **before** TLS/HTTP upgrade. Existing factory callers
+    /// need no changes. This adds one stream allocation and dynamic I/O dispatch
+    /// only on the custom path; the direct path remains unboxed.
+    ///
+    /// ```
+    /// use async_trait::async_trait;
+    /// use whatsapp_rust_tokio_transport::{
+    ///     BoxedStream, StreamDialer, TokioTransportError, TokioWebSocketTransportFactory,
+    /// };
+    ///
+    /// struct Dialer;
+    /// #[async_trait]
+    /// impl StreamDialer for Dialer {
+    ///     async fn dial(&self, host: &str, port: u16) -> Result<BoxedStream, TokioTransportError> {
+    ///         // A proxy implementation would establish its tunnel here instead.
+    ///         Ok(Box::new(tokio::net::TcpStream::connect((host, port)).await?))
+    ///     }
+    /// }
+    /// let factory = TokioWebSocketTransportFactory::new().with_dialer(Dialer);
+    /// ```
+    pub fn with_dialer(mut self, dialer: impl StreamDialer + 'static) -> Self {
+        self.dialer = Some(Arc::new(dialer));
         self
     }
 
@@ -379,21 +573,21 @@ impl TokioWebSocketTransportFactory {
     /// Use a custom TLS [`Connector`] instead of the built-in default.
     ///
     /// This is the primary extension point for custom TLS configuration
-    /// (e.g. custom CA certificates, client certs). For full proxy support,
-    /// implement [`TransportFactory`] directly and use [`from_websocket`].
+    /// (e.g. custom CA certificates, client certs). For proxy tunnels, use
+    /// [`Self::with_dialer`] so the factory retains ownership of TLS and upgrade.
     ///
     /// Repeated dials on one factory retain its default connector. Separate
     /// factories build separate defaults. To share TLS configuration and session
     /// storage across factories, clone the rustls payload, not `Connector`:
     ///
-    /// ```
+    /// ```no_run
     /// use whatsapp_rust_tokio_transport::{
     ///     Connector, TokioWebSocketTransportFactory, default_tls_connector,
     /// };
     ///
-    /// # fn main() -> anyhow::Result<()> {
-    /// let Connector::Rustls(tls) = default_tls_connector() else {
-    ///     anyhow::bail!("expected the default rustls connector");
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let Connector::Rustls(tls) = default_tls_connector()? else {
+    ///     panic!("expected the default rustls connector");
     /// };
     /// let primary = TokioWebSocketTransportFactory::new()
     ///     .with_connector(Connector::Rustls(tls.clone()));
@@ -426,39 +620,147 @@ impl Default for TokioWebSocketTransportFactory {
 impl TransportFactory for TokioWebSocketTransportFactory {
     async fn create_transport(
         &self,
-    ) -> Result<(Arc<dyn Transport>, async_channel::Receiver<TransportEvent>), anyhow::Error> {
-        let uri: http::Uri = self
-            .url
-            .parse()
-            .map_err(|e| anyhow::anyhow!("Failed to parse URL: {e}"))?;
+    ) -> Result<(Arc<dyn Transport>, async_channel::Receiver<TransportEvent>), TransportError> {
+        let uri: http::Uri = self.url.parse().map_err(TokioTransportError::UrlParse)?;
+        let custom_dial = if let Some(dialer) = &self.dialer {
+            let (host, port) = dial_destination(&uri)?;
+            Some((dialer, host, port))
+        } else {
+            None
+        };
 
-        let connector = match &self.connector {
-            Some(c) => c,
-            None => self.default_connector.get_or_init(default_tls_connector),
+        let connector = match (uri.scheme_str(), &self.connector) {
+            (Some("ws"), _) => &Connector::Plain,
+            (Some("wss"), Some(connector)) => connector,
+            (Some("wss"), None) => {
+                self.default_connector
+                    .get_or_try_init(|| async { default_tls_connector() })
+                    .await?
+            }
+            _ => return Err(TokioTransportError::UnsupportedScheme.into()),
         };
 
         let mut builder = ClientBuilder::from_uri(uri).connector(connector);
         if let Some(origin) = &self.origin {
-            let value = http::HeaderValue::from_str(origin)
-                .map_err(|e| anyhow::anyhow!("Invalid Origin {origin:?}: {e}"))?;
+            let value = http::HeaderValue::from_str(origin).map_err(|source| {
+                TokioTransportError::InvalidOrigin {
+                    origin: origin.clone(),
+                    source,
+                }
+            })?;
             builder = builder
                 .add_header(http::header::ORIGIN, value)
-                .map_err(|e| anyhow::anyhow!("Failed to set Origin header: {e}"))?;
+                .map_err(TokioTransportError::SetOriginHeader)?;
         }
 
         debug!("Dialing WebSocket");
-        let (ws, _) = builder
-            .connect()
-            .await
-            .map_err(|e| anyhow::anyhow!("WebSocket connect failed: {e}"))?;
-
-        Ok(from_websocket(ws))
+        if let Some((dialer, host, port)) = custom_dial {
+            let stream = dialer
+                .dial(&host, port)
+                .await
+                .map_err(|error| TokioTransportError::Dial(Box::new(error)))?;
+            let stream = connector.wrap(&host, stream).await.map_err(connect_error)?;
+            let (ws, _) = builder.connect_on(stream).await.map_err(connect_error)?;
+            Ok(from_websocket(ws))
+        } else {
+            let (ws, _) = builder.connect().await.map_err(connect_error)?;
+            Ok(from_websocket(ws))
+        }
     }
+}
+
+fn dial_destination(uri: &http::Uri) -> Result<(String, u16), TokioTransportError> {
+    let authority = uri
+        .authority()
+        .ok_or(TokioTransportError::CannotResolveHost)?;
+    let host = authority.host();
+    if host
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .is_empty()
+    {
+        return Err(TokioTransportError::CannotResolveHost);
+    }
+    let default_port = match uri.scheme_str() {
+        Some("ws") => 80,
+        Some("wss") => 443,
+        _ => return Err(TokioTransportError::UnsupportedScheme),
+    };
+    // http::Uri accepts invalid explicit ports, then port_u16() returns None.
+    // Do not hand caller code a different target via a silent 80/443 fallback.
+    // The no-hook path deliberately retains upstream connect() behavior.
+    let host_port = authority.as_str().rsplit('@').next().unwrap_or_default();
+    let suffix = host_port.strip_prefix(host).unwrap_or_default();
+    let port = if let Some(port) = suffix.strip_prefix(':') {
+        // Integer parsing accepts a leading '+', but URL ports are digits only.
+        if !port.bytes().all(|byte| byte.is_ascii_digit()) {
+            return Err(TokioTransportError::InvalidPort);
+        }
+        port.parse::<u16>()
+            .map_err(|_| TokioTransportError::InvalidPort)?
+    } else {
+        default_port
+    };
+    // Match tokio-websockets: IPv6 brackets belong in HTTP Host, not TLS/DNS.
+    Ok((
+        host.trim_start_matches('[')
+            .trim_end_matches(']')
+            .to_owned(),
+        port,
+    ))
+}
+
+fn connect_error(error: tokio_websockets::Error) -> TokioTransportError {
+    TokioTransportError::Connect(error)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn read_selector_prioritizes_shutdown() {
+        let (signal, mut shutdown) = tokio::sync::watch::channel(false);
+        signal.send_replace(true);
+        let result = until_shutdown!(
+            shutdown,
+            std::future::poll_fn(|_| -> std::task::Poll<()> {
+                panic!("read was polled after shutdown");
+            })
+        );
+        assert_eq!(result, None);
+    }
+
+    #[tokio::test]
+    async fn read_selector_yields_when_task_budget_is_spent() {
+        use std::cell::Cell;
+        use std::future::poll_fn;
+        use std::pin::pin;
+        use std::task::Poll;
+
+        let (signal, mut shutdown) = tokio::sync::watch::channel(false);
+        let polled = Cell::new(false);
+        let mut future = pin!(async {
+            until_shutdown!(
+                shutdown,
+                poll_fn(|_| {
+                    polled.set(true);
+                    Poll::Ready(())
+                })
+            )
+        });
+        while tokio::task::coop::has_budget_remaining() {
+            tokio::task::consume_budget().await;
+        }
+        poll_fn(|cx| {
+            assert!(future.as_mut().poll(cx).is_pending());
+            assert!(!polled.get());
+            Poll::Ready(())
+        })
+        .await;
+        assert_eq!(future.await, Some(()));
+        drop(signal);
+    }
 
     /// A large read must reach the frame decoder as a uniquely-owned `Bytes`
     /// or `feed_owned` cannot adopt it. The production input is always shared
@@ -514,10 +816,33 @@ mod tests {
         );
     }
 
+    struct TcpDialer;
+
+    #[async_trait]
+    impl StreamDialer for TcpDialer {
+        async fn dial(&self, host: &str, port: u16) -> Result<BoxedStream, TokioTransportError> {
+            Ok(Box::new(
+                tokio::net::TcpStream::connect((host, port)).await?,
+            ))
+        }
+    }
+
+    fn with_test_dialer(
+        factory: TokioWebSocketTransportFactory,
+        custom: bool,
+    ) -> TokioWebSocketTransportFactory {
+        if custom {
+            factory.with_dialer(TcpDialer)
+        } else {
+            factory
+        }
+    }
+
+    #[cfg(any(feature = "ring", feature = "aws-lc-rs"))]
     async fn attempt_dial(factory: &mut TokioWebSocketTransportFactory) {
         tokio::time::timeout(std::time::Duration::from_secs(5), async {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-            factory.url = format!("ws://{}/ws/chat", listener.local_addr().unwrap());
+            factory.url = format!("wss://{}/ws/chat", listener.local_addr().unwrap());
             let server = async { drop(listener.accept().await.unwrap()) };
             let client = async { assert!(factory.create_transport().await.is_err()) };
             tokio::join!(server, client);
@@ -526,9 +851,21 @@ mod tests {
         .expect("local dial timed out");
     }
 
+    #[cfg(any(feature = "ring", feature = "aws-lc-rs"))]
     #[tokio::test]
     async fn the_default_connector_is_retained_across_dials() {
-        let mut factory = TokioWebSocketTransportFactory::new();
+        check_default_connector_retention(false).await;
+    }
+
+    #[cfg(any(feature = "ring", feature = "aws-lc-rs"))]
+    #[tokio::test]
+    async fn custom_dials_retain_the_default_connector() {
+        check_default_connector_retention(true).await;
+    }
+
+    #[cfg(any(feature = "ring", feature = "aws-lc-rs"))]
+    async fn check_default_connector_retention(custom: bool) {
+        let mut factory = with_test_dialer(TokioWebSocketTransportFactory::new(), custom);
         assert!(factory.default_connector.get().is_none());
 
         attempt_dial(&mut factory).await;
@@ -540,7 +877,7 @@ mod tests {
             rustls_config(factory.default_connector.get().unwrap()),
         ));
 
-        let mut other = TokioWebSocketTransportFactory::new();
+        let mut other = with_test_dialer(TokioWebSocketTransportFactory::new(), custom);
         attempt_dial(&mut other).await;
         assert!(!Arc::ptr_eq(
             &config,
@@ -548,11 +885,26 @@ mod tests {
         ));
     }
 
+    #[cfg(any(feature = "ring", feature = "aws-lc-rs"))]
     fn rustls_config(connector: &Connector) -> &Arc<rustls::ClientConfig> {
         match connector {
             Connector::Rustls(tls) => tls.config(),
             _ => panic!("expected rustls"),
         }
+    }
+
+    #[cfg(not(any(feature = "ring", feature = "aws-lc-rs")))]
+    #[tokio::test]
+    async fn wss_reports_a_missing_provider_before_dialing() {
+        let factory = TokioWebSocketTransportFactory::new().with_url("wss://127.0.0.1:9");
+        let Err(error) = factory.create_transport().await else {
+            panic!("expected a configuration error");
+        };
+        assert!(matches!(
+            error.downcast_ref::<TokioTransportError>(),
+            Some(TokioTransportError::MissingCryptoProvider)
+        ));
+        assert!(factory.default_connector.get().is_none());
     }
 
     #[test]
@@ -564,12 +916,14 @@ mod tests {
         assert_eq!(cache.kx_hint(&name), Some(rustls::NamedGroup::X25519));
     }
 
+    #[cfg(any(feature = "ring", feature = "aws-lc-rs"))]
     #[derive(Debug)]
     struct TicketStore {
         cache: rustls::client::ClientSessionMemoryCache,
         received: tokio::sync::Semaphore,
     }
 
+    #[cfg(any(feature = "ring", feature = "aws-lc-rs"))]
     impl TicketStore {
         fn new() -> Arc<Self> {
             Arc::new(Self {
@@ -579,6 +933,7 @@ mod tests {
         }
     }
 
+    #[cfg(any(feature = "ring", feature = "aws-lc-rs"))]
     impl rustls::client::ClientSessionStore for TicketStore {
         fn set_kx_hint(
             &self,
@@ -628,6 +983,22 @@ mod tests {
         }
     }
 
+    #[cfg(any(feature = "ring", feature = "aws-lc-rs"))]
+    #[test]
+    fn default_connector_uses_selected_provider_without_installing_it() {
+        let connector = default_tls_connector().unwrap();
+        let provider = rustls_config(&connector).crypto_provider();
+        assert!(Arc::ptr_eq(provider, &BUILT_IN_PROVIDER));
+        let expected = if cfg!(feature = "aws-lc-rs") {
+            "AwsLcRs"
+        } else {
+            "Ring"
+        };
+        assert_eq!(format!("{:?}", provider.key_provider), expected);
+        assert!(CryptoProvider::get_default().is_none());
+    }
+
+    #[cfg(any(feature = "ring", feature = "aws-lc-rs"))]
     fn tls_server_config(
         name: &str,
     ) -> (
@@ -636,38 +1007,38 @@ mod tests {
     ) {
         let rcgen::CertifiedKey { cert, signing_key } =
             rcgen::generate_simple_self_signed(vec![name.into()]).unwrap();
-        let mut config = rustls::ServerConfig::builder_with_provider(Arc::new(
-            rustls::crypto::ring::default_provider(),
-        ))
-        .with_protocol_versions(&[&rustls::version::TLS13])
-        .unwrap()
-        .with_no_client_auth()
-        .with_single_cert(
-            vec![cert.der().clone()],
-            rustls::pki_types::PrivatePkcs8KeyDer::from(signing_key.serialize_der()).into(),
-        )
-        .unwrap();
+        let mut config =
+            rustls::ServerConfig::builder_with_provider(Arc::clone(&BUILT_IN_PROVIDER))
+                .with_protocol_versions(&[&rustls::version::TLS13])
+                .unwrap()
+                .with_no_client_auth()
+                .with_single_cert(
+                    vec![cert.der().clone()],
+                    rustls::pki_types::PrivatePkcs8KeyDer::from(signing_key.serialize_der()).into(),
+                )
+                .unwrap();
         config.send_tls13_tickets = 1;
         (Arc::new(config), cert.der().clone())
     }
 
+    #[cfg(any(feature = "ring", feature = "aws-lc-rs"))]
     fn trusted_connector(
         cert: rustls::pki_types::CertificateDer<'static>,
         store: &Arc<TicketStore>,
-    ) -> tokio_rustls::TlsConnector {
+    ) -> TlsConnector {
         let mut roots = rustls::RootCertStore::empty();
         roots.add(cert).unwrap();
-        let mut config = rustls::ClientConfig::builder_with_provider(Arc::new(
-            rustls::crypto::ring::default_provider(),
-        ))
-        .with_protocol_versions(&[&rustls::version::TLS13])
-        .unwrap()
-        .with_root_certificates(roots)
-        .with_no_client_auth();
+        let mut config =
+            rustls::ClientConfig::builder_with_provider(Arc::clone(&BUILT_IN_PROVIDER))
+                .with_protocol_versions(&[&rustls::version::TLS13])
+                .unwrap()
+                .with_root_certificates(roots)
+                .with_no_client_auth();
         config.resumption = rustls::client::Resumption::store(store.clone());
-        tokio_rustls::TlsConnector::from(Arc::new(config))
+        TlsConnector::from(Arc::new(config))
     }
 
+    #[cfg(any(feature = "ring", feature = "aws-lc-rs"))]
     async fn tls_dial(
         listener: &tokio::net::TcpListener,
         server_config: &Arc<rustls::ServerConfig>,
@@ -717,18 +1088,33 @@ mod tests {
         .expect("local TLS dial timed out")
     }
 
+    #[cfg(any(feature = "ring", feature = "aws-lc-rs"))]
     #[tokio::test]
     async fn shared_factories_retain_tls_sessions_across_ed_and_ports() {
+        check_shared_tls_sessions(false).await;
+    }
+
+    #[cfg(any(feature = "ring", feature = "aws-lc-rs"))]
+    #[tokio::test]
+    async fn custom_dials_retain_selected_connector_and_tls_sessions() {
+        check_shared_tls_sessions(true).await;
+    }
+
+    #[cfg(any(feature = "ring", feature = "aws-lc-rs"))]
+    async fn check_shared_tls_sessions(custom: bool) {
         tokio::time::timeout(std::time::Duration::from_secs(10), async {
             let (server_config, cert) = tls_server_config("127.0.0.1");
             let first = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let second = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let store = TicketStore::new();
             let tls = trusted_connector(cert.clone(), &store);
-            let make_factory = |port, target: &str, tls: tokio_rustls::TlsConnector| {
-                TokioWebSocketTransportFactory::new()
-                    .with_url(format!("wss://127.0.0.1:{port}{target}"))
-                    .with_connector(Connector::Rustls(tls))
+            let make_factory = |port, target: &str, tls: TlsConnector| {
+                with_test_dialer(
+                    TokioWebSocketTransportFactory::new()
+                        .with_url(format!("wss://127.0.0.1:{port}{target}"))
+                        .with_connector(Connector::Rustls(tls)),
+                    custom,
+                )
             };
             let a = make_factory(
                 first.local_addr().unwrap().port(),
@@ -787,6 +1173,7 @@ mod tests {
         .expect("shared TLS factory test timed out");
     }
 
+    #[cfg(any(feature = "ring", feature = "aws-lc-rs"))]
     #[tokio::test]
     async fn tls_rejects_untrusted_certificates_and_wrong_server_names() {
         let (server_config, cert) = tls_server_config("localhost");
@@ -834,6 +1221,7 @@ mod tests {
         }
     }
 
+    #[cfg(any(feature = "ring", feature = "aws-lc-rs"))]
     #[tokio::test]
     async fn direct_rustls_connector_sends_dns_sni_and_checks_hostname() {
         let (server_config, cert) = tls_server_config("localhost");
@@ -877,12 +1265,96 @@ mod tests {
         }
     }
 
+    #[cfg(any(feature = "ring", feature = "aws-lc-rs"))]
+    struct RoutedDialer(std::net::SocketAddr);
+
+    #[cfg(any(feature = "ring", feature = "aws-lc-rs"))]
+    #[async_trait]
+    impl StreamDialer for RoutedDialer {
+        async fn dial(&self, host: &str, port: u16) -> Result<BoxedStream, TokioTransportError> {
+            assert!(matches!(host, "localhost" | "wrong.invalid"));
+            assert_eq!(port, self.0.port());
+            Ok(Box::new(tokio::net::TcpStream::connect(self.0).await?))
+        }
+    }
+
+    #[cfg(any(feature = "ring", feature = "aws-lc-rs"))]
+    #[tokio::test]
+    async fn custom_dials_use_the_url_hostname_for_sni_and_verification() {
+        let (server_config, cert) = tls_server_config("localhost");
+        let tls = trusted_connector(cert, &TicketStore::new());
+        for name in ["localhost", "wrong.invalid"] {
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let addr = listener.local_addr().unwrap();
+                let factory = TokioWebSocketTransportFactory::new()
+                    .with_url(format!("wss://{name}:{}/ws/chat?ED=AQ==", addr.port()))
+                    .with_connector(Connector::Rustls(tls.clone()))
+                    .with_dialer(RoutedDialer(addr));
+                let server = async {
+                    let (tcp, _) = listener.accept().await.unwrap();
+                    let result = tokio_rustls::TlsAcceptor::from(server_config.clone())
+                        .accept(tcp)
+                        .await;
+                    if name == "localhost" {
+                        let stream = result.unwrap();
+                        assert_eq!(stream.get_ref().1.server_name(), Some(name));
+                        let (request, mut ws) = tokio_websockets::ServerBuilder::new()
+                            .accept(stream)
+                            .await
+                            .unwrap();
+                        assert_eq!(
+                            request.headers()[http::header::HOST],
+                            format!("{name}:{}", addr.port())
+                        );
+                        assert_eq!(
+                            request.uri().path_and_query().unwrap().as_str(),
+                            "/ws/chat?ED=AQ=="
+                        );
+                        assert_eq!(request.headers()[http::header::ORIGIN], WHATSAPP_WEB_ORIGIN);
+                        assert!(ws.next().await.unwrap().unwrap().is_close());
+                    } else {
+                        assert!(result.is_err());
+                    }
+                };
+                let client = async {
+                    match factory.create_transport().await {
+                        Ok((transport, _events)) => {
+                            assert_eq!(name, "localhost");
+                            transport.disconnect().await;
+                        }
+                        Err(error) => {
+                            assert_eq!(name, "wrong.invalid");
+                            assert!(
+                                error.to_string().contains("certificate not valid for name"),
+                                "{error}"
+                            );
+                            assert!(matches!(
+                                error.downcast_ref::<TokioTransportError>(),
+                                Some(TokioTransportError::Connect(_))
+                            ));
+                        }
+                    }
+                };
+                tokio::join!(server, client);
+                assert!(factory.default_connector.get().is_none());
+                assert!(Arc::ptr_eq(
+                    tls.config(),
+                    rustls_config(factory.connector.as_ref().unwrap())
+                ));
+            })
+            .await
+            .unwrap();
+        }
+    }
+
     /// The retained default must stay unbuilt when the caller supplied one:
     /// building it anyway would pay for a TLS config nothing ever dials with.
+    #[cfg(any(feature = "ring", feature = "aws-lc-rs"))]
     #[tokio::test]
     async fn a_custom_connector_leaves_the_default_unbuilt() {
         let mut factory =
-            TokioWebSocketTransportFactory::new().with_connector(default_tls_connector());
+            TokioWebSocketTransportFactory::new().with_connector(default_tls_connector().unwrap());
 
         attempt_dial(&mut factory).await;
 
@@ -902,7 +1374,8 @@ mod tests {
     /// The connect itself always fails, because the listener answers nothing.
     async fn captured_upgrade_request(
         factory: TokioWebSocketTransportFactory,
-    ) -> Result<String, anyhow::Error> {
+        custom: bool,
+    ) -> Result<String, Box<dyn std::error::Error>> {
         use tokio::io::AsyncReadExt;
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
@@ -921,8 +1394,8 @@ mod tests {
             Ok::<_, std::io::Error>(String::from_utf8_lossy(&request).into_owned())
         });
 
-        let _ = factory
-            .with_url(format!("ws://{addr}/ws/chat"))
+        let _ = with_test_dialer(factory, custom)
+            .with_url(format!("ws://{addr}/ws/chat?ED=AQ=="))
             .create_transport()
             .await;
 
@@ -930,44 +1403,70 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn upgrade_carries_the_web_origin_by_default() -> Result<(), anyhow::Error> {
-        let request = captured_upgrade_request(TokioWebSocketTransportFactory::new()).await?;
+    async fn direct_and_custom_upgrade_requests_are_equivalent() {
+        let direct = captured_upgrade_request(TokioWebSocketTransportFactory::new(), false)
+            .await
+            .unwrap();
+        let custom = captured_upgrade_request(TokioWebSocketTransportFactory::new(), true)
+            .await
+            .unwrap();
+        let stable_headers = |request: &str| {
+            request
+                .lines()
+                .filter(|line| {
+                    // Each fixture has its own ephemeral port and random nonce.
+                    !line.starts_with("Host:") && !line.starts_with("Sec-WebSocket-Key:")
+                })
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(stable_headers(&direct), stable_headers(&custom));
+    }
 
-        assert!(
-            request.contains(&format!("origin: {WHATSAPP_WEB_ORIGIN}\r\n")),
-            "upgrade must carry the WA Web origin, got:\n{request}"
-        );
+    #[tokio::test]
+    async fn upgrade_carries_the_web_origin_by_default() -> Result<(), Box<dyn std::error::Error>> {
+        for custom in [false, true] {
+            let request =
+                captured_upgrade_request(TokioWebSocketTransportFactory::new(), custom).await?;
+            assert!(request.starts_with("GET /ws/chat?ED=AQ== HTTP/1.1\r\n"));
+            assert!(
+                request.contains(&format!("origin: {WHATSAPP_WEB_ORIGIN}\r\n")),
+                "upgrade must carry the WA Web origin, got:\n{request}"
+            );
+        }
         Ok(())
     }
 
     #[tokio::test]
-    async fn with_origin_replaces_the_default() -> Result<(), anyhow::Error> {
-        let request = captured_upgrade_request(
-            TokioWebSocketTransportFactory::new().with_origin("https://relay.example"),
-        )
-        .await?;
-
-        assert!(
-            request.contains("origin: https://relay.example\r\n"),
-            "the override must reach the wire, got:\n{request}"
-        );
-        assert!(
-            !request.contains(WHATSAPP_WEB_ORIGIN),
-            "the default must not be sent alongside it, got:\n{request}"
-        );
+    async fn with_origin_replaces_the_default() -> Result<(), Box<dyn std::error::Error>> {
+        for custom in [false, true] {
+            let request = captured_upgrade_request(
+                TokioWebSocketTransportFactory::new().with_origin("https://relay.example"),
+                custom,
+            )
+            .await?;
+            assert!(
+                request.contains("origin: https://relay.example\r\n"),
+                "{request}"
+            );
+            assert!(!request.contains(WHATSAPP_WEB_ORIGIN), "{request}");
+        }
         Ok(())
     }
 
     #[tokio::test]
-    async fn without_origin_omits_the_header() -> Result<(), anyhow::Error> {
-        let request =
-            captured_upgrade_request(TokioWebSocketTransportFactory::new().without_origin())
-                .await?;
-
-        assert!(
-            !request.to_ascii_lowercase().contains("origin:"),
-            "opting out must send no origin at all, got:\n{request}"
-        );
+    async fn without_origin_omits_the_header() -> Result<(), Box<dyn std::error::Error>> {
+        for custom in [false, true] {
+            let request = captured_upgrade_request(
+                TokioWebSocketTransportFactory::new().without_origin(),
+                custom,
+            )
+            .await?;
+            assert!(
+                !request.to_ascii_lowercase().contains("origin:"),
+                "{request}"
+            );
+        }
         Ok(())
     }
 }

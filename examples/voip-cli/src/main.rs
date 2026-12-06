@@ -174,7 +174,7 @@ async fn main() -> Result<()> {
         writeln!(
             buf,
             "{} pid={pid} [{:<5}] {}",
-            wacore::time::now_utc().format("%M:%S%.3f"),
+            wacore::time::now_utc().display_hms_millis(),
             record.level(),
             record.args()
         )
@@ -1281,7 +1281,10 @@ fn spawn_call_event_listener(
     auto_video: bool,
     state: Arc<Mutex<CallState>>,
 ) {
-    let events = handle.events();
+    let Some(mut events) = handle.take_events() else {
+        warn!("call event receiver already owned by another consumer");
+        return;
+    };
     #[cfg(feature = "voip-opus")]
     let fallback_opus_tx = spawn_fallback_opus_decoder(speaker.clone());
     tokio::spawn(async move {
@@ -1396,7 +1399,16 @@ fn spawn_call_event_listener(
                         "🎥 relay-send backpressure: dropped {video_access_units} complete video AUs / {packets} packets"
                     );
                 }
-                CallEvent::VideoStateChanged {
+                CallEvent::PeerVideoStateChanged { .. } if handle.video_states().is_none() => {
+                    debug!("ignoring queued video state for an ended or replaced call");
+                }
+                CallEvent::PeerVideoStateChanged { source, state, .. }
+                    if handle.group_state().is_some() =>
+                {
+                    // A participant's stop/disable does not change our call-wide video toggle.
+                    info!("🎥 participant {source} video {state:?}");
+                }
+                CallEvent::PeerVideoStateChanged {
                     state: vs,
                     upgrade_token,
                     ..
@@ -1658,7 +1670,7 @@ async fn run_bot(mode: Mode) -> Result<()> {
         audio.name(),
         audio.signaling_rate()
     );
-    let store = SqliteStore::new("whatsapp.db")
+    let store = SqliteStore::open("whatsapp.db")
         .await
         .map_err(|e| anyhow!("sqlite: {e}"))?;
     let (accept, target, video) = match mode {
@@ -1693,7 +1705,7 @@ async fn run_bot(mode: Mode) -> Result<()> {
         tokio::spawn(async move {
             // Wait until the socket is up before placing the call; if it never connects, don't dial.
             if let Err(e) = client2
-                .wait_for_connected(std::time::Duration::from_secs(60))
+                .wait_for_session_ready(std::time::Duration::from_secs(60))
                 .await
             {
                 warn!("not connected within 60s, skipping outgoing call: {e}");

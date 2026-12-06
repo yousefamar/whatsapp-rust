@@ -1,13 +1,13 @@
 use crate::client::{Client, ClientError};
 use log::{debug, warn};
 use thiserror::Error;
-use wacore::WireEnum;
 use wacore::iq::tctoken::build_tc_token_node;
+pub use wacore::types::presence::PresenceStatus;
 use wacore_binary::Jid;
 use wacore_binary::Node;
 use wacore_binary::builder::NodeBuilder;
 
-#[derive(Debug, Error)]
+#[derive(Error)]
 #[non_exhaustive]
 pub enum PresenceError {
     #[error("cannot send presence without a push name set")]
@@ -15,27 +15,12 @@ pub enum PresenceError {
     /// Connection/transport failure sending the `<presence>` stanza.
     #[error("{0}")]
     Client(#[from] ClientError),
-    /// Catch-all for internal failures with no dedicated variant.
-    #[error("{0}")]
-    Other(#[from] anyhow::Error),
 }
 
-/// Presence status for online/offline state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, WireEnum)]
-#[non_exhaustive]
-pub enum PresenceStatus {
-    #[wire = "available"]
-    Available,
-    #[wire = "unavailable"]
-    Unavailable,
-}
-
-impl From<crate::types::presence::Presence> for PresenceStatus {
-    fn from(p: crate::types::presence::Presence) -> Self {
-        match p {
-            crate::types::presence::Presence::Available => PresenceStatus::Available,
-            crate::types::presence::Presence::Unavailable => PresenceStatus::Unavailable,
-        }
+impl std::fmt::Debug for PresenceError {
+    #[inline(never)]
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(self, f)
     }
 }
 
@@ -107,12 +92,11 @@ impl<'a> Presence<'a> {
 
         // Track receipt activity like whatsmeow: available -> active receipts,
         // unavailable -> back to inactive (a forced value is preserved).
-        match status {
-            PresenceStatus::Available => {
-                self.client.send_unified_session().await;
-                self.client.mark_receipts_active_on_presence();
-            }
-            PresenceStatus::Unavailable => self.client.mark_receipts_inactive_on_presence(),
+        if status == PresenceStatus::Available {
+            self.client.send_unified_session().await;
+            self.client.mark_receipts_active_on_presence();
+        } else {
+            self.client.mark_receipts_inactive_on_presence();
         }
 
         let presence_type = status.as_str();
@@ -154,7 +138,7 @@ impl<'a> Presence<'a> {
     /// ```
     pub async fn subscribe(&self, jid: impl Into<Jid>) -> Result<(), PresenceError> {
         let jid = &jid.into();
-        debug!("presence subscribe: subscribing to {}", jid);
+        debug!("presence subscribe: subscribing to {}", jid.observe());
         let node = self.build_subscription_node(jid).await;
         self.client.send_node(node).await?;
         self.client.track_presence_subscription(jid.clone());
@@ -166,12 +150,27 @@ impl<'a> Presence<'a> {
     ///
     /// The check is re-read per JID rather than taken from the resubscribe
     /// snapshot: an `unsubscribe` landing mid-resubscribe must not be undone.
-    pub(crate) async fn re_subscribe_when_active(&self, jid: &Jid) -> Result<(), PresenceError> {
+    pub(crate) async fn re_subscribe_when_active(
+        &self,
+        jid: &Jid,
+        token_key: &str,
+        stored_under_pn: bool,
+    ) -> Result<(), PresenceError> {
         if !self.client.is_presence_subscription_tracked(jid) {
             return Ok(());
         }
 
-        let node = self.build_subscription_node(jid).await;
+        let mut token = self.client.lookup_tc_token_for_key(jid, token_key).await;
+        if token.is_none() && stored_under_pn {
+            // A legacy PN row can be moved after the notification's write ACK.
+            // Only that storage namespace may follow a newly learned mapping;
+            // an expired LID token must not fall back to an unrelated PN row.
+            let current_key = self.client.resolve_tc_token_key(jid).await;
+            if current_key != token_key {
+                token = self.client.lookup_tc_token_for_key(jid, &current_key).await;
+            }
+        }
+        let node = Self::subscription_node_with_token(jid, token);
         // Re-read after the token lookup, which awaits. An `unsubscribe` landing
         // in that window has already sent its own stanza, so subscribing now
         // would leave the peer subscribed while we no longer track it. This
@@ -194,7 +193,7 @@ impl<'a> Presence<'a> {
     /// <presence type="unsubscribe" to="user@s.whatsapp.net"/>
     /// ```
     pub async fn unsubscribe(&self, jid: &Jid) -> Result<(), PresenceError> {
-        debug!("presence unsubscribe: unsubscribing from {}", jid);
+        debug!("presence unsubscribe: unsubscribing from {}", jid.observe());
         let node = self.build_unsubscription_node(jid);
         self.client.send_node(node).await?;
         self.client.untrack_presence_subscription(jid);
@@ -270,7 +269,7 @@ impl Client {
                 return;
             }
 
-            if !self.is_connected() {
+            if !self.is_socket_connected() {
                 debug!("Stopping presence re-subscribe: connection closed");
                 return;
             }
@@ -297,7 +296,10 @@ impl Client {
                     let node = Presence::subscription_node_with_token(jid, token);
                     async move {
                         if let Err(err) = self.send_node(node).await {
-                            warn!("Failed to re-subscribe to presence for {jid}: {err:?}");
+                            warn!(
+                                "Failed to re-subscribe to presence for {}: {err:?}",
+                                jid.observe()
+                            );
                         }
                     }
                 })
@@ -335,7 +337,6 @@ mod tests {
     use crate::http::{HttpClient, HttpRequest, HttpResponse};
     use crate::store::SqliteStore;
     use crate::store::commands::DeviceCommand;
-    use anyhow::Result;
     use std::str::FromStr;
     use std::sync::Arc;
     use wacore::store::traits::Backend;
@@ -347,11 +348,11 @@ mod tests {
 
     #[async_trait::async_trait]
     impl HttpClient for MockHttpClient {
-        async fn execute(&self, _request: HttpRequest) -> Result<HttpResponse> {
-            Ok(HttpResponse {
-                status_code: 200,
-                body: br#"self.__swData=JSON.parse(/*BTDS*/"{\"dynamic_data\":{\"SiteData\":{\"server_revision\":1026131876,\"client_revision\":1026131876}}}");"#.to_vec(),
-            })
+        async fn execute(
+            &self,
+            _request: HttpRequest,
+        ) -> Result<HttpResponse, crate::http::HttpError> {
+            Ok(HttpResponse::new(200, br#"self.__swData=JSON.parse(/*BTDS*/"{\"dynamic_data\":{\"SiteData\":{\"server_revision\":1026131876,\"client_revision\":1026131876}}}");"#.to_vec()))
         }
     }
 
@@ -361,7 +362,7 @@ mod tests {
             uuid::Uuid::new_v4()
         );
         Arc::new(
-            SqliteStore::new(&temp_db)
+            SqliteStore::open(&temp_db)
                 .await
                 .expect("Failed to create test SqliteStore"),
         ) as Arc<dyn Backend>
@@ -674,7 +675,7 @@ mod tests {
         #[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
         #[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
         impl crate::transport::Transport for GatedTransport {
-            async fn send(&self, data: Bytes) -> Result<(), anyhow::Error> {
+            async fn send(&self, data: Bytes) -> Result<(), crate::transport::TransportError> {
                 if self.gate_next_send.swap(false, Ordering::AcqRel) {
                     self.started
                         .send(())

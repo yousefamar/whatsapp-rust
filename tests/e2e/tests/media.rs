@@ -6,6 +6,7 @@ use whatsapp_rust::download::{
     DownloadParams, Downloadable, MediaDownloader, MediaRoute, MediaType,
 };
 use whatsapp_rust::upload::UploadResponse;
+use whatsapp_rust::waproto::protobuf::MessageField as ProtoMessageField;
 use whatsapp_rust::waproto::whatsapp as wa;
 use whatsapp_rust_ureq_http_client::UreqHttpClient;
 
@@ -34,19 +35,21 @@ impl From<&UploadResponse> for UploadedMediaParts {
 /// Helper: build an ImageMessage from an UploadResponse.
 fn build_image_message(upload: &UploadResponse, caption: Option<&str>) -> wa::Message {
     let upload = UploadedMediaParts::from(upload);
-    wa::Message {
-        image_message: buffa::MessageField::some(wa::message::ImageMessage {
-            url: Some(upload.url),
-            direct_path: Some(upload.direct_path),
-            media_key: Some(upload.media_key),
-            file_sha256: Some(upload.file_sha256),
-            file_enc_sha256: Some(upload.file_enc_sha256),
-            file_length: Some(upload.file_length),
-            mimetype: Some("image/jpeg".to_string()),
-            caption: caption.map(|c| c.to_string()),
-            ..Default::default()
-        }),
-        ..Default::default()
+    {
+        let mut proto_contract_fixture = wa::Message::default();
+        proto_contract_fixture.image_message = ProtoMessageField::some({
+            let mut proto_contract_fixture = wa::message::ImageMessage::default();
+            proto_contract_fixture.url = Some(upload.url);
+            proto_contract_fixture.direct_path = Some(upload.direct_path);
+            proto_contract_fixture.media_key = Some(upload.media_key);
+            proto_contract_fixture.file_sha256 = Some(upload.file_sha256);
+            proto_contract_fixture.file_enc_sha256 = Some(upload.file_enc_sha256);
+            proto_contract_fixture.file_length = Some(upload.file_length);
+            proto_contract_fixture.mimetype = Some("image/jpeg".to_string());
+            proto_contract_fixture.caption = caption.map(|c| c.to_string());
+            proto_contract_fixture
+        });
+        proto_contract_fixture
     }
 }
 
@@ -57,63 +60,69 @@ fn build_video_message(
     seconds: u32,
 ) -> wa::Message {
     let upload = UploadedMediaParts::from(upload);
-    wa::Message {
-        video_message: buffa::MessageField::some(wa::message::VideoMessage {
-            url: Some(upload.url),
-            direct_path: Some(upload.direct_path),
-            media_key: Some(upload.media_key),
-            file_sha256: Some(upload.file_sha256),
-            file_enc_sha256: Some(upload.file_enc_sha256),
-            file_length: Some(upload.file_length),
-            mimetype: Some("video/mp4".to_string()),
-            seconds: Some(seconds),
-            caption: caption.map(|c| c.to_string()),
-            ..Default::default()
-        }),
-        ..Default::default()
+    {
+        let mut proto_contract_fixture = wa::Message::default();
+        proto_contract_fixture.video_message = ProtoMessageField::some({
+            let mut proto_contract_fixture = wa::message::VideoMessage::default();
+            proto_contract_fixture.url = Some(upload.url);
+            proto_contract_fixture.direct_path = Some(upload.direct_path);
+            proto_contract_fixture.media_key = Some(upload.media_key);
+            proto_contract_fixture.file_sha256 = Some(upload.file_sha256);
+            proto_contract_fixture.file_enc_sha256 = Some(upload.file_enc_sha256);
+            proto_contract_fixture.file_length = Some(upload.file_length);
+            proto_contract_fixture.mimetype = Some("video/mp4".to_string());
+            proto_contract_fixture.seconds = Some(seconds);
+            proto_contract_fixture.caption = caption.map(|c| c.to_string());
+            proto_contract_fixture
+        });
+        proto_contract_fixture
     }
 }
 
 /// Helper: build a DocumentMessage from an UploadResponse.
 fn build_document_message(upload: &UploadResponse, filename: &str, mimetype: &str) -> wa::Message {
     let upload = UploadedMediaParts::from(upload);
-    wa::Message {
-        document_message: buffa::MessageField::some(wa::message::DocumentMessage {
-            url: Some(upload.url),
-            direct_path: Some(upload.direct_path),
-            media_key: Some(upload.media_key),
-            file_sha256: Some(upload.file_sha256),
-            file_enc_sha256: Some(upload.file_enc_sha256),
-            file_length: Some(upload.file_length),
-            mimetype: Some(mimetype.to_string()),
-            file_name: Some(filename.to_string()),
-            ..Default::default()
-        }),
-        ..Default::default()
+    {
+        let mut proto_contract_fixture = wa::Message::default();
+        proto_contract_fixture.document_message = ProtoMessageField::some({
+            let mut proto_contract_fixture = wa::message::DocumentMessage::default();
+            proto_contract_fixture.url = Some(upload.url);
+            proto_contract_fixture.direct_path = Some(upload.direct_path);
+            proto_contract_fixture.media_key = Some(upload.media_key);
+            proto_contract_fixture.file_sha256 = Some(upload.file_sha256);
+            proto_contract_fixture.file_enc_sha256 = Some(upload.file_enc_sha256);
+            proto_contract_fixture.file_length = Some(upload.file_length);
+            proto_contract_fixture.mimetype = Some(mimetype.to_string());
+            proto_contract_fixture.file_name = Some(filename.to_string());
+            proto_contract_fixture
+        });
+        proto_contract_fixture
     }
 }
 
 /// Helper: build an AudioMessage from an UploadResponse.
 fn build_audio_message(upload: &UploadResponse, ptt: bool, seconds: u32) -> wa::Message {
     let upload = UploadedMediaParts::from(upload);
-    wa::Message {
-        audio_message: buffa::MessageField::some(wa::message::AudioMessage {
-            url: Some(upload.url),
-            direct_path: Some(upload.direct_path),
-            media_key: Some(upload.media_key),
-            file_sha256: Some(upload.file_sha256),
-            file_enc_sha256: Some(upload.file_enc_sha256),
-            file_length: Some(upload.file_length),
-            mimetype: Some(if ptt {
+    {
+        let mut proto_contract_fixture = wa::Message::default();
+        proto_contract_fixture.audio_message = ProtoMessageField::some({
+            let mut proto_contract_fixture = wa::message::AudioMessage::default();
+            proto_contract_fixture.url = Some(upload.url);
+            proto_contract_fixture.direct_path = Some(upload.direct_path);
+            proto_contract_fixture.media_key = Some(upload.media_key);
+            proto_contract_fixture.file_sha256 = Some(upload.file_sha256);
+            proto_contract_fixture.file_enc_sha256 = Some(upload.file_enc_sha256);
+            proto_contract_fixture.file_length = Some(upload.file_length);
+            proto_contract_fixture.mimetype = Some(if ptt {
                 "audio/ogg; codecs=opus".to_string()
             } else {
                 "audio/mpeg".to_string()
-            }),
-            ptt: Some(ptt),
-            seconds: Some(seconds),
-            ..Default::default()
-        }),
-        ..Default::default()
+            });
+            proto_contract_fixture.ptt = Some(ptt);
+            proto_contract_fixture.seconds = Some(seconds);
+            proto_contract_fixture
+        });
+        proto_contract_fixture
     }
 }
 
@@ -233,17 +242,20 @@ async fn test_upload_then_download_image() -> anyhow::Result<()> {
 
     info!("Uploaded: direct_path={}", upload.direct_path);
 
-    // Download using download_from_params
+    // DownloadParams uses the same canonical entry as message types.
     let downloaded = client
         .client
-        .download_from_params(&DownloadParams::encrypted(
-            &upload.direct_path,
-            &upload.media_key,
-            &upload.file_sha256,
-            &upload.file_enc_sha256,
-            upload.file_length,
-            MediaType::Image,
-        ))
+        .download(
+            &DownloadParams::encrypted(
+                &upload.direct_path,
+                &upload.media_key,
+                &upload.file_sha256,
+                &upload.file_enc_sha256,
+                upload.file_length,
+                MediaType::Image,
+            )?,
+            Default::default(),
+        )
         .await?;
 
     assert_eq!(
@@ -269,14 +281,17 @@ async fn test_upload_then_download_video() -> anyhow::Result<()> {
 
     let downloaded = client
         .client
-        .download_from_params(&DownloadParams::encrypted(
-            &upload.direct_path,
-            &upload.media_key,
-            &upload.file_sha256,
-            &upload.file_enc_sha256,
-            upload.file_length,
-            MediaType::Video,
-        ))
+        .download(
+            &DownloadParams::encrypted(
+                &upload.direct_path,
+                &upload.media_key,
+                &upload.file_sha256,
+                &upload.file_enc_sha256,
+                upload.file_length,
+                MediaType::Video,
+            )?,
+            Default::default(),
+        )
         .await?;
 
     assert_eq!(downloaded, original);
@@ -299,14 +314,17 @@ async fn test_upload_then_download_document() -> anyhow::Result<()> {
 
     let downloaded = client
         .client
-        .download_from_params(&DownloadParams::encrypted(
-            &upload.direct_path,
-            &upload.media_key,
-            &upload.file_sha256,
-            &upload.file_enc_sha256,
-            upload.file_length,
-            MediaType::Document,
-        ))
+        .download(
+            &DownloadParams::encrypted(
+                &upload.direct_path,
+                &upload.media_key,
+                &upload.file_sha256,
+                &upload.file_enc_sha256,
+                upload.file_length,
+                MediaType::Document,
+            )?,
+            Default::default(),
+        )
         .await?;
 
     assert_eq!(downloaded, original);
@@ -328,20 +346,21 @@ async fn test_upload_then_download_via_downloadable_trait() -> anyhow::Result<()
         .await?;
 
     // Build an ImageMessage (which implements Downloadable)
-    let img_msg = wa::message::ImageMessage {
-        url: Some(upload.url.clone()),
-        direct_path: Some(upload.direct_path.clone()),
-        media_key: Some(upload.media_key.to_vec()),
-        file_sha256: Some(upload.file_sha256.to_vec()),
-        file_enc_sha256: Some(upload.file_enc_sha256.to_vec()),
-        file_length: Some(upload.file_length),
-        mimetype: Some("image/jpeg".to_string()),
-        ..Default::default()
+    let img_msg = {
+        let mut proto_contract_fixture = wa::message::ImageMessage::default();
+        proto_contract_fixture.url = Some(upload.url.clone());
+        proto_contract_fixture.direct_path = Some(upload.direct_path.clone());
+        proto_contract_fixture.media_key = Some(upload.media_key.to_vec());
+        proto_contract_fixture.file_sha256 = Some(upload.file_sha256.to_vec());
+        proto_contract_fixture.file_enc_sha256 = Some(upload.file_enc_sha256.to_vec());
+        proto_contract_fixture.file_length = Some(upload.file_length);
+        proto_contract_fixture.mimetype = Some("image/jpeg".to_string());
+        proto_contract_fixture
     };
 
     let downloaded = client
         .client
-        .download(&img_msg as &dyn Downloadable)
+        .download(&img_msg as &dyn Downloadable, Default::default())
         .await?;
     assert_eq!(downloaded, original);
 
@@ -364,7 +383,7 @@ async fn test_upload_then_download_to_writer() -> anyhow::Result<()> {
     let cursor = std::io::Cursor::new(Vec::<u8>::new());
     let result_cursor = client
         .client
-        .download_from_params_to_writer(
+        .download_to_writer(
             &DownloadParams::encrypted(
                 &upload.direct_path,
                 &upload.media_key,
@@ -372,8 +391,9 @@ async fn test_upload_then_download_to_writer() -> anyhow::Result<()> {
                 &upload.file_enc_sha256,
                 upload.file_length,
                 MediaType::Image,
-            ),
+            )?,
             cursor,
+            Default::default(),
         )
         .await?;
 
@@ -390,10 +410,8 @@ async fn test_upload_then_download_to_writer() -> anyhow::Result<()> {
 /// download after the client is gone.
 ///
 /// The hosts are injected from the media conn the mock server handed out, which
-/// is what makes this reach the mock's CDN instead of the real one. Both route
-/// kinds are exercised: with the auth token the session had, and with
-/// `without_auth`, which is the shape a caller outliving its session should use
-/// and the one the official client's download URL builder emits.
+/// is what makes this reach the mock's CDN instead of the real one. The retained
+/// route contains hosts only, so disconnection cannot leave a session token in it.
 #[tokio::test]
 async fn test_download_after_disconnect_with_injected_route() -> anyhow::Result<()> {
     let _ = env_logger::builder().is_test(true).try_init();
@@ -418,7 +436,7 @@ async fn test_download_after_disconnect_with_injected_route() -> anyhow::Result<
         &upload.file_enc_sha256,
         upload.file_length,
         MediaType::Image,
-    );
+    )?;
 
     client.disconnect().await;
 
@@ -427,27 +445,35 @@ async fn test_download_after_disconnect_with_injected_route() -> anyhow::Result<
         Arc::new(TokioRuntime),
         route.clone(),
     );
-    let downloaded = downloader.download(&params).await?;
+    let downloaded = downloader.download(&params, Default::default()).await?;
     assert_eq!(downloaded, original);
 
     let cursor = downloader
-        .download_to_writer(&params, std::io::Cursor::new(Vec::<u8>::new()))
+        .download_to_writer(
+            &params,
+            std::io::Cursor::new(Vec::<u8>::new()),
+            Default::default(),
+        )
         .await?;
     assert_eq!(cursor.into_inner(), original);
 
     let hosts_only = MediaDownloader::new(
         Arc::new(UreqHttpClient::new()),
         Arc::new(TokioRuntime),
-        route.without_auth(),
+        MediaRoute::new(route.hosts),
     );
-    let downloaded = hosts_only.download(&params).await?;
+    let downloaded = hosts_only.download(&params, Default::default()).await?;
     assert_eq!(
         downloaded, original,
         "the CDN authorizes a download by its signed path, not by the session token"
     );
 
     let cursor = hosts_only
-        .download_to_writer(&params, std::io::Cursor::new(Vec::<u8>::new()))
+        .download_to_writer(
+            &params,
+            std::io::Cursor::new(Vec::<u8>::new()),
+            Default::default(),
+        )
         .await?;
     assert_eq!(cursor.into_inner(), original);
 
@@ -501,7 +527,10 @@ async fn test_send_image_message() -> anyhow::Result<()> {
         info!("B received image from {:?}", info.source);
 
         // B downloads the received image
-        let downloaded = client_b.client.download(img as &dyn Downloadable).await?;
+        let downloaded = client_b
+            .client
+            .download(img as &dyn Downloadable, Default::default())
+            .await?;
         assert_eq!(
             downloaded, original,
             "Downloaded image should match original"
@@ -546,7 +575,10 @@ async fn test_send_video_message() -> anyhow::Result<()> {
         assert_eq!(vid.seconds, Some(15));
         assert_eq!(vid.mimetype.as_deref(), Some("video/mp4"));
 
-        let downloaded = client_b.client.download(vid as &dyn Downloadable).await?;
+        let downloaded = client_b
+            .client
+            .download(vid as &dyn Downloadable, Default::default())
+            .await?;
         assert_eq!(downloaded, original);
     } else {
         panic!("Expected video Message event");
@@ -590,7 +622,10 @@ async fn test_send_document_message() -> anyhow::Result<()> {
         assert_eq!(doc.file_name.as_deref(), Some("report.pdf"));
         assert_eq!(doc.mimetype.as_deref(), Some("application/pdf"));
 
-        let downloaded = client_b.client.download(doc as &dyn Downloadable).await?;
+        let downloaded = client_b
+            .client
+            .download(doc as &dyn Downloadable, Default::default())
+            .await?;
         assert_eq!(downloaded, original);
     } else {
         panic!("Expected document Message event");
@@ -631,7 +666,10 @@ async fn test_send_audio_message() -> anyhow::Result<()> {
         assert_eq!(audio.seconds, Some(30));
         assert_eq!(audio.ptt, Some(false));
 
-        let downloaded = client_b.client.download(audio as &dyn Downloadable).await?;
+        let downloaded = client_b
+            .client
+            .download(audio as &dyn Downloadable, Default::default())
+            .await?;
         assert_eq!(downloaded, original);
     } else {
         panic!("Expected audio Message event");
@@ -673,7 +711,10 @@ async fn test_send_ptt_voice_message() -> anyhow::Result<()> {
         assert_eq!(audio.seconds, Some(5));
         assert_eq!(audio.mimetype.as_deref(), Some("audio/ogg; codecs=opus"));
 
-        let downloaded = client_b.client.download(audio as &dyn Downloadable).await?;
+        let downloaded = client_b
+            .client
+            .download(audio as &dyn Downloadable, Default::default())
+            .await?;
         assert_eq!(downloaded, original);
     } else {
         panic!("Expected PTT audio Message event");
@@ -715,7 +756,10 @@ async fn test_send_image_bidirectional() -> anyhow::Result<()> {
         let msg = &m.message;
         let img = msg.image_message.as_option().unwrap();
         assert_eq!(img.caption.as_deref(), Some("From A"));
-        let downloaded = client_b.client.download(img as &dyn Downloadable).await?;
+        let downloaded = client_b
+            .client
+            .download(img as &dyn Downloadable, Default::default())
+            .await?;
         assert_eq!(downloaded, data_a);
     }
 
@@ -738,7 +782,10 @@ async fn test_send_image_bidirectional() -> anyhow::Result<()> {
         let msg = &m.message;
         let img = msg.image_message.as_option().unwrap();
         assert_eq!(img.caption.as_deref(), Some("From B"));
-        let downloaded = client_a.client.download(img as &dyn Downloadable).await?;
+        let downloaded = client_a
+            .client
+            .download(img as &dyn Downloadable, Default::default())
+            .await?;
         assert_eq!(downloaded, data_b);
     }
 
@@ -775,7 +822,10 @@ async fn test_send_multiple_media_types() -> anyhow::Result<()> {
     if let Some(m) = event.messages().find(|m| m.message.image_message.is_set()) {
         let msg = &m.message;
         let img = msg.image_message.as_option().unwrap();
-        let dl = client_b.client.download(img as &dyn Downloadable).await?;
+        let dl = client_b
+            .client
+            .download(img as &dyn Downloadable, Default::default())
+            .await?;
         assert_eq!(dl, img_data);
     }
 
@@ -799,7 +849,10 @@ async fn test_send_multiple_media_types() -> anyhow::Result<()> {
     {
         let msg = &m.message;
         let doc = msg.document_message.as_option().unwrap();
-        let dl = client_b.client.download(doc as &dyn Downloadable).await?;
+        let dl = client_b
+            .client
+            .download(doc as &dyn Downloadable, Default::default())
+            .await?;
         assert_eq!(dl, doc_data);
     }
 
@@ -820,7 +873,10 @@ async fn test_send_multiple_media_types() -> anyhow::Result<()> {
     if let Some(m) = event.messages().find(|m| m.message.audio_message.is_set()) {
         let msg = &m.message;
         let audio = msg.audio_message.as_option().unwrap();
-        let dl = client_b.client.download(audio as &dyn Downloadable).await?;
+        let dl = client_b
+            .client
+            .download(audio as &dyn Downloadable, Default::default())
+            .await?;
         assert_eq!(dl, aud_data);
     }
 
@@ -846,14 +902,17 @@ async fn test_upload_download_large_file() -> anyhow::Result<()> {
 
     let downloaded = client
         .client
-        .download_from_params(&DownloadParams::encrypted(
-            &upload.direct_path,
-            &upload.media_key,
-            &upload.file_sha256,
-            &upload.file_enc_sha256,
-            upload.file_length,
-            MediaType::Document,
-        ))
+        .download(
+            &DownloadParams::encrypted(
+                &upload.direct_path,
+                &upload.media_key,
+                &upload.file_sha256,
+                &upload.file_enc_sha256,
+                upload.file_length,
+                MediaType::Document,
+            )?,
+            Default::default(),
+        )
         .await?;
 
     assert_eq!(downloaded.len(), original.len());
@@ -884,14 +943,17 @@ async fn test_multiple_uploads_reuse_media_conn() -> anyhow::Result<()> {
         // Verify round-trip
         let downloaded = client
             .client
-            .download_from_params(&DownloadParams::encrypted(
-                &resp.direct_path,
-                &resp.media_key,
-                &resp.file_sha256,
-                &resp.file_enc_sha256,
-                resp.file_length,
-                MediaType::Image,
-            ))
+            .download(
+                &DownloadParams::encrypted(
+                    &resp.direct_path,
+                    &resp.media_key,
+                    &resp.file_sha256,
+                    &resp.file_enc_sha256,
+                    resp.file_length,
+                    MediaType::Image,
+                )?,
+                Default::default(),
+            )
             .await?;
         assert_eq!(downloaded, data);
     }
@@ -933,7 +995,10 @@ async fn test_send_image_no_caption() -> anyhow::Result<()> {
             img.caption.is_none() || img.caption.as_deref() == Some(""),
             "Caption should be absent or empty"
         );
-        let downloaded = client_b.client.download(img as &dyn Downloadable).await?;
+        let downloaded = client_b
+            .client
+            .download(img as &dyn Downloadable, Default::default())
+            .await?;
         assert_eq!(downloaded, original);
     }
 

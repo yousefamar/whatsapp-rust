@@ -178,8 +178,23 @@ pub fn parse_jid_ref(s: &str) -> Option<JidRef<'_>> {
 ///
 /// Maps to the wire protocol's AD_JID domain type (u8) and the `@server` suffix
 /// in JID string representation.
+///
+/// New supported namespaces may gain variants. Unknown namespaces are rejected
+/// by parsing; they are never mapped into a known identity class.
+///
+/// ```
+/// use wacore_binary::Server;
+/// let server = Server::try_from("lid").unwrap();
+/// let phone_namespace = match server {
+///     Server::Pn | Server::Hosted => true,
+///     _ => false,
+/// };
+/// assert!(!phone_namespace);
+/// assert!(Server::try_from("future.invalid").is_err());
+/// ```
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u8)]
+#[non_exhaustive]
 pub enum Server {
     #[default]
     Pn = 0,
@@ -259,6 +274,33 @@ impl Server {
             Self::Interop => "interop",
             Self::Bot => "bot",
             Self::Call => "call",
+        }
+    }
+
+    /// The account-level (non-hosted) server variant for this server:
+    /// `Hosted` -> `Pn`, `HostedLid` -> `Lid`. Other servers return themselves.
+    /// (Matches WA Web `asUserWidOrThrow` / `createUserWidOrThrow` mapping `hosted` -> `c.us` and `hosted.lid` -> `lid`).
+    #[inline]
+    pub fn user_server(self) -> Self {
+        match self {
+            Self::Hosted => Self::Pn,
+            Self::HostedLid => Self::Lid,
+            server => server,
+        }
+    }
+
+    /// Returns the hosted or non-hosted server variant within this server's addressing family:
+    /// - PN family: `is_hosted` ? `Hosted` : `Pn`
+    /// - LID family: `is_hosted` ? `HostedLid` : `Lid`
+    /// - Other: unchanged
+    #[inline]
+    pub fn with_hosting(self, is_hosted: bool) -> Self {
+        match (self, is_hosted) {
+            (Self::Pn | Self::Hosted, true) => Self::Hosted,
+            (Self::Pn | Self::Hosted, false) => Self::Pn,
+            (Self::Lid | Self::HostedLid, true) => Self::HostedLid,
+            (Self::Lid | Self::HostedLid, false) => Self::Lid,
+            (server, _) => server,
         }
     }
 
@@ -351,7 +393,7 @@ impl TryFrom<&str> for Server {
     type Error = JidError;
     fn try_from(s: &str) -> Result<Self, Self::Error> {
         Server::parse_known(s)
-            .ok_or_else(|| JidError::InvalidFormat(format!("unknown server: {s}")))
+            .ok_or_else(|| JidError::InvalidFormat(format!("unknown server ({} bytes)", s.len())))
     }
 }
 
@@ -507,6 +549,16 @@ fn identity_agent(server: Server, agent: u8) -> u8 {
     if server.renders_agent() { agent } else { 0 }
 }
 
+/// Fixed-width identity metadata avoids four separate hasher writes. Disjoint
+/// bit ranges preserve every field that equality observes, including integrator.
+#[inline]
+fn identity_word(server: Server, agent: u8, device: u16, integrator: u16) -> u64 {
+    (server as u8 as u64)
+        | (device as u64) << 8
+        | (integrator as u64) << 24
+        | (identity_agent(server, agent) as u64) << 40
+}
+
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, Default)]
 pub struct Jid {
@@ -521,7 +573,7 @@ pub struct Jid {
     pub integrator: u16,
 }
 
-#[derive(Debug, Clone, yoke::Yokeable)]
+#[derive(Debug, Clone, yoke_derive::Yokeable)]
 pub struct JidRef<'a> {
     pub user: NodeStr<'a>,
     pub server: Server,
@@ -661,13 +713,7 @@ impl Jid {
     /// counterpart on the wire.
     pub fn with_device_hosting(&self, device_id: u16, is_hosted: bool) -> Self {
         let mut jid = self.with_device(device_id);
-        jid.server = match (jid.server, is_hosted) {
-            (Server::Pn | Server::Hosted, true) => Server::Hosted,
-            (Server::Pn | Server::Hosted, false) => Server::Pn,
-            (Server::Lid | Server::HostedLid, true) => Server::HostedLid,
-            (Server::Lid | Server::HostedLid, false) => Server::Lid,
-            (server, _) => server,
-        };
+        jid.server = jid.server.with_hosting(is_hosted);
         jid
     }
 
@@ -675,6 +721,19 @@ impl Jid {
         Self {
             user: self.user.clone(),
             server: self.server,
+            integrator: self.integrator,
+            ..Default::default()
+        }
+    }
+
+    /// Returns the non-AD user JID representing the account for this JID,
+    /// dropping any device/agent and mapping hosted servers to their ordinary
+    /// account counterparts (`Hosted` -> `Pn`, `HostedLid` -> `Lid`).
+    /// (Matches WA Web `asUserWidOrThrow`).
+    pub fn to_user_jid(&self) -> Self {
+        Self {
+            user: self.user.clone(),
+            server: self.server.user_server(),
             integrator: self.integrator,
             ..Default::default()
         }
@@ -904,10 +963,12 @@ impl std::hash::Hash for Jid {
     #[inline]
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         self.user.hash(state);
-        self.server.hash(state);
-        self.device.hash(state);
-        self.integrator.hash(state);
-        identity_agent(self.server, self.agent).hash(state);
+        state.write_u64(identity_word(
+            self.server,
+            self.agent,
+            self.device,
+            self.integrator,
+        ));
     }
 }
 
@@ -931,10 +992,12 @@ impl std::hash::Hash for JidRef<'_> {
     #[inline]
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         self.user.as_ref().hash(state);
-        self.server.hash(state);
-        self.device.hash(state);
-        self.integrator.hash(state);
-        identity_agent(self.server, self.agent).hash(state);
+        state.write_u64(identity_word(
+            self.server,
+            self.agent,
+            self.device,
+            self.integrator,
+        ));
     }
 }
 
@@ -990,7 +1053,8 @@ impl FromStr for Jid {
 
         if user_part.is_empty() && Server::try_from(server).is_err() {
             return Err(JidError::InvalidFormat(format!(
-                "unknown server '{server}'"
+                "unknown server ({} bytes)",
+                server.len()
             )));
         }
 
@@ -1238,7 +1302,7 @@ impl fmt::Display for Jid {
     }
 }
 
-/// Privacy-aware [`Display`](fmt::Display) wrapper for a [`Jid`], for use in tracing fields.
+/// Privacy-aware [`Display`](fmt::Display) wrapper for a [`Jid`], for use in logs and tracing fields.
 ///
 /// Pseudonymous (LID) and non-personal (newsletter/bot/call, modern group ids)
 /// JIDs render in full, so the same peer/chat correlates across spans. JIDs whose
@@ -1254,14 +1318,44 @@ impl fmt::Display for Jid {
 /// It is stable within a process run (correlation works) but not across restarts
 /// (a fresh key each start). Enable the `tracing-pii` feature to render raw
 /// numbers (local debugging only). The token is computed only while formatting an
-/// already-enabled span, so it costs nothing on disabled call sites.
-pub struct ObservedJid<'a>(&'a Jid);
+/// already-enabled log or span, so it costs nothing on disabled call sites.
+pub struct ObservedJid<'a>(ObservedSource<'a>);
+
+enum ObservedSource<'a> {
+    Jid(JidRef<'a>),
+    Text(&'a str),
+}
+
+impl<'a, T: AsRef<str> + ?Sized> From<&'a T> for ObservedJid<'a> {
+    fn from(value: &'a T) -> Self {
+        Self(ObservedSource::Text(value.as_ref()))
+    }
+}
+
+impl JidRef<'_> {
+    /// Borrowed privacy-aware formatting, without parsing or hashing until used.
+    pub fn observe(&self) -> ObservedJid<'_> {
+        ObservedJid(ObservedSource::Jid(JidRef {
+            user: NodeStr::Borrowed(self.user.as_ref()),
+            server: self.server,
+            agent: self.agent,
+            device: self.device,
+            integrator: self.integrator,
+        }))
+    }
+}
 
 impl Jid {
-    /// Privacy-aware display for tracing spans/fields. See [`ObservedJid`].
+    /// Privacy-aware display for logs and tracing spans/fields. See [`ObservedJid`].
     #[inline]
     pub fn observe(&self) -> ObservedJid<'_> {
-        ObservedJid(self)
+        ObservedJid(ObservedSource::Jid(JidRef {
+            user: NodeStr::Borrowed(self.user.as_str()),
+            server: self.server,
+            agent: self.agent,
+            device: self.device,
+            integrator: self.integrator,
+        }))
     }
 }
 
@@ -1270,13 +1364,37 @@ impl Jid {
 /// across spans) but not precomputable from the input, so exported traces cannot
 /// be brute-forced back to the original (e.g. an E.164 phone number). Public so
 /// other layers can redact non-`Jid` identifiers (e.g. a Signal `ProtocolAddress`
-/// name, which embeds a phone number) with the same keyed scheme.
+/// name, which embeds a phone number) with the same keyed scheme. On browser WASM,
+/// unavailable entropy yields the opaque token zero for every input, disabling
+/// correlation without falling back to a guessable key.
 pub fn observe_token(s: &str) -> u64 {
-    use std::hash::BuildHasher;
-    static KEY: std::sync::OnceLock<std::collections::hash_map::RandomState> =
-        std::sync::OnceLock::new();
-    KEY.get_or_init(std::collections::hash_map::RandomState::new)
-        .hash_one(s)
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    {
+        // std's RandomState uses allocation addresses on this target, not entropy.
+        static KEY: std::sync::OnceLock<Option<[u8; 16]>> = std::sync::OnceLock::new();
+        let key = KEY.get_or_init(|| {
+            let mut key = [0; 16];
+            getrandom::fill(&mut key).ok()?;
+            Some(key)
+        });
+        observe_with_key(s, key.as_ref())
+    }
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    {
+        use std::hash::BuildHasher;
+        static KEY: std::sync::OnceLock<std::collections::hash_map::RandomState> =
+            std::sync::OnceLock::new();
+        KEY.get_or_init(std::collections::hash_map::RandomState::new)
+            .hash_one(s)
+    }
+}
+
+#[cfg(any(test, all(target_arch = "wasm32", target_os = "unknown")))]
+fn observe_with_key(s: &str, key: Option<&[u8; 16]>) -> u64 {
+    // Missing entropy disables correlation instead of using a guessable key.
+    key.map_or(0, |key| {
+        siphasher::sip::SipHasher24::new_with_key(key).hash(s.as_bytes())
+    })
 }
 
 /// Privacy-aware redaction of a JID supplied as a string (e.g. a group jid `&str`
@@ -1292,48 +1410,51 @@ pub fn observe_str(s: &str) -> String {
     }
 }
 
+impl fmt::Debug for ObservedJid<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
+    }
+}
+
 impl fmt::Display for ObservedJid<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let jid = self.0;
-        if jid.user.is_empty() || cfg!(feature = "tracing-pii") {
-            return fmt::Display::fmt(jid, f);
+        match &self.0 {
+            ObservedSource::Jid(jid) => fmt_observed_jid(jid, f),
+            ObservedSource::Text(text) => match parse_jid_ref(text) {
+                Some(jid) => fmt_observed_jid(&jid, f),
+                None => match Server::parse_known(text) {
+                    Some(server) => f.write_str(server.as_str()),
+                    None => write!(f, "?#{:016x}", observe_token(text)),
+                },
+            },
         }
-        // Decide the privacy-safe `user` rendering.
-        let redacted: Option<String> = if jid.server.carries_phone_number() {
-            // The whole user is a phone number.
-            Some(format!("pn#{:016x}", observe_token(jid.user.as_str())))
-        } else if matches!(jid.server, Server::Group | Server::Broadcast) {
-            // Legacy group/broadcast ids embed the creator phone as
-            // "<phone>-<timestamp>". Redact the numeric prefix and keep the
-            // timestamp (not PII) so the group still correlates across spans.
-            match jid.user.find('-') {
-                Some(i) if i > 0 && jid.user.as_bytes()[..i].iter().all(|b| b.is_ascii_digit()) => {
-                    Some(format!(
-                        "pn#{:016x}{}",
-                        observe_token(&jid.user[..i]),
-                        &jid.user[i..]
-                    ))
-                }
-                _ => None,
-            }
-        } else {
-            None
-        };
-        let Some(user) = redacted else {
-            // Pseudonymous (LID) or non-personal: safe to render in full.
-            return fmt::Display::fmt(jid, f);
-        };
-        f.write_str(&user)?;
-        // Preserve agent where it is part of the identity (e.g. Interop/Messenger),
-        // mirroring the normal JID display so distinct IDs stay distinct.
-        if jid.agent > 0 && jid.server.renders_agent() {
-            write!(f, ".{}", jid.agent)?;
-        }
-        if jid.device > 0 {
-            write!(f, ":{}", jid.device)?;
-        }
-        write!(f, "@{}", jid.server.as_str())
     }
+}
+
+fn fmt_observed_jid(jid: &JidRef<'_>, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    let user = jid.user.as_ref();
+    if user.is_empty() || cfg!(feature = "tracing-pii") {
+        return fmt::Display::fmt(jid, f);
+    }
+    if jid.server.carries_phone_number() {
+        write!(f, "pn#{:016x}", observe_token(user))?;
+    } else if matches!(jid.server, Server::Group | Server::Broadcast) {
+        match user.find('-') {
+            Some(i) if i > 0 && user[..i].bytes().all(|c| c.is_ascii_digit()) => {
+                write!(f, "pn#{:016x}{}", observe_token(&user[..i]), &user[i..])?;
+            }
+            _ => return fmt::Display::fmt(jid, f),
+        }
+    } else {
+        return fmt::Display::fmt(jid, f);
+    }
+    if jid.agent > 0 && jid.server.renders_agent() {
+        write!(f, ".{}", jid.agent)?;
+    }
+    if jid.device > 0 {
+        write!(f, ":{}", jid.device)?;
+    }
+    write!(f, "@{}", jid.server.as_str())
 }
 
 impl<'a> fmt::Display for JidRef<'a> {
@@ -1377,6 +1498,69 @@ impl TryFrom<String> for Jid {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn packed_identity_preserves_owned_borrowed_hashes_and_field_distinctions() {
+        use std::collections::{HashMap, hash_map::DefaultHasher};
+        use std::hash::{Hash, Hasher};
+
+        fn hash(value: &impl Hash) -> u64 {
+            let mut state = DefaultHasher::new();
+            value.hash(&mut state);
+            state.finish()
+        }
+
+        let servers = [
+            Server::Pn,
+            Server::Lid,
+            Server::Group,
+            Server::Broadcast,
+            Server::Newsletter,
+            Server::Hosted,
+            Server::HostedLid,
+            Server::Messenger,
+            Server::Interop,
+            Server::Bot,
+            Server::Call,
+        ];
+        for user in ["", "5511999990000", "long-user-with-unicode-世界"] {
+            let mut identities = HashMap::new();
+            for server in servers {
+                for agent in [0, 1, 128, u8::MAX] {
+                    for device in [0, 1, 255, 256, 32768, u16::MAX] {
+                        for integrator in [0, 1, 255, 256, 32768, u16::MAX] {
+                            let jid = Jid {
+                                user: user.into(),
+                                server,
+                                agent,
+                                device,
+                                integrator,
+                            };
+                            let borrowed = JidRef {
+                                user: NodeStr::Borrowed(user),
+                                server,
+                                agent,
+                                device,
+                                integrator,
+                            };
+                            assert_eq!(hash(&jid), hash(&borrowed));
+                            let owned_ref = JidRef {
+                                user: NodeStr::Owned(jid.user.clone()),
+                                ..borrowed
+                            };
+                            assert_eq!(hash(&jid), hash(&owned_ref));
+                            let word = identity_word(server, agent, device, integrator);
+                            if let Some(previous) = identities.insert(word, jid.clone()) {
+                                // Collisions are allowed only for agents that equality ignores.
+                                assert_eq!(previous, jid);
+                                assert_eq!(hash(&previous), hash(&jid));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
     use std::str::FromStr;
 
     /// The regression the whole change is for, and the one a naive fix does not
@@ -1388,6 +1572,22 @@ mod tests {
     /// non-zero, which is rare enough to pass CI and show up only on odd input
     /// off the wire. Collapsing at the parser instead means there is no second
     /// classification to get wrong.
+    #[test]
+    fn observation_hash_requires_a_secret_key_and_fails_closed_without_entropy() {
+        let a = [0x17; 16];
+        let b = [0x29; 16];
+        assert_eq!(
+            observe_with_key("19990000006", Some(&a)),
+            observe_with_key("19990000006", Some(&a))
+        );
+        assert_ne!(
+            observe_with_key("19990000006", Some(&a)),
+            observe_with_key("19990000006", Some(&b))
+        );
+        assert_eq!(observe_with_key("19990000006", None), 0);
+        assert_eq!(observe_with_key("19990000007", None), 0);
+    }
+
     #[test]
     fn the_two_spellings_agree_when_the_agent_is_not_zero() {
         let legacy: Jid = "12345678901.6@c.us".parse().unwrap();
@@ -2489,6 +2689,26 @@ mod tests {
     }
 
     #[test]
+    fn test_to_user_jid_maps_hosted_to_account_server() {
+        let hosted_pn = Jid::new("5511999999999", Server::Hosted).with_device(99);
+        let user_pn = hosted_pn.to_user_jid();
+        assert_eq!(user_pn.server, Server::Pn);
+        assert_eq!(user_pn.user, "5511999999999");
+        assert_eq!(user_pn.device, 0);
+
+        let hosted_lid = Jid::new("100000012345678", Server::HostedLid).with_device(99);
+        let user_lid = hosted_lid.to_user_jid();
+        assert_eq!(user_lid.server, Server::Lid);
+        assert_eq!(user_lid.user, "100000012345678");
+        assert_eq!(user_lid.device, 0);
+
+        let regular_pn = Jid::pn_device("5511999999999", 3);
+        let user_regular = regular_pn.to_user_jid();
+        assert_eq!(user_regular.server, Server::Pn);
+        assert_eq!(user_regular.device, 0);
+    }
+
+    #[test]
     fn with_device_hosting_preserves_addressing_family() {
         let hosted_pn = Jid::pn("1234567890").with_device_hosting(7, true);
         assert_eq!(hosted_pn.server, Server::Hosted);
@@ -2507,6 +2727,22 @@ mod tests {
 
         let group = Jid::group("123-456").with_device_hosting(10, true);
         assert_eq!(group.server, Server::Group);
+    }
+
+    #[test]
+    fn server_with_hosting_matrix() {
+        assert_eq!(Server::Pn.with_hosting(true), Server::Hosted);
+        assert_eq!(Server::Pn.with_hosting(false), Server::Pn);
+        assert_eq!(Server::Hosted.with_hosting(true), Server::Hosted);
+        assert_eq!(Server::Hosted.with_hosting(false), Server::Pn);
+
+        assert_eq!(Server::Lid.with_hosting(true), Server::HostedLid);
+        assert_eq!(Server::Lid.with_hosting(false), Server::Lid);
+        assert_eq!(Server::HostedLid.with_hosting(true), Server::HostedLid);
+        assert_eq!(Server::HostedLid.with_hosting(false), Server::Lid);
+
+        assert_eq!(Server::Group.with_hosting(true), Server::Group);
+        assert_eq!(Server::Group.with_hosting(false), Server::Group);
     }
 
     #[test]

@@ -1,61 +1,28 @@
 //! Patch list parsing (snapshot + patches) - partial port of Go appstate/decode.go
 
-use anyhow::{Result, anyhow};
 use std::str::FromStr;
+use thiserror::Error;
 use wacore_binary::node::{Node, NodeRef};
 use waproto::whatsapp as wa;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum WAPatchName {
-    CriticalBlock,
-    CriticalUnblockLow,
-    RegularLow,
-    RegularHigh,
-    Regular,
-    Unknown,
+pub use crate::schemas::WAPatchName;
+
+/// Errors that can occur during patch list parsing.
+#[derive(Debug, Error)]
+pub enum PatchDecodeError {
+    #[error("missing sync/collection")]
+    MissingSyncCollection,
+    #[error("missing sync node in response")]
+    MissingSyncNode,
+    #[error("collection missing 'name' attribute")]
+    MissingCollectionName,
+    #[error("attribute error: {0}")]
+    Binary(#[from] wacore_binary::BinaryError),
+    #[error("failed to unmarshal patch: {0}")]
+    UnmarshalPatch(#[from] waproto::protobuf::DecodeError),
 }
 
-impl WAPatchName {
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Self::CriticalBlock => "critical_block",
-            Self::CriticalUnblockLow => "critical_unblock_low",
-            Self::RegularLow => "regular_low",
-            Self::RegularHigh => "regular_high",
-            Self::Regular => "regular",
-            Self::Unknown => "unknown",
-        }
-    }
-
-    /// Rank in the order batched syncs reserve collections in, which is also the
-    /// order the collections reach the wire. The ranks reproduce [`Self::as_str`]
-    /// order, and the match is exhaustive so a new variant has to be given a
-    /// rank rather than silently landing anywhere.
-    pub const fn reservation_rank(self) -> u8 {
-        match self {
-            Self::CriticalBlock => 0,
-            Self::CriticalUnblockLow => 1,
-            Self::Regular => 2,
-            Self::RegularHigh => 3,
-            Self::RegularLow => 4,
-            Self::Unknown => 5,
-        }
-    }
-}
-
-impl FromStr for WAPatchName {
-    type Err = ();
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        Ok(match s {
-            "critical_block" => Self::CriticalBlock,
-            "critical_unblock_low" => Self::CriticalUnblockLow,
-            "regular_low" => Self::RegularLow,
-            "regular_high" => Self::RegularHigh,
-            "regular" => Self::Regular,
-            _ => Self::Unknown,
-        })
-    }
-}
+pub type Result<T> = std::result::Result<T, PatchDecodeError>;
 
 #[derive(Debug, Clone)]
 pub struct PatchList {
@@ -96,7 +63,7 @@ impl std::fmt::Display for CollectionSyncError {
 pub fn parse_patch_list(node: &Node) -> Result<PatchList> {
     let collection = node
         .get_optional_child_by_tag(&["sync", "collection"]) // naive path descent
-        .ok_or_else(|| anyhow!("missing sync/collection"))?;
+        .ok_or(PatchDecodeError::MissingSyncCollection)?;
     parse_single_collection(collection)
 }
 
@@ -108,10 +75,17 @@ pub fn parse_patch_list(node: &Node) -> Result<PatchList> {
 /// path reads is either parsed out of a borrowed slice or copied into the
 /// `PatchList` regardless, so it reads the borrowed tree directly.
 pub fn parse_patch_list_ref(node: &NodeRef<'_>) -> Result<PatchList> {
+    parse_sync_patch_list_ref(node).map(|(list, _)| list)
+}
+
+/// Parse a `<sync><collection ...>` response alongside the server's optional
+/// `<collection version="...">` attribute so callers can detect non-empty
+/// collections for which no snapshot was served.
+pub fn parse_sync_patch_list_ref(node: &NodeRef<'_>) -> Result<(PatchList, Option<u64>)> {
     let collection = node
         .get_optional_child_by_tag(&["sync", "collection"]) // naive path descent
-        .ok_or_else(|| anyhow!("missing sync/collection"))?;
-    parse_single_collection_ref(collection)
+        .ok_or(PatchDecodeError::MissingSyncCollection)?;
+    parse_single_collection_with_version_ref(collection)
 }
 
 /// Parse all `<collection>` children from a `<sync>` response into PatchLists.
@@ -121,22 +95,34 @@ pub fn parse_patch_list_ref(node: &NodeRef<'_>) -> Result<PatchList> {
 /// Borrowed counterpart of [`parse_patch_lists`], for the same reason as
 /// [`parse_patch_list_ref`].
 pub fn parse_patch_lists_ref(node: &NodeRef<'_>) -> Result<Vec<PatchList>> {
+    iter_sync_patch_lists_ref(node)?
+        .map(|entry| entry.map(|(list, _)| list))
+        .collect()
+}
+
+/// Borrowed counterpart of multi-collection sync parsing that preserves each
+/// collection node's optional `version` attribute alongside its decoded [`PatchList`].
+pub fn parse_sync_patch_lists_ref(node: &NodeRef<'_>) -> Result<Vec<(PatchList, Option<u64>)>> {
+    iter_sync_patch_lists_ref(node)?.collect()
+}
+
+/// Decode collections in response order without an intermediate list.
+pub fn iter_sync_patch_lists_ref(
+    node: &NodeRef<'_>,
+) -> Result<impl Iterator<Item = Result<(PatchList, Option<u64>)>>> {
     let sync_node = if node.tag == "sync" {
         node
     } else {
         node.get_optional_child("sync")
-            .ok_or_else(|| anyhow!("missing sync node in response"))?
+            .ok_or(PatchDecodeError::MissingSyncNode)?
     };
 
-    let Some(children) = sync_node.children() else {
-        return Ok(Vec::new());
-    };
-
-    children
+    Ok(sync_node
+        .children()
+        .unwrap_or_default()
         .iter()
         .filter(|c| c.tag == "collection")
-        .map(parse_single_collection_ref)
-        .collect()
+        .map(parse_single_collection_with_version_ref))
 }
 
 pub fn parse_patch_lists(node: &Node) -> Result<Vec<PatchList>> {
@@ -144,7 +130,7 @@ pub fn parse_patch_lists(node: &Node) -> Result<Vec<PatchList>> {
         node
     } else {
         node.get_optional_child("sync")
-            .ok_or_else(|| anyhow!("missing sync node in response"))?
+            .ok_or(PatchDecodeError::MissingSyncNode)?
     };
 
     let Some(children) = sync_node.children() else {
@@ -163,7 +149,7 @@ fn parse_single_collection(collection: &Node) -> Result<PatchList> {
     let mut ag = collection.attrs();
     let name_str = ag
         .optional_string("name")
-        .ok_or_else(|| anyhow!("collection missing 'name' attribute"))?
+        .ok_or(PatchDecodeError::MissingCollectionName)?
         .to_string();
     let has_more = ag.optional_bool("has_more_patches");
 
@@ -207,7 +193,7 @@ fn parse_single_collection(collection: &Node) -> Result<PatchList> {
             {
                 match waproto::codec::syncd_patch_decode(raw.as_slice()) {
                     Ok(p) => patches.push(p),
-                    Err(e) => return Err(anyhow!("failed to unmarshal patch: {e}")),
+                    Err(e) => return Err(PatchDecodeError::UnmarshalPatch(e)),
                 }
             }
         }
@@ -267,12 +253,18 @@ fn parse_collection_error(
 /// rather than generic over the two node types: the owned and borrowed trees
 /// expose different attribute parsers and content enums, and the shared shape is
 /// three field reads.
-fn parse_single_collection_ref(collection: &NodeRef<'_>) -> Result<PatchList> {
+fn parse_single_collection_with_version_ref(
+    collection: &NodeRef<'_>,
+) -> Result<(PatchList, Option<u64>)> {
     let mut ag = collection.attrs();
     let name_str = ag
         .optional_string("name")
-        .ok_or_else(|| anyhow!("collection missing 'name' attribute"))?;
+        .ok_or(PatchDecodeError::MissingCollectionName)?;
     let has_more = ag.optional_bool("has_more_patches");
+    let server_version = ag
+        .optional_string("version")
+        .as_deref()
+        .and_then(|s| s.parse::<u64>().ok());
 
     // Check for per-collection error (WA Web: `3JJWKHeu5-P.js:54222-54254`)
     let col_type = ag.optional_string("type");
@@ -307,25 +299,28 @@ fn parse_single_collection_ref(collection: &NodeRef<'_>) -> Result<PatchList> {
             {
                 match waproto::codec::syncd_patch_decode(raw) {
                     Ok(p) => patches.push(p),
-                    Err(e) => return Err(anyhow!("failed to unmarshal patch: {e}")),
+                    Err(e) => return Err(PatchDecodeError::UnmarshalPatch(e)),
                 }
             }
         }
     }
 
-    Ok(PatchList {
-        name: WAPatchName::from_str(&name_str).unwrap_or(WAPatchName::Unknown),
-        has_more_patches: has_more,
-        patches,
-        snapshot,
-        snapshot_ref,
-        error: error.or_else(|| {
-            unreadable_snapshot.then(|| CollectionSyncError::Retry {
-                code: 0,
-                text: "unreadable snapshot reference".to_string(),
-            })
-        }),
-    })
+    Ok((
+        PatchList {
+            name: WAPatchName::from_str(&name_str).unwrap_or(WAPatchName::Unknown),
+            has_more_patches: has_more,
+            patches,
+            snapshot,
+            snapshot_ref,
+            error: error.or_else(|| {
+                unreadable_snapshot.then(|| CollectionSyncError::Retry {
+                    code: 0,
+                    text: "unreadable snapshot reference".to_string(),
+                })
+            }),
+        },
+        server_version,
+    ))
 }
 
 /// Borrowed counterpart of [`parse_collection_error`].
@@ -368,8 +363,8 @@ fn parse_collection_error_ref(
 #[allow(clippy::disallowed_methods)]
 mod tests {
     use super::*;
-    use buffa::Message;
     use wacore_binary::builder::NodeBuilder;
+    use waproto::protobuf::Message;
 
     /// Every collection, in an order no caller uses, so the ranks and not the
     /// input decide the result.
@@ -408,21 +403,14 @@ mod tests {
         assert_eq!(names, by_name, "the ranks are the `as_str` order");
     }
 
-    /// Exhaustive on purpose: a seventh collection stops this compiling, which
-    /// is what puts whoever adds it in front of the pinned order above. The
-    /// rank itself cannot be forgotten, because `reservation_rank` is a match
-    /// over the enum.
+    /// Catalog growth must reach runtime parsing without a second name list.
     #[test]
-    fn the_pinned_order_covers_every_collection() {
-        for name in SHUFFLED {
-            match name {
-                WAPatchName::CriticalBlock
-                | WAPatchName::CriticalUnblockLow
-                | WAPatchName::Regular
-                | WAPatchName::RegularHigh
-                | WAPatchName::RegularLow
-                | WAPatchName::Unknown => {}
-            }
+    fn every_generated_collection_round_trips_through_sync() {
+        for collection in crate::schemas::COLLECTIONS {
+            let name = collection.as_str();
+            let runtime = WAPatchName::from_str(name).unwrap();
+            assert_ne!(runtime, WAPatchName::Unknown);
+            assert_eq!(runtime.as_str(), name);
         }
     }
 
@@ -430,18 +418,25 @@ mod tests {
     /// caller, which is the cycle the shared order exists to rule out.
     #[test]
     fn every_collection_has_its_own_rank() {
-        let mut ranks: Vec<u8> = SHUFFLED
+        let mut ranks: Vec<u8> = crate::schemas::COLLECTIONS
             .iter()
-            .map(|name| name.reservation_rank())
+            .map(|name| {
+                name.as_str()
+                    .parse::<WAPatchName>()
+                    .unwrap()
+                    .reservation_rank()
+            })
             .collect();
+        ranks.push(WAPatchName::Unknown.reservation_rank());
+        let collection_count = ranks.len();
         ranks.sort_unstable();
         ranks.dedup();
 
-        assert_eq!(ranks.len(), SHUFFLED.len(), "ranks collide");
+        assert_eq!(ranks.len(), collection_count, "ranks collide");
         assert_eq!(
-            ranks.last().copied(),
-            Some(SHUFFLED.len() as u8 - 1),
-            "the ranks are contiguous from zero, so a new one is visibly appended"
+            ranks.last().copied().map(usize::from),
+            Some(collection_count - 1),
+            "the ranks cover the entire catalog and the fallback contiguously"
         );
     }
 
@@ -450,20 +445,24 @@ mod tests {
     const TRUNCATED_PROTOBUF: [u8; 3] = [0x0A, 0x05, 0x01];
 
     fn patch_bytes(version: u64) -> Vec<u8> {
-        waproto::codec::syncd_patch_to_vec(&wa::SyncdPatch {
-            version: buffa::MessageField::some(wa::SyncdVersion {
-                version: Some(version),
-            }),
-            snapshot_mac: Some(vec![0xAB; 32]),
-            ..Default::default()
+        waproto::codec::syncd_patch_to_vec(&{
+            let mut proto = wa::SyncdPatch::default();
+            proto.version = waproto::protobuf::MessageField::some({
+                let mut proto = wa::SyncdVersion::default();
+                proto.version = Some(version);
+                proto
+            });
+            proto.snapshot_mac = Some(vec![0xAB; 32]);
+            proto
         })
     }
 
     fn snapshot_ref_bytes(direct_path: &str) -> Vec<u8> {
-        wa::ExternalBlobReference {
-            direct_path: Some(direct_path.to_string()),
-            file_size_bytes: Some(4096),
-            ..Default::default()
+        {
+            let mut proto = wa::ExternalBlobReference::default();
+            proto.direct_path = Some(direct_path.to_string());
+            proto.file_size_bytes = Some(4096);
+            proto
         }
         .encode_to_vec()
     }

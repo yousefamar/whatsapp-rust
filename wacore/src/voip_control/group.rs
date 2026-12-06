@@ -34,6 +34,10 @@ pub struct GroupCallState {
     waiting_room_transaction: Option<u32>,
     raised_hands: HashSet<Jid>,
     screen_shares: HashMap<Jid, ScreenShare>,
+    /// A rekey the initial ack asked for and transaction zero could not carry: the request is
+    /// parked when that ack is admitted and answered by the first ordered roster. It is the
+    /// outstanding request, never wire state — nothing about it is serialized onto a snapshot.
+    owed_rekey: bool,
 }
 
 impl GroupCallState {
@@ -46,6 +50,7 @@ impl GroupCallState {
             waiting_room_transaction: None,
             raised_hands: HashSet::new(),
             screen_shares: HashMap::new(),
+            owed_rekey: false,
         }
     }
 
@@ -65,21 +70,35 @@ impl GroupCallState {
         &self.screen_shares
     }
 
-    /// Replace the current authoritative snapshot when its transaction is newer.
-    pub fn apply_update(&mut self, mut update: GroupCallUpdate) -> GroupStateApply {
+    /// Advance the authoritative roster and relay allocation on their independent transactions.
+    pub fn apply_update(&mut self, update: GroupCallUpdate) -> GroupStateApply {
+        self.apply_snapshot(update, SnapshotAdmission::Strict)
+    }
+
+    /// Admit the snapshot an initial `offer` ack carries, which names the roster the call service
+    /// accepted and not yet the two update-plane integers: no roster transaction has been applied
+    /// while that ack is in flight, and the ack declares no connected limit. Absent them, an ack
+    /// that omits either is the state the call is actually in, not a malformed roster.
+    ///
+    /// Bounded to the first snapshot a call admits: every `group_update` and every later roster
+    /// still states both, so the relaxation cannot carry past the ack it exists for.
+    pub fn apply_initial_offer_ack(&mut self, update: GroupCallUpdate) -> GroupStateApply {
+        self.apply_snapshot(update, SnapshotAdmission::InitialOfferAck)
+    }
+
+    fn apply_snapshot(
+        &mut self,
+        mut update: GroupCallUpdate,
+        admission: SnapshotAdmission,
+    ) -> GroupStateApply {
         if !self.matches_identity(&update.call_id, &update.call_creator) {
             return GroupStateApply::IdentityMismatch;
         }
-        if !valid_group_snapshot(&update) {
-            return GroupStateApply::InvalidSnapshot;
-        }
-        if self
-            .snapshot
-            .as_ref()
-            .is_some_and(|current| update.transaction_id <= current.transaction_id)
-        {
-            return GroupStateApply::Stale;
-        }
+        // Identity includes the group the roster belongs to, so a stated `group_jid` is
+        // reconciled — and a conflict refused — before any admission decision. Checked here,
+        // an overtaken partial ack with another group's identity reports `Stale` for a roster
+        // it was never part of, and the offer path accepts `Stale` while keeping the held
+        // snapshot beside that ack's relay.
         if let Some(current_group_jid) = self
             .snapshot
             .as_ref()
@@ -93,7 +112,98 @@ impl GroupCallState {
                 Some(_) => {}
             }
         }
+        let admission = match admission {
+            // Only a state that holds no snapshot yet can be admitting the ack's partial one.
+            SnapshotAdmission::InitialOfferAck if self.snapshot.is_none() => {
+                SnapshotAdmission::InitialOfferAck
+            }
+            // A roster has been ordered since this ack was sent, so a partial one is the ack
+            // being overtaken rather than a malformed roster: report it stale — the offer path
+            // already tolerates `Stale` — and leave the committed roster and its relay alone.
+            // An ack that states both integers is an ordered roster and answers to the strict
+            // rules like any other.
+            SnapshotAdmission::InitialOfferAck
+                if update.transaction_id == 0 || update.connected_limit == 0 =>
+            {
+                return GroupStateApply::Stale;
+            }
+            _ => SnapshotAdmission::Strict,
+        };
+        if !valid_group_snapshot(&update, admission) {
+            return GroupStateApply::InvalidSnapshot;
+        }
 
+        let advances_relay = update.relay.as_ref().is_some_and(|incoming| {
+            self.snapshot
+                .as_ref()
+                .and_then(|snapshot| snapshot.relay.as_ref())
+                .is_none_or(|held| {
+                    incoming.transaction_id.is_some_and(|next| {
+                        held.transaction_id.is_none_or(|previous| next > previous)
+                    })
+                })
+        });
+        if let Some(current) = self.snapshot.as_mut()
+            && update.transaction_id <= current.transaction_id
+        {
+            // An older roster may supply the first or a newer allocation, after identity
+            // validation, but cannot replace the roster or mutate participant controls.
+            if advances_relay {
+                current.relay = update.relay;
+                return GroupStateApply::Applied;
+            }
+            return GroupStateApply::Stale;
+        }
+        // Roster-only updates omit unchanged PIDs. Stabilize the candidate before validation:
+        // an explicit reassignment can collide with an inherited PID (including PID zero).
+        if let Some(previous) = self.snapshot.as_ref() {
+            let mut known: HashMap<_, _> = previous
+                .participants
+                .iter()
+                .flat_map(|participant| &participant.devices)
+                .filter_map(|device| device.pid.map(|pid| (device.jid.clone(), pid)))
+                .collect();
+            // Exact namespace advertisements take precedence; mapped aliases are fallback only.
+            for participant in &previous.participants {
+                for device in &participant.devices {
+                    if let Some(pid) = device.pid
+                        && let Some(alias) = mapped_group_device(
+                            &participant.jid,
+                            participant.pn.as_ref(),
+                            &device.jid,
+                        )
+                    {
+                        known.entry(alias).or_insert(pid);
+                    }
+                }
+            }
+            for participant in update.participants.iter_mut().filter(|p| p.is_connected()) {
+                for device in &mut participant.devices {
+                    if device.pid.is_none() {
+                        device.pid = known.get(&device.jid).copied().or_else(|| {
+                            mapped_group_device(
+                                &participant.jid,
+                                participant.pn.as_ref(),
+                                &device.jid,
+                            )
+                            .and_then(|alias| known.get(&alias).copied())
+                        });
+                    }
+                }
+            }
+        }
+        if !advances_relay {
+            // Roster progress cannot revoke or roll back a held allocation. An absent/unknown
+            // relay transaction provides no evidence to replace an explicitly known epoch.
+            update.relay = self
+                .snapshot
+                .as_ref()
+                .and_then(|snapshot| snapshot.relay.clone());
+        }
+        if !valid_group_snapshot(&update, admission) {
+            return GroupStateApply::InvalidSnapshot;
+        }
+        // Only the fully validated candidate may consume a transaction or alter participant controls.
         let canonical = update
             .participants
             .iter()
@@ -123,17 +233,26 @@ impl GroupCallState {
                 })
                 .collect();
         }
-        if update.relay.is_none() {
-            // Roster-only updates do not revoke the relay allocation. The media engine follows the
-            // same absent-means-no-refresh rule, so the durable snapshot must retain the last usable
-            // relay for builders that attach after this transaction commits.
-            update.relay = self
-                .snapshot
-                .as_ref()
-                .and_then(|snapshot| snapshot.relay.clone());
-        }
+        let owed_rekey = matches!(admission, SnapshotAdmission::InitialOfferAck)
+            && update.rekey_requested
+            && update.transaction_id == 0;
         self.snapshot = Some(update);
+        // Set-only: the first ordered roster commits through this same function afterwards,
+        // and that commit is the answer the request waits for — it must never clear it before
+        // the caller takes it.
+        if owed_rekey {
+            self.owed_rekey = true;
+        }
         GroupStateApply::Applied
+    }
+
+    /// Take the rekey request the initial ack left outstanding for this call, if any.
+    ///
+    /// A transaction-zero ack cannot name a fan-out transaction (`build_group_enc_rekey`
+    /// refuses zero), so its request is parked at admission and answered by the first ordered
+    /// roster that arrives — whether or not that update repeats the flag. Consumed exactly once.
+    pub fn take_owed_rekey(&mut self) -> bool {
+        std::mem::take(&mut self.owed_rekey)
     }
 
     /// Replace waiting-room state when its optional transaction is not stale.
@@ -191,6 +310,30 @@ impl GroupCallState {
     }
 }
 
+// PID continuity alone may use the roster's explicit PN/LID mapping. Preserve the full device
+// suffix and never rewrite the stored JID: media/Signal namespaces and their key derivations differ.
+fn mapped_group_device(owner: &Jid, pn: Option<&Jid>, device: &Jid) -> Option<Jid> {
+    let pn = pn?;
+    if owner.server != wacore_binary::Server::Lid
+        || pn.server != wacore_binary::Server::Pn
+        || owner.integrator != pn.integrator
+    {
+        return None;
+    }
+    let user = device.to_non_ad();
+    let alternate = if user == owner.to_non_ad() {
+        pn
+    } else if user == pn.to_non_ad() {
+        owner
+    } else {
+        return None;
+    };
+    let mut alias = device.clone();
+    alias.user = alternate.user.clone();
+    alias.server = alternate.server;
+    Some(alias)
+}
+
 impl crate::stats::HeapSize for GroupCallState {
     fn heap_bytes(&self) -> usize {
         use core::mem::size_of;
@@ -216,7 +359,20 @@ impl crate::stats::HeapSize for GroupCallState {
     }
 }
 
-fn valid_group_snapshot(update: &GroupCallUpdate) -> bool {
+/// Which snapshot a call is being asked to admit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SnapshotAdmission {
+    /// A roster the call service has already ordered: both update-plane integers are stated.
+    Strict,
+    /// The first snapshot of an outgoing group call's `offer` ack, which does not state them yet.
+    InitialOfferAck,
+}
+
+fn valid_group_snapshot(update: &GroupCallUpdate, admission: SnapshotAdmission) -> bool {
+    // The ack's partial snapshot leaves the ordering transaction unallocated and declares no
+    // connected limit, which `0` is how it says so; a strict roster that writes `0` there is
+    // malformed rather than absent, and a declared limit still cannot be exceeded by its roster.
+    let partial = admission == SnapshotAdmission::InitialOfferAck;
     let connected = update
         .participants
         .iter()
@@ -229,24 +385,17 @@ fn valid_group_snapshot(update: &GroupCallUpdate) -> bool {
         .flat_map(|participant| participant.devices.iter())
         .filter(|device| device.pid.is_some())
         .count();
-    if update.transaction_id == 0
-        || update.connected_limit == 0
+    if (!partial && (update.transaction_id == 0 || update.connected_limit == 0))
         || update.connected_limit as usize > GROUP_CALL_MAX_PARTICIPANTS
         || update.participants.len() > GROUP_CALL_MAX_PARTICIPANTS
         || active_devices > GROUP_CALL_MAX_PARTICIPANTS
-        || connected > update.connected_limit as usize
+        || (update.connected_limit != 0 && connected > update.connected_limit as usize)
         || !matches!(update.media.as_str(), "audio" | "video")
     {
         return false;
     }
-    if update
-        .relay
-        .as_ref()
-        .and_then(|relay| relay.transaction_id)
-        .is_some_and(|transaction_id| transaction_id != update.transaction_id)
-    {
-        return false;
-    }
+    // The relay's transaction_id numbers relay allocations, not roster transactions (live: relay
+    // transaction-id 1 inside group_update transaction-id 13), so the two are not compared.
 
     let mut users = HashSet::with_capacity(update.participants.len());
     let mut pids = HashSet::new();
@@ -265,7 +414,8 @@ fn valid_group_snapshot(update: &GroupCallUpdate) -> bool {
                         .as_ref()
                         .is_some_and(|pn| device_user == pn.to_non_ad()))
                     && devices.insert(device.jid.clone())
-                    && device.pid.is_none_or(|pid| pid != 0 && pids.insert(pid))
+                    // pid 0 is a real participant id: the call creator gets it.
+                    && device.pid.is_none_or(|pid| pids.insert(pid))
             })
     }) && validate_group_snapshot_for_media(update).is_ok()
 }
@@ -299,7 +449,7 @@ pub(crate) fn validate_group_snapshot_for_media(update: &GroupCallUpdate) -> Res
             continue;
         };
         let participant_id = format_e2e_srtp_participant_id(&device.jid.to_string());
-        if pid == 0 || !pids.insert(pid) || !devices.insert(participant_id.clone()) {
+        if !pids.insert(pid) || !devices.insert(participant_id.clone()) {
             return Err(());
         }
         let audio_ssrc = derive_wasm_participant_ssrc(&update.call_id, &participant_id, 0);
@@ -400,6 +550,7 @@ mod tests {
             pn: None,
             state: Some(state.to_string()),
             participant_type: None,
+            error: None,
             devices: vec![GroupCallDevice {
                 jid: Jid::new(user, Server::Lid).with_device(1),
                 platform: Some("web".to_string()),
@@ -543,6 +694,352 @@ mod tests {
         );
     }
 
+    fn relay_tx(transaction_id: u32) -> GroupCallRelay {
+        GroupCallRelay::builder()
+            .transaction_id(transaction_id)
+            .self_pid(1)
+            .uuid("RELAY-UUID".to_string())
+            .participant_uuid("PARTICIPANT-UUID".to_string())
+            .attribute_padding(false)
+            .warp_mi_tag_len(16)
+            .endpoints(Vec::new())
+            .build()
+    }
+
+    fn without_pid(mut participant: GroupCallParticipant) -> GroupCallParticipant {
+        for device in &mut participant.devices {
+            device.pid = None;
+        }
+        participant
+    }
+
+    #[test]
+    fn relay_transaction_is_independent_of_the_roster_transaction() {
+        let mut state = GroupCallState::new("CALL", creator());
+        let mut snapshot = update(13, vec![participant("100001", "connected", 1)]);
+        snapshot.relay = Some(relay_tx(1));
+        assert_eq!(state.apply_update(snapshot), GroupStateApply::Applied);
+        assert_eq!(
+            state
+                .snapshot()
+                .and_then(|snapshot| snapshot.relay.as_ref())
+                .and_then(|relay| relay.transaction_id),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn a_late_relay_on_an_older_transaction_is_adopted_without_regressing_the_roster() {
+        let mut state = GroupCallState::new("CALL", creator());
+        let newer = update(
+            15,
+            vec![
+                participant("100001", "connected", 1),
+                participant("200002", "connected", 2),
+            ],
+        );
+        assert_eq!(state.apply_update(newer), GroupStateApply::Applied);
+
+        let mut older = update(13, vec![participant("100001", "connected", 1)]);
+        older.relay = Some(relay_tx(1));
+        assert_eq!(state.apply_update(older), GroupStateApply::Applied);
+        let snapshot = state.snapshot().expect("snapshot");
+        assert_eq!(snapshot.transaction_id, 15, "the newer roster stays");
+        assert_eq!(snapshot.participants.len(), 2);
+        assert!(snapshot.relay.is_some(), "the late relay is adopted");
+
+        let mut stale = update(14, vec![participant("100001", "connected", 1)]);
+        stale.relay = Some(relay_tx(0));
+        assert_eq!(
+            state.apply_update(stale),
+            GroupStateApply::Stale,
+            "an older relay never replaces one already held"
+        );
+    }
+
+    #[test]
+    fn newer_relay_allocation_does_not_depend_on_roster_freshness() {
+        let mut state = GroupCallState::new("CALL", creator());
+        let mut initial = update(15, vec![participant("100001", "connected", 0)]);
+        initial.relay = Some(relay_tx(1));
+        assert_eq!(
+            state.apply_update(initial.clone()),
+            GroupStateApply::Applied
+        );
+        let mut older_roster = update(13, vec![participant("100001", "invited", 0)]);
+        older_roster.relay = Some(relay_tx(2));
+        assert_eq!(state.apply_update(older_roster), GroupStateApply::Applied);
+        let current = state.snapshot().unwrap();
+        assert_eq!(current.transaction_id, 15);
+        assert_eq!(current.participants, initial.participants);
+        assert_eq!(current.relay, Some(relay_tx(2)));
+        let mut newer_roster = update(16, initial.participants.clone());
+        newer_roster.relay = Some(relay_tx(1));
+        assert_eq!(state.apply_update(newer_roster), GroupStateApply::Applied);
+        let current = state.snapshot().unwrap();
+        assert_eq!(current.transaction_id, 16);
+        assert_eq!(
+            current.relay,
+            Some(relay_tx(2)),
+            "roster progress cannot roll relay allocation backwards"
+        );
+    }
+
+    #[test]
+    fn late_relay_cannot_bypass_an_established_group_identity() {
+        for transaction_id in [13, 15, 16] {
+            let mut state = GroupCallState::new("CALL", creator());
+            let mut current = update(15, vec![participant("100001", "connected", 0)]);
+            current.group_jid = Some(Jid::new("100001-200002", Server::Group));
+            assert_eq!(
+                state.apply_update(current.clone()),
+                GroupStateApply::Applied
+            );
+            let mut conflicting = update(transaction_id, current.participants.clone());
+            conflicting.group_jid = Some(Jid::new("300003-400004", Server::Group));
+            conflicting.relay = Some(relay_tx(1));
+            assert_eq!(
+                state.apply_update(conflicting),
+                GroupStateApply::IdentityMismatch
+            );
+            assert_eq!(
+                state.snapshot(),
+                Some(&current),
+                "rejection is mutation-free"
+            );
+
+            let mut matching = update(transaction_id, current.participants.clone());
+            matching.relay = Some(relay_tx(1));
+            assert_eq!(state.apply_update(matching), GroupStateApply::Applied);
+            let committed = state.snapshot().expect("snapshot");
+            assert_eq!(committed.transaction_id, transaction_id.max(15));
+            assert_eq!(committed.group_jid, current.group_jid);
+            assert_eq!(committed.participants, current.participants);
+            assert_eq!(committed.relay, Some(relay_tx(1)));
+        }
+    }
+
+    #[test]
+    fn restored_pid_collisions_do_not_consume_transactions_or_controls() {
+        for pid in [0, 1] {
+            let mut state = GroupCallState::new("CALL", creator());
+            let current = update(1, vec![participant("100001", "connected", pid)]);
+            assert_eq!(
+                state.apply_update(current.clone()),
+                GroupStateApply::Applied
+            );
+            let hand = current.participants[0].jid.clone();
+            state.set_raised_hand(&hand, true);
+            let share = ScreenShare {
+                state: ScreenShareState::Started,
+                version: 2,
+                screen_share_id: Some(7),
+            };
+            state.set_screen_share(&hand, share.clone());
+            let mut collision = update(
+                2,
+                vec![
+                    without_pid(participant("100001", "connected", pid)),
+                    participant("200002", "connected", pid),
+                ],
+            );
+            collision.media = "audio".to_string();
+            collision.relay = Some(relay_tx(9));
+            assert_eq!(
+                state.apply_update(collision),
+                GroupStateApply::InvalidSnapshot
+            );
+            assert_eq!(state.snapshot(), Some(&current));
+            assert!(state.raised_hands().contains(&hand));
+            assert_eq!(state.screen_shares().get(&hand), Some(&share));
+
+            let corrected = update(
+                2,
+                vec![
+                    without_pid(participant("100001", "connected", pid)),
+                    participant("200002", "connected", pid + 2),
+                ],
+            );
+            assert_eq!(state.apply_update(corrected), GroupStateApply::Applied);
+            assert_eq!(
+                state.snapshot().expect("snapshot").participants[0].devices[0].pid,
+                Some(pid)
+            );
+            assert!(validate_group_snapshot_for_media(state.snapshot().expect("snapshot")).is_ok());
+        }
+    }
+
+    #[test]
+    fn pid_restoration_uses_only_explicit_pn_lid_device_mapping() {
+        let lid = Jid::new("200002", Server::Lid);
+        let pn = Jid::new("15550002002", Server::Pn);
+        for (old_identity, new_identity) in [(&lid, &pn), (&pn, &lid)] {
+            let mut state = GroupCallState::new("CALL", creator());
+            let mut old = participant("200002", "connected", 0);
+            old.pn = Some(pn.clone());
+            old.devices[0].jid = old_identity.with_device(1);
+            assert_eq!(
+                state.apply_update(update(1, vec![old])),
+                GroupStateApply::Applied
+            );
+            let mut new = without_pid(participant("200002", "connected", 0));
+            new.pn = Some(pn.clone());
+            new.devices[0].jid = new_identity.with_device(1);
+            assert_eq!(
+                state.apply_update(update(2, vec![new.clone()])),
+                GroupStateApply::Applied
+            );
+            assert_eq!(
+                state.snapshot().expect("snapshot").participants[0].devices[0].pid,
+                Some(0)
+            );
+            assert_eq!(
+                state.snapshot().expect("snapshot").participants[0].devices[0].jid,
+                new.devices[0].jid,
+                "PID continuity must not rewrite the media crypto namespace"
+            );
+
+            new.devices[0].jid = new_identity.with_device(2);
+            assert_eq!(
+                state.apply_update(update(3, vec![new])),
+                GroupStateApply::Applied
+            );
+            assert_eq!(
+                state.snapshot().expect("snapshot").participants[0].devices[0].pid,
+                None,
+                "a sibling device cannot inherit the other device's PID"
+            );
+        }
+        let mut state = GroupCallState::new("CALL", creator());
+        assert_eq!(
+            state.apply_update(update(1, vec![participant("200002", "connected", 0)])),
+            GroupStateApply::Applied
+        );
+        let mut unrelated = without_pid(participant("200002", "connected", 0));
+        unrelated.jid = Jid::new("200002", Server::Pn);
+        unrelated.devices[0].jid = unrelated.jid.with_device(1);
+        assert_eq!(
+            state.apply_update(update(2, vec![unrelated])),
+            GroupStateApply::Applied
+        );
+        assert_eq!(
+            state.snapshot().expect("snapshot").participants[0].devices[0].pid,
+            None,
+            "equal user text in different namespaces is not an identity mapping"
+        );
+    }
+
+    #[test]
+    fn pid_restoration_prefers_explicit_namespace_pids_over_aliases() {
+        for reverse in [false, true] {
+            let mut owner = participant("100001", "connected", 0);
+            owner.pn = Some(Jid::new("200002", Server::Pn));
+            let lid_device = owner.devices[0].jid.clone();
+            let mut pn_device = owner.devices[0].clone();
+            pn_device.jid = Jid::new("200002", Server::Pn).with_device(lid_device.device);
+            pn_device.pid = Some(1);
+            let pn_jid = pn_device.jid.clone();
+            owner.devices.push(pn_device);
+            if reverse {
+                owner.devices.reverse();
+            }
+            let mut state = GroupCallState::new("CALL", creator());
+            assert_eq!(
+                state.apply_update(update(1, vec![owner.clone()])),
+                GroupStateApply::Applied
+            );
+            for device in &mut owner.devices {
+                device.pid = None;
+            }
+            assert_eq!(
+                state.apply_update(update(2, vec![owner])),
+                GroupStateApply::Applied
+            );
+            let devices = &state.snapshot().unwrap().participants[0].devices;
+            assert_eq!(
+                devices
+                    .iter()
+                    .find(|device| device.jid == lid_device)
+                    .unwrap()
+                    .pid,
+                Some(0)
+            );
+            assert_eq!(
+                devices
+                    .iter()
+                    .find(|device| device.jid == pn_jid)
+                    .unwrap()
+                    .pid,
+                Some(1)
+            );
+        }
+    }
+
+    #[test]
+    fn pid_zero_is_a_valid_participant_id() {
+        let mut state = GroupCallState::new("CALL", creator());
+        assert_eq!(
+            state.apply_update(update(
+                1,
+                vec![
+                    participant("100001", "connected", 0),
+                    participant("200002", "connected", 1),
+                ],
+            )),
+            GroupStateApply::Applied,
+            "the call creator is pid 0 on live calls"
+        );
+        assert_eq!(
+            state.apply_update(update(
+                2,
+                vec![
+                    participant("100001", "connected", 0),
+                    participant("200002", "connected", 0),
+                ],
+            )),
+            GroupStateApply::InvalidSnapshot,
+            "pids stay unique"
+        );
+    }
+
+    #[test]
+    fn roster_updates_without_pids_keep_the_known_pids() {
+        let mut state = GroupCallState::new("CALL", creator());
+        assert_eq!(
+            state.apply_update(update(
+                1,
+                vec![
+                    participant("100001", "connected", 0),
+                    participant("200002", "connected", 1),
+                ],
+            )),
+            GroupStateApply::Applied
+        );
+        assert_eq!(
+            state.apply_update(update(
+                2,
+                vec![
+                    without_pid(participant("100001", "connected", 0)),
+                    without_pid(participant("200002", "connected", 1)),
+                    without_pid(participant("300003", "invited", 9)),
+                ],
+            )),
+            GroupStateApply::Applied
+        );
+        let pids: Vec<_> = state
+            .snapshot()
+            .expect("snapshot")
+            .participants
+            .iter()
+            .map(|participant| participant.devices[0].pid)
+            .collect();
+        assert_eq!(
+            pids,
+            vec![Some(0), Some(1), None],
+            "absent pids mean unchanged; a device never seen with a pid stays pid-less"
+        );
+    }
+
     #[test]
     fn roster_only_updates_retain_group_identity_and_reject_retagging() {
         let mut state = GroupCallState::new("CALL", creator());
@@ -663,6 +1160,287 @@ mod tests {
             state.apply_update(update(1, vec![device_fanout])),
             GroupStateApply::InvalidSnapshot,
             "one connected user cannot expand the active media registry past the call limit"
+        );
+    }
+
+    /// The snapshot an initial `offer` ack carries names the roster the call service accepted
+    /// before any roster transaction exists, and declares no connected limit. It is admitted as
+    /// the first snapshot of the call it answers, where a roster the service has already ordered
+    /// and wrote the same zeros on stays malformed.
+    #[test]
+    fn a_partial_offer_ack_is_admitted_as_the_first_snapshot() {
+        let partial = |transaction_id: u32, limit: u32| {
+            let mut update = update(transaction_id, vec![participant("100001", "connected", 1)]);
+            update.connected_limit = limit;
+            update
+        };
+        let mut state = GroupCallState::new("CALL", creator());
+        assert_eq!(
+            state.apply_update(partial(0, 0)),
+            GroupStateApply::InvalidSnapshot,
+            "an ordered roster must state both update-plane integers"
+        );
+        assert!(state.snapshot().is_none());
+
+        assert_eq!(
+            state.apply_initial_offer_ack(partial(0, 0)),
+            GroupStateApply::Applied
+        );
+        assert_eq!(
+            state
+                .snapshot()
+                .map(|snapshot| (snapshot.transaction_id, snapshot.connected_limit)),
+            Some((0, 0)),
+            "the ack's roster is held as the call's snapshot, with no update-plane state claimed"
+        );
+        assert_eq!(
+            state.snapshot().map(|snapshot| snapshot.participants.len()),
+            Some(1),
+            "the ack's roster is committed, not a placeholder"
+        );
+
+        // The first roster the service orders still advances the call past the partial snapshot.
+        assert_eq!(
+            state.apply_update(update(1, vec![participant("100001", "connected", 1)])),
+            GroupStateApply::Applied
+        );
+        assert_eq!(
+            state.snapshot().map(|snapshot| snapshot.transaction_id),
+            Some(1)
+        );
+    }
+
+    /// The ack's relaxation is bounded to the one snapshot it is: once a call holds a roster, a
+    /// partial one is no longer an ack being admitted but a roster being claimed, so it is
+    /// refused through the ordinary path — and the ack path reports it as overtaken instead of
+    /// letting its missing integers decide anything.
+    #[test]
+    fn only_the_first_snapshot_may_be_the_partial_offer_ack() {
+        let mut state = GroupCallState::new("CALL", creator());
+        assert_eq!(
+            state.apply_initial_offer_ack(update(5, vec![])),
+            GroupStateApply::Applied
+        );
+
+        let mut partial = update(6, vec![participant("100001", "connected", 1)]);
+        partial.connected_limit = 0;
+        assert_eq!(
+            state.apply_initial_offer_ack(partial.clone()),
+            GroupStateApply::Stale,
+            "a late partial ack is superseded by the roster already ordered"
+        );
+        assert_eq!(
+            state.apply_update(partial),
+            GroupStateApply::InvalidSnapshot,
+            "the ordinary path still refuses it as malformed"
+        );
+        assert_eq!(
+            state.snapshot().map(|snapshot| snapshot.transaction_id),
+            Some(5),
+            "neither refusal consumed a transaction or replaced the roster"
+        );
+    }
+
+    /// A group update overtaking the ack is an outcome the offer path is written for, so the
+    /// overtaken ack must not fail it: it reports stale, and the roster — including a relay
+    /// allocation the newer update brought — stays exactly as the service ordered it.
+    #[test]
+    fn a_partial_ack_overtaken_by_an_ordered_roster_is_stale_and_changes_nothing() {
+        let mut state = GroupCallState::new("CALL", creator());
+        let mut ordered = update(
+            3,
+            vec![
+                participant("100001", "connected", 1),
+                participant("200002", "connected", 2),
+            ],
+        );
+        ordered.relay = Some(relay_tx(11));
+        ordered.group_jid = Some(Jid::new("100001-200002", Server::Group));
+        assert_eq!(state.apply_update(ordered), GroupStateApply::Applied);
+
+        let mut late_ack = update(0, vec![participant("100001", "connected", 1)]);
+        late_ack.connected_limit = 0;
+        assert_eq!(
+            state.apply_initial_offer_ack(late_ack),
+            GroupStateApply::Stale,
+            "the offer path accepts stale, so the call continues on the roster it holds"
+        );
+        let held = state.snapshot().expect("the ordered roster is still held");
+        assert_eq!(
+            held.transaction_id, 3,
+            "the overtaken ack did not replace the roster"
+        );
+        assert_eq!(
+            held.participants.len(),
+            2,
+            "the overtaken ack did not shrink the roster"
+        );
+        assert_eq!(
+            held.relay.as_ref().and_then(|relay| relay.transaction_id),
+            Some(11),
+            "the newer relay allocation survived the overtaken ack"
+        );
+
+        // A foreign ack is still refused on identity, never reported as merely late.
+        let mut foreign = update(0, vec![]);
+        foreign.connected_limit = 0;
+        foreign.call_creator = Jid::new("999999", Server::Lid);
+        assert_eq!(
+            state.apply_initial_offer_ack(foreign),
+            GroupStateApply::IdentityMismatch
+        );
+
+        // …and so is one that names a different group: the late report must not outrank the
+        // identity the roster already holds, because the offer path accepts `Stale` and would
+        // keep its held snapshot beside another group's ack.
+        let mut foreign_group = update(0, vec![participant("100001", "connected", 1)]);
+        foreign_group.connected_limit = 0;
+        foreign_group.group_jid = Some(Jid::new("5555555555-6666666666", Server::Group));
+        assert_eq!(
+            state.apply_initial_offer_ack(foreign_group),
+            GroupStateApply::IdentityMismatch
+        );
+
+        // An ack that states no group, or the held group itself, is still just late.
+        let mut same_group = update(0, vec![participant("100001", "connected", 1)]);
+        same_group.connected_limit = 0;
+        same_group.group_jid = Some(Jid::new("100001-200002", Server::Group));
+        assert_eq!(
+            state.apply_initial_offer_ack(same_group),
+            GroupStateApply::Stale
+        );
+        let mut no_group = update(0, vec![participant("100001", "connected", 1)]);
+        no_group.connected_limit = 0;
+        assert_eq!(
+            state.apply_initial_offer_ack(no_group),
+            GroupStateApply::Stale
+        );
+    }
+
+    /// The ack is excused the two integers and nothing else: a failed declared limit, an unknown
+    /// media mode, and a foreign identity are all still refusals, and none of them commits.
+    #[test]
+    fn a_partial_offer_ack_still_answers_to_every_other_roster_rule() {
+        let mut state = GroupCallState::new("CALL", creator());
+
+        let mut unknown_media = update(0, vec![]);
+        unknown_media.connected_limit = 0;
+        unknown_media.media = "text".to_string();
+        assert_eq!(
+            state.apply_initial_offer_ack(unknown_media),
+            GroupStateApply::InvalidSnapshot
+        );
+
+        let mut over_limit = update(
+            0,
+            vec![
+                participant("100001", "connected", 1),
+                participant("200002", "connected", 2),
+            ],
+        );
+        over_limit.connected_limit = 1;
+        assert_eq!(
+            state.apply_initial_offer_ack(over_limit),
+            GroupStateApply::InvalidSnapshot,
+            "a limit the ack does declare still bounds the roster it names"
+        );
+
+        let mut oversized = update(0, vec![]);
+        oversized.connected_limit = GROUP_CALL_MAX_PARTICIPANTS as u32 + 1;
+        assert_eq!(
+            state.apply_initial_offer_ack(oversized),
+            GroupStateApply::InvalidSnapshot
+        );
+
+        let mut foreign = update(0, vec![]);
+        foreign.connected_limit = 0;
+        foreign.call_creator = Jid::new("999999", Server::Lid);
+        assert_eq!(
+            state.apply_initial_offer_ack(foreign),
+            GroupStateApply::IdentityMismatch
+        );
+        assert!(state.snapshot().is_none(), "nothing partial was committed");
+    }
+
+    /// A rekey the ack asks for rides nowhere on the wire — transaction zero cannot name a
+    /// fan-out transaction — so it is parked when the ack is admitted and taken exactly once:
+    /// a rejected ack parks nothing, a quiet ack parks nothing, and committing the answering
+    /// roster (which goes through this very function again) does not clear its own request.
+    #[test]
+    fn an_admitted_partial_ack_parks_its_rekey_request() {
+        let requesting_ack = || {
+            let mut ack = update(0, vec![participant("100001", "connected", 1)]);
+            ack.connected_limit = 0;
+            ack.rekey_requested = true;
+            ack
+        };
+
+        let mut state = GroupCallState::new("CALL", creator());
+        assert_eq!(
+            state.apply_initial_offer_ack(requesting_ack()),
+            GroupStateApply::Applied
+        );
+        assert!(
+            state.take_owed_rekey(),
+            "the admitted ack's request is parked and available"
+        );
+        assert!(!state.take_owed_rekey(), "and taken exactly once");
+
+        let mut state = GroupCallState::new("CALL", creator());
+        let mut rejected = requesting_ack();
+        rejected.media = "text".to_string();
+        assert_eq!(
+            state.apply_initial_offer_ack(rejected),
+            GroupStateApply::InvalidSnapshot
+        );
+        assert!(
+            !state.take_owed_rekey(),
+            "an unadmitted ack cannot owe a key"
+        );
+
+        let mut state = GroupCallState::new("CALL", creator());
+        let mut quiet = update(0, vec![]);
+        quiet.connected_limit = 0;
+        assert_eq!(
+            state.apply_initial_offer_ack(quiet),
+            GroupStateApply::Applied
+        );
+        assert!(!state.take_owed_rekey(), "nothing was requested");
+
+        let mut state = GroupCallState::new("CALL", creator());
+        assert_eq!(
+            state.apply_initial_offer_ack(requesting_ack()),
+            GroupStateApply::Applied
+        );
+        assert_eq!(
+            state.apply_update(update(1, vec![participant("100001", "connected", 1)])),
+            GroupStateApply::Applied,
+            "the first ordered roster commits"
+        );
+        assert!(
+            state.take_owed_rekey(),
+            "committing the answering roster leaves its own request for the caller to take"
+        );
+    }
+
+    /// A roster entry's own error code is not call state and is never folded into it: it is
+    /// committed with the roster it arrived on, untouched, beside the call's own transaction.
+    #[test]
+    fn a_participant_error_rides_with_the_snapshot_it_arrived_on() {
+        let mut state = GroupCallState::new("CALL", creator());
+        let mut roster = update(1, vec![participant("100001", "connected", 1)]);
+        roster.participants[0].error = Some(487);
+
+        assert_eq!(state.apply_update(roster), GroupStateApply::Applied);
+        let snapshot = state.snapshot().expect("the roster was committed");
+        assert_eq!(
+            snapshot.transaction_id, 1,
+            "the call's own status is the roster's transaction"
+        );
+        assert_eq!(
+            snapshot.participants[0].error,
+            Some(487),
+            "the participant's failure survives admission separately"
         );
     }
 

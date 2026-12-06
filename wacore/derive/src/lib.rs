@@ -31,6 +31,18 @@ use proc_macro::TokenStream;
 use quote::quote;
 use syn::{Data, DeriveInput, Fields, parse_macro_input};
 
+#[cfg(feature = "verify-protobuf")]
+mod verify_protobuf;
+
+#[cfg(feature = "verify-protobuf")]
+#[doc(hidden)]
+#[proc_macro]
+pub fn verify_generated_protobuf(input: TokenStream) -> TokenStream {
+    verify_protobuf::expand(parse_macro_input!(input))
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
 /// Derive macro for implementing `ProtocolNode` on structs with attributes.
 ///
 /// Child fields are intentionally not accepted by this derive. Child
@@ -193,7 +205,7 @@ pub fn derive_protocol_node(input: TokenStream) -> TokenStream {
                 (AttrType::Jid, false, _) => {
                     quote! {
                         #field_ident: node.attrs().optional_jid(#attr_name)
-                            .ok_or_else(|| ::anyhow::anyhow!("missing required attribute '{}'", #attr_name))?
+                            .ok_or(::wacore::protocol::ProtocolNodeError::MissingAttribute { name: #attr_name })?
                     }
                 }
                 (AttrType::Jid, true, _) => {
@@ -238,7 +250,7 @@ pub fn derive_protocol_node(input: TokenStream) -> TokenStream {
                     quote! {
                         #field_ident: ::wacore::protocol::parse_string_enum(
                             &node.attrs().optional_string(#attr_name)
-                                .ok_or_else(|| ::anyhow::anyhow!("missing required attribute '{}'", #attr_name))?
+                                .ok_or(::wacore::protocol::ProtocolNodeError::MissingAttribute { name: #attr_name })?
                         )?
                     }
                 }
@@ -253,7 +265,7 @@ pub fn derive_protocol_node(input: TokenStream) -> TokenStream {
                 (AttrType::U64, false, _) => {
                     quote! {
                         #field_ident: node.attrs().optional_u64(#attr_name)
-                            .ok_or_else(|| ::anyhow::anyhow!("missing required attribute '{}'", #attr_name))?
+                            .ok_or(::wacore::protocol::ProtocolNodeError::MissingAttribute { name: #attr_name })?
                     }
                 }
                 (AttrType::U64, true, _) => {
@@ -266,8 +278,8 @@ pub fn derive_protocol_node(input: TokenStream) -> TokenStream {
                         #field_ident: node.attrs().optional_u64(#attr_name)
                             .map(|v| u32::try_from(v))
                             .transpose()
-                            .map_err(|_| ::anyhow::anyhow!("attribute '{}' value exceeds u32::MAX", #attr_name))?
-                            .ok_or_else(|| ::anyhow::anyhow!("missing required attribute '{}'", #attr_name))?
+                            .map_err(|_| ::wacore::protocol::ProtocolNodeError::AttributeOverflow { name: #attr_name })?
+                            .ok_or(::wacore::protocol::ProtocolNodeError::MissingAttribute { name: #attr_name })?
                     }
                 }
                 (AttrType::U32, true, _) => {
@@ -275,7 +287,7 @@ pub fn derive_protocol_node(input: TokenStream) -> TokenStream {
                         #field_ident: node.attrs().optional_u64(#attr_name)
                             .map(|v| u32::try_from(v))
                             .transpose()
-                            .map_err(|_| ::anyhow::anyhow!("attribute '{}' value exceeds u32::MAX", #attr_name))?
+                            .map_err(|_| ::wacore::protocol::ProtocolNodeError::AttributeOverflow { name: #attr_name })?
                     }
                 }
             }
@@ -325,6 +337,8 @@ pub fn derive_protocol_node(input: TokenStream) -> TokenStream {
 
     let expanded = quote! {
         impl ::wacore::protocol::ProtocolNode for #name {
+            type Error = ::wacore::protocol::ProtocolNodeError;
+
             fn tag(&self) -> &'static str {
                 #tag
             }
@@ -335,9 +349,12 @@ pub fn derive_protocol_node(input: TokenStream) -> TokenStream {
                 builder.build()
             }
 
-            fn try_from_node_ref(node: &::wacore_binary::node::NodeRef<'_>) -> ::anyhow::Result<Self> {
+            fn try_from_node_ref(node: &::wacore_binary::node::NodeRef<'_>) -> ::core::result::Result<Self, Self::Error> {
                 if node.tag != #tag {
-                    return Err(::anyhow::anyhow!("expected <{}>, got <{}>", #tag, node.tag));
+                    return Err(::wacore::protocol::ProtocolNodeError::UnexpectedTag {
+                        expected: #tag,
+                        actual: node.tag.as_ref().to_owned(),
+                    });
                 }
                 Ok(Self {
                     #(#field_parsers),*
@@ -389,6 +406,8 @@ pub fn derive_empty_node(input: TokenStream) -> TokenStream {
 fn generate_empty_impl(name: &syn::Ident, tag: &str) -> proc_macro2::TokenStream {
     quote! {
         impl ::wacore::protocol::ProtocolNode for #name {
+            type Error = ::wacore::protocol::ProtocolNodeError;
+
             fn tag(&self) -> &'static str {
                 #tag
             }
@@ -397,9 +416,12 @@ fn generate_empty_impl(name: &syn::Ident, tag: &str) -> proc_macro2::TokenStream
                 ::wacore_binary::builder::NodeBuilder::new(#tag).build()
             }
 
-            fn try_from_node_ref(node: &::wacore_binary::node::NodeRef<'_>) -> ::anyhow::Result<Self> {
+            fn try_from_node_ref(node: &::wacore_binary::node::NodeRef<'_>) -> ::core::result::Result<Self, Self::Error> {
                 if node.tag != #tag {
-                    return Err(::anyhow::anyhow!("expected <{}>, got <{}>", #tag, node.tag));
+                    return Err(::wacore::protocol::ProtocolNodeError::UnexpectedTag {
+                        expected: #tag,
+                        actual: node.tag.as_ref().to_owned(),
+                    });
                 }
                 Ok(Self)
             }
@@ -592,8 +614,7 @@ pub fn derive_wire_enum(input: TokenStream) -> TokenStream {
         WireKind::StringTagged {
             discriminator,
             content,
-        } => expand_wire_enum_tagged(&input.ident, &variants, &discriminator, content.as_deref())
-            .into(),
+        } => expand_wire_enum_tagged(&input, &variants, &discriminator, content.as_deref()).into(),
         WireKind::UnitString => expand_wire_enum_unit(&input.ident, &variants).into(),
     }
 }
@@ -956,7 +977,7 @@ fn expand_wire_enum_unit(
             }
 
             impl ::wacore::protocol::ParseStringEnum for #name {
-                fn parse_from_str(s: &str) -> ::anyhow::Result<Self> {
+                fn parse_from_str(s: &str) -> ::core::result::Result<Self, ::wacore::protocol::UnknownWireValue> {
                     ::core::result::Result::Ok(::core::convert::From::from(s))
                 }
             }
@@ -970,19 +991,19 @@ fn expand_wire_enum_unit(
         };
         conversion_impls = quote! {
             impl ::core::convert::TryFrom<&str> for #name {
-                type Error = ::anyhow::Error;
+                type Error = ::wacore::protocol::UnknownWireValue;
                 fn try_from(value: &str) -> ::core::result::Result<Self, Self::Error> {
                     match value {
                         #(#try_from_arms),*,
                         _ => ::core::result::Result::Err(
-                            ::anyhow::anyhow!("unknown {}: {}", stringify!(#name), value)
+                            ::wacore::protocol::UnknownWireValue::new(stringify!(#name), value)
                         ),
                     }
                 }
             }
 
             impl ::wacore::protocol::ParseStringEnum for #name {
-                fn parse_from_str(s: &str) -> ::anyhow::Result<Self> {
+                fn parse_from_str(s: &str) -> ::core::result::Result<Self, ::wacore::protocol::UnknownWireValue> {
                     ::core::convert::TryFrom::try_from(s)
                 }
             }
@@ -1290,11 +1311,17 @@ fn expand_wire_enum_int(
 // ================== tagged mode ==================
 
 fn expand_wire_enum_tagged(
-    name: &syn::Ident,
+    input: &DeriveInput,
     variants: &syn::punctuated::Punctuated<syn::Variant, syn::Token![,]>,
     discriminator: &str,
     content: Option<&str>,
 ) -> proc_macro2::TokenStream {
+    let name = &input.ident;
+    let visibility = &input.vis;
+    let non_exhaustive = input
+        .attrs
+        .iter()
+        .filter(|attr| attr.path().is_ident("non_exhaustive"));
     let mut infos = Vec::with_capacity(variants.len());
     for v in variants {
         match read_variant(v) {
@@ -1739,6 +1766,7 @@ fn expand_wire_enum_tagged(
     };
 
     // --- Sibling <Name>Tag unit enum (unit-string WireEnum) ---
+    // The dispatch API must have the same visibility and room to grow as its source.
 
     let tag_ident = quote::format_ident!("{}Tag", name);
 
@@ -1796,8 +1824,12 @@ fn expand_wire_enum_tagged(
         #[doc = "Auto-generated by `#[derive(WireEnum)]`."]
         #[derive(Debug, Clone, PartialEq, Eq, ::wacore::WireEnum)]
         #[allow(clippy::enum_variant_names)]
-        pub enum #tag_ident {
+        #(#non_exhaustive)*
+        #visibility enum #tag_ident {
             #(#tag_variant_tokens,)*
         }
     }
 }
+
+#[cfg(test)]
+mod tag_contract_tests;

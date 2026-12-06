@@ -74,9 +74,15 @@ pub use wacore::pair_code::{PairCodeError, PairCodeOptions, PairCodeRejection};
 ///
 /// Wraps `wacore::pair_code::PairCodeError` (validation, key derivation, bundle
 /// building) and adds the IQ transport layer via `RequestFailed`.
-#[derive(Debug, thiserror::Error)]
+#[derive(thiserror::Error)]
 #[non_exhaustive]
 pub enum PairError {
+    #[cfg(feature = "mobile-core")]
+    #[error("{0}")]
+    MobileProfile(#[from] wacore::mobile::MobileSessionError),
+    #[error("a primary mobile session cannot request companion login")]
+    PrimarySession,
+
     #[error("{0}")]
     PairCode(#[from] PairCodeError),
 
@@ -97,6 +103,13 @@ pub enum PairError {
     /// the `Debug` form.
     #[error("{0}")]
     RequestFailed(#[from] IqError),
+}
+
+impl std::fmt::Debug for PairError {
+    #[inline(never)]
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(self, f)
+    }
 }
 
 // Imported inside each body, not at module scope: `ErrorChainExt::as_dyn_error`
@@ -270,13 +283,30 @@ impl Client {
         self.pair_code_state
             .lock()
             .await
-            .is_outstanding(wacore::time::Instant::now())
+            .is_outstanding(self.runtime.monotonic_time())
     }
 
     async fn pair_with_code_inner(
         self: &Arc<Self>,
         options: PairCodeOptions,
     ) -> Result<String, PairError> {
+        if self.is_mobile_primary()
+            || self
+                .persistence_manager
+                .get_device_snapshot()
+                .mobile_session
+                .as_ref()
+                .is_some_and(|binding| binding.role == wacore::store::StoredMobileRole::Primary)
+        {
+            return Err(PairError::PrimarySession);
+        }
+        #[cfg(feature = "mobile-core")]
+        let native_metadata = self
+            .mobile_companion_session()
+            .map(|session| session.pairing_metadata(&options))
+            .transpose()?;
+        #[cfg(not(feature = "mobile-core"))]
+        let native_metadata: Option<(wacore::companion_reg::CompanionQrPlatform, &str)> = None;
         // Strip non-digit characters from phone number (allows "+1-555-123-4567" format)
         let phone_number: String = options
             .phone_number
@@ -321,11 +351,20 @@ impl Client {
         // WA Web also starts before the request (`startAltLinkingFlow` sets
         // `codeGenerationTs` before sending), so the ~180s window covers the
         // round trip rather than starting after it.
-        let requested_at = wacore::time::Instant::now();
+        let requested_at = self.runtime.monotonic_time();
         let code_expires_at = requested_at + PairCodeUtils::code_validity();
         let claim = wacore::pair_code::PairCodeClaim::next();
         {
             let mut state = self.pair_code_state.lock().await;
+            #[cfg(feature = "mobile-core")]
+            if self.mobile_companion_session().is_some()
+                && self.persistence_manager.get_device_snapshot().pn.is_some()
+            {
+                return Err(wacore::mobile::MobileSessionError::InvalidProfile(
+                    "native companion is already paired",
+                )
+                .into());
+            }
             if state.is_outstanding(requested_at) {
                 return Err(PairCodeError::CodeAlreadyOutstanding {
                     remaining: state.live_flow_remaining(requested_at).unwrap_or_default(),
@@ -349,8 +388,7 @@ impl Client {
 
         info!(
             target: "Client/PairCode",
-            "Starting pair code authentication for phone: {}",
-            phone_number
+            "Starting pair code authentication"
         );
 
         // Generate ephemeral keypair for this pairing session
@@ -358,30 +396,26 @@ impl Client {
 
         // Get device state for noise key
         let device_snapshot = self.persistence_manager.get_device_snapshot();
-        let noise_static_pub: [u8; 32] = device_snapshot
-            .noise_key
-            .public_key
-            .public_key_bytes()
-            .try_into()
-            .expect("noise key is 32 bytes");
+        let noise_static_pub = *device_snapshot.noise_key.public_key.public_key_bytes();
 
         // Derive key and encrypt ephemeral pub (expensive PBKDF2 operation)
         // Run in spawn_blocking to avoid stalling the async runtime
         let code_clone = code.clone();
-        let ephemeral_pub: [u8; 32] = ephemeral_keypair
-            .public_key
-            .public_key_bytes()
-            .try_into()
-            .expect("ephemeral key is 32 bytes");
+        let ephemeral_pub = *ephemeral_keypair.public_key.public_key_bytes();
 
         let wrapped_ephemeral = wacore::runtime::blocking(&*self.runtime, move || {
             PairCodeUtils::encrypt_ephemeral_pub(&ephemeral_pub, &code_clone)
         })
         .await;
 
-        let (platform_id, platform_display) =
-            resolve_companion_platform(&options, &device_snapshot.device_props);
-        let platform_id_str = platform_id.to_string();
+        let (platform_id_str, platform_display) = match native_metadata {
+            Some((platform, display)) => (platform.to_string(), display.to_owned()),
+            None => {
+                let (platform, display) =
+                    resolve_companion_platform(&options, &device_snapshot.device_props);
+                (platform.to_string(), display)
+            }
+        };
 
         // Warn when a branding `DeviceProps::os` gets coerced to "Linux", so a
         // consumer sees why it didn't ride through (the pair-code server rejects a
@@ -393,7 +427,8 @@ impl Client {
             .display_os
             .as_deref()
             .is_some_and(|o| !o.trim().is_empty());
-        if !os_overridden
+        if native_metadata.is_none()
+            && !os_overridden
             && let Some(os) = device_snapshot.device_props.os.as_deref()
             && !os.trim().is_empty()
             && CompanionOs::classify(os).is_none()
@@ -401,7 +436,7 @@ impl Client {
             OS_COERCE_WARNED.call_once(|| {
                 warn!(
                     target: "Client/PairCode",
-                    "companion_platform_display OS {os:?} is not a recognized OS; coerced to \"Linux\" for pair-code (the server would reject a non-OS display with bad-request)"
+                    "companion_platform_display OS is not a recognized OS; coerced to \"Linux\" for pair-code (the server would reject a non-OS display with bad-request)"
                 );
             });
         }
@@ -469,8 +504,7 @@ impl Client {
 
         info!(
             target: "Client/PairCode",
-            "Stage 1 complete, waiting for phone confirmation. Code: {}",
-            code
+            "Stage 1 complete, waiting for phone confirmation"
         );
 
         // Store state for when phone confirms, unless the claim was withdrawn
@@ -498,7 +532,7 @@ impl Client {
         // started before stage 1, so advertise the *remaining* window — otherwise
         // a consumer's countdown would outlast the server's (and our own
         // `handle_primary_hello`) expiry by the stage-1 elapsed time.
-        let remaining = code_expires_at.saturating_duration_since(wacore::time::Instant::now());
+        let remaining = code_expires_at.saturating_duration_since(self.runtime.monotonic_time());
         self.core.event_bus.dispatch(Event::PairingCode(
             crate::types::events::PairingCode::builder()
                 .code(code.clone())
@@ -590,25 +624,44 @@ impl Drop for ClaimGuard {
 /// `stage` attribute, mirroring WA Web `handleAltDeviceLinkingNotification`:
 /// `primary_hello` completes stage 2; `refresh_code` asks the companion to
 /// regenerate the code it is displaying.
-#[cfg_attr(
-    feature = "tracing",
-    tracing::instrument(name = "wa.pair.code_notification", level = "debug", skip_all)
-)]
+#[cfg(test)]
 pub(crate) async fn handle_pair_code_notification(
     client: &Arc<Client>,
     node: &NodeRef<'_>,
 ) -> bool {
+    let shutdown = client.connection_shutdown_signal();
+    handle_pair_code_notification_scoped(client, node, &shutdown).await
+}
+
+#[cfg_attr(
+    feature = "tracing",
+    tracing::instrument(name = "wa.pair.code_notification", level = "debug", skip_all)
+)]
+pub(crate) async fn handle_pair_code_notification_scoped(
+    client: &Arc<Client>,
+    node: &NodeRef<'_>,
+    shutdown: &wacore::runtime::ShutdownSignal,
+) -> bool {
+    if shutdown.is_fired() {
+        return true;
+    }
+    #[cfg(feature = "mobile-core")]
+    if client.is_mobile_primary() {
+        crate::mobile_primary::handle_code_notification(client, node, shutdown);
+        return true;
+    }
     let Some(reg_node) = node.get_optional_child_by_tag(&["link_code_companion_reg"]) else {
         return false;
     };
 
     match reg_node.get_attr("stage").map(|v| v.as_str()).as_deref() {
-        Some("primary_hello") => handle_primary_hello(client, reg_node).await,
-        Some("refresh_code") => handle_refresh_code(client, reg_node).await,
-        other => {
+        Some("primary_hello") => handle_primary_hello(client, reg_node, shutdown).await,
+        Some("refresh_code") => handle_refresh_code(client, reg_node, shutdown).await,
+        _ => {
             warn!(
                 target: "Client/PairCode",
-                "Ignoring link_code_companion_reg notification with stage {other:?}"
+                "Ignoring link_code_companion_reg notification with unrecognized stage: {}",
+                crate::logging::StanzaSummary::from(reg_node)
             );
             false
         }
@@ -617,7 +670,11 @@ pub(crate) async fn handle_pair_code_notification(
 
 /// Stage 2: the user entered the code on their phone. The notification carries
 /// the primary's encrypted ephemeral public key and identity public key.
-async fn handle_primary_hello(client: &Arc<Client>, reg_node: &NodeRef<'_>) -> bool {
+async fn handle_primary_hello(
+    client: &Arc<Client>,
+    reg_node: &NodeRef<'_>,
+    shutdown: &wacore::runtime::ShutdownSignal,
+) -> bool {
     // Extract primary's wrapped ephemeral public key (80 bytes: salt + iv + encrypted key)
     let primary_wrapped_ephemeral = match reg_node
         .get_optional_child_by_tag(&["link_code_pairing_wrapped_primary_ephemeral_pub"])
@@ -676,6 +733,9 @@ async fn handle_primary_hello(client: &Arc<Client>, reg_node: &NodeRef<'_>) -> b
     //
     // The lock still serializes stage 2 end to end — see `run_stage_two`.
     let mut state_guard = client.pair_code_state.lock().await;
+    if shutdown.is_fired() || client.shutdown_signal().is_fired() {
+        return true;
+    }
     let (pairing_ref, phone_jid, pair_code, ephemeral_keypair, attempt) = match &mut *state_guard {
         PairCodeState::WaitingForPhoneConfirmation {
             pairing_ref,
@@ -696,7 +756,7 @@ async fn handle_primary_hello(client: &Arc<Client>, reg_node: &NodeRef<'_>) -> b
                 );
                 return false;
             }
-            let now = wacore::time::Instant::now();
+            let now = client.runtime.monotonic_time();
             if now > *code_expires_at {
                 warn!(
                     target: "Client/PairCode",
@@ -746,7 +806,13 @@ async fn handle_primary_hello(client: &Arc<Client>, reg_node: &NodeRef<'_>) -> b
     // starts on the notification. Waiting for a successful `companion_finish`
     // would leave a failed stage 2 with no timeout at all — the case that most
     // needs the consumer to hear about it.
-    start_pair_success_timeout(Arc::clone(&client), pairing_ref.clone(), attempt);
+    start_pair_success_timeout(
+        Arc::clone(&client),
+        pairing_ref.clone(),
+        attempt,
+        shutdown.clone(),
+    );
+    let shutdown = shutdown.clone();
     client.clone().runtime.spawn_detached(Box::pin(async move {
         run_stage_two(
             client,
@@ -757,6 +823,7 @@ async fn handle_primary_hello(client: &Arc<Client>, reg_node: &NodeRef<'_>) -> b
             primary_wrapped_ephemeral,
             primary_identity_pub,
             attempt,
+            shutdown,
         )
         .await;
     }));
@@ -789,8 +856,12 @@ async fn run_stage_two(
     primary_wrapped_ephemeral: Vec<u8>,
     primary_identity_pub: [u8; 32],
     attempt: u32,
+    shutdown: wacore::runtime::ShutdownSignal,
 ) {
     let state_guard = client.pair_code_state.lock().await;
+    if shutdown.is_fired() || client.shutdown_signal().is_fired() {
+        return;
+    }
     // The flow can be retired while this task waits for the lock — by
     // pair-success, a cancellation, or a replacement code. Matching the ref
     // rather than the variant is what tells a replacement apart from our own
@@ -823,6 +894,9 @@ async fn run_stage_two(
             return;
         }
     };
+    if shutdown.is_fired() || client.shutdown_signal().is_fired() {
+        return;
+    }
 
     // Get device keys
     let device_snapshot = client.persistence_manager.get_device_snapshot();
@@ -850,13 +924,11 @@ async fn run_stage_two(
         .await;
 
     // Build and send stage 2 IQ
+    if shutdown.is_fired() || client.shutdown_signal().is_fired() {
+        return;
+    }
     let req_id = client.generate_request_id();
-    let identity_pub: [u8; 32] = device_snapshot
-        .identity_key
-        .public_key
-        .public_key_bytes()
-        .try_into()
-        .expect("identity key is 32 bytes");
+    let identity_pub = *device_snapshot.identity_key.public_key.public_key_bytes();
 
     let iq = PairCodeUtils::build_companion_finish_iq(
         &phone_jid,
@@ -887,7 +959,7 @@ async fn run_stage_two(
             // The timeout that answers for this send was armed by the caller,
             // on acceptance.
         }
-        Err(e) => report_stage_two_failure(&client, &pairing_ref, attempt, e).await,
+        Err(e) => report_stage_two_failure(&client, &pairing_ref, attempt, e, &shutdown).await,
     }
 }
 
@@ -917,6 +989,7 @@ async fn report_stage_two_failure(
     pairing_ref: &[u8],
     attempt: u32,
     error: IqError,
+    shutdown: &wacore::runtime::ShutdownSignal,
 ) {
     if error.is_timeout() {
         warn!(
@@ -927,7 +1000,10 @@ async fn report_stage_two_failure(
     }
 
     error!(target: "Client/PairCode", "companion_finish failed: {error}");
-    if !retire_stage_two_flow(client, pairing_ref, attempt).await {
+    if !retire_stage_two_flow(client, pairing_ref, attempt, shutdown).await {
+        return;
+    }
+    if shutdown.is_fired() || client.shutdown_signal().is_fired() {
         return;
     }
 
@@ -949,12 +1025,64 @@ async fn report_stage_two_failure(
 /// WA Web treats that silence as the failure signal, arming a one-minute timer
 /// on `primary_hello_received` and regenerating the code when it fires
 /// (`Link/DevicePhoneNumberCodeScreen.react.js`).
-fn start_pair_success_timeout(client: Arc<Client>, pairing_ref: Vec<u8>, attempt: u32) {
-    let timeout = PairCodeUtils::primary_hello_pair_success_timeout();
-    client.clone().runtime.spawn_detached(Box::pin(async move {
-        client.runtime.sleep(timeout).await;
+fn start_pair_success_timeout(
+    client: Arc<Client>,
+    pairing_ref: Vec<u8>,
+    attempt: u32,
+    connection_shutdown: wacore::runtime::ShutdownSignal,
+) {
+    client.runtime.spawn_detached(Box::pin(pair_success_timeout(
+        &client,
+        pairing_ref,
+        attempt,
+        connection_shutdown,
+    )));
+}
 
-        if !retire_stage_two_flow(&client, &pairing_ref, attempt).await {
+// Capture ownership and connection before the task's first poll. Returning the
+// future also lets regression tests drive sleep and lock waits independently.
+fn pair_success_timeout(
+    client: &Arc<Client>,
+    pairing_ref: Vec<u8>,
+    attempt: u32,
+    connection_shutdown: wacore::runtime::ShutdownSignal,
+) -> impl Future<Output = ()> + use<> {
+    use futures::FutureExt;
+
+    let timeout = PairCodeUtils::primary_hello_pair_success_timeout();
+    let shutdown = client.shutdown_signal();
+    let weak_client = Arc::downgrade(client);
+    let runtime = client.runtime.clone();
+    async move {
+        let terminal = wacore::runtime::wait_for_shutdown(&shutdown).fuse();
+        let disconnected = wacore::runtime::wait_for_shutdown(&connection_shutdown).fuse();
+        let sleep = runtime.sleep(timeout).fuse();
+        futures::pin_mut!(terminal, disconnected, sleep);
+        futures::select_biased! {
+            _ = terminal => return,
+            _ = disconnected => return,
+            _ = sleep => {},
+        }
+        let Some(client) = weak_client.upgrade() else {
+            return;
+        };
+
+        // Cancellation is safe while waiting for the state lock. Once retirement
+        // starts, its state change and ADV-secret publication must finish together.
+        let state = client.pair_code_state.lock().fuse();
+        futures::pin_mut!(state);
+        let state = futures::select_biased! {
+            _ = terminal => return,
+            _ = disconnected => return,
+            state = state => state,
+        };
+        if shutdown.is_fired() || connection_shutdown.is_fired() {
+            return;
+        }
+        if !retire_stage_two_flow_locked(&client, state, &pairing_ref, attempt).await {
+            return;
+        }
+        if shutdown.is_fired() || connection_shutdown.is_fired() {
             return;
         }
 
@@ -967,7 +1095,7 @@ fn start_pair_success_timeout(client: Arc<Client>, pairing_ref: Vec<u8>, attempt
                 .force_manual(false)
                 .build(),
         ));
-    }));
+    }
 }
 
 /// Retire a flow whose stage 2 will not complete, and return whether this
@@ -980,8 +1108,25 @@ fn start_pair_success_timeout(client: Arc<Client>, pairing_ref: Vec<u8>, attempt
 ///
 /// The state is cleared before the caller's event goes out, so a consumer
 /// acting on it is not turned away by the very flow it was told to replace.
-async fn retire_stage_two_flow(client: &Arc<Client>, pairing_ref: &[u8], attempt: u32) -> bool {
-    let mut state = client.pair_code_state.lock().await;
+async fn retire_stage_two_flow(
+    client: &Arc<Client>,
+    pairing_ref: &[u8],
+    attempt: u32,
+    shutdown: &wacore::runtime::ShutdownSignal,
+) -> bool {
+    let state = client.pair_code_state.lock().await;
+    if shutdown.is_fired() || client.shutdown_signal().is_fired() {
+        return false;
+    }
+    retire_stage_two_flow_locked(client, state, pairing_ref, attempt).await
+}
+
+async fn retire_stage_two_flow_locked(
+    client: &Arc<Client>,
+    mut state: async_lock::MutexGuard<'_, PairCodeState>,
+    pairing_ref: &[u8],
+    attempt: u32,
+) -> bool {
     let still_ours = matches!(
         &*state,
         PairCodeState::WaitingForPhoneConfirmation {
@@ -1036,7 +1181,11 @@ async fn replace_adv_secret_key(client: &Arc<Client>) {
 /// `refreshAltLinkingCode` / `forceManualRefresh`). Surfaces a
 /// [`Event::PairingCodeRefresh`] so the consumer re-requests a code, but only
 /// when the notification's ref matches the flow currently in progress.
-async fn handle_refresh_code(client: &Arc<Client>, reg_node: &NodeRef<'_>) -> bool {
+async fn handle_refresh_code(
+    client: &Arc<Client>,
+    reg_node: &NodeRef<'_>,
+    shutdown: &wacore::runtime::ShutdownSignal,
+) -> bool {
     let notif_ref = match reg_node
         .get_optional_child_by_tag(&["link_code_pairing_ref"])
         .and_then(|n| match n.content.as_ref() {
@@ -1063,6 +1212,9 @@ async fn handle_refresh_code(client: &Arc<Client>, reg_node: &NodeRef<'_>) -> bo
     // `force_manual_refresh` path.
     let matches_current = {
         let mut state_guard = client.pair_code_state.lock().await;
+        if shutdown.is_fired() || client.shutdown_signal().is_fired() {
+            return true;
+        }
         let matches = matches!(
             &*state_guard,
             PairCodeState::WaitingForPhoneConfirmation { pairing_ref, .. }
@@ -1096,6 +1248,41 @@ async fn handle_refresh_code(client: &Arc<Client>, reg_node: &NodeRef<'_>) -> bo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "mobile-core")]
+    #[tokio::test]
+    async fn mobile_primary_cannot_start_companion_pairing() {
+        let (client, transport) = crate::test_utils::create_primary_iq_test_client_with_backend(
+            crate::test_utils::primary_test_backend(),
+        )
+        .await;
+        let before = client.persistence_manager.get_device_snapshot();
+        let request = client.pair_with_code(PairCodeOptions {
+            phone_number: "99910000000".into(),
+            ..Default::default()
+        });
+        futures::pin_mut!(request);
+        let result = futures::poll!(&mut request);
+        assert!(
+            matches!(
+                result,
+                std::task::Poll::Ready(Err(PairError::PrimarySession))
+            ),
+            "a primary must reject companion pairing before starting work"
+        );
+        assert!(transport.sent().is_empty());
+        assert!(matches!(
+            *client.pair_code_state.lock().await,
+            PairCodeState::Idle
+        ));
+        assert_eq!(
+            client
+                .persistence_manager
+                .get_device_snapshot()
+                .adv_secret_key,
+            before.adv_secret_key
+        );
+    }
 
     /// Pin the five arms against `WASmaxInMdIqMixinErrors.parseIqMixinErrors`,
     /// the complete set WA Web's `companion_hello` response parser accepts, so a
@@ -1806,6 +1993,45 @@ mod tests {
         crate::test_utils::answer_iq(client, &id, &response).await;
     }
 
+    #[tokio::test]
+    async fn pair_code_logs_never_disclose_linking_secrets() {
+        use crate::test_utils::log_capture;
+        if log_capture::delegated_to_child(
+            "pair_code::tests::pair_code_logs_never_disclose_linking_secrets",
+        ) {
+            return;
+        }
+        let capture = log_capture::session();
+        let (client, transport) = create_iq_test_client().await;
+        let pending = {
+            let client = client.clone();
+            tokio::spawn(async move {
+                client
+                    .pair_with_code(PairCodeOptions {
+                        custom_code: Some("SECR3T12".to_owned()),
+                        ..options()
+                    })
+                    .await
+            })
+        };
+        answer_companion_hello(&client, &transport, 0, b"synthetic-pairing-ref-marker").await;
+        assert_eq!(pending.await.unwrap().unwrap(), "SECR3T12");
+        let records: Vec<_> = ["Client/PairCode", "Client/Send", "Client/Recv"]
+            .iter()
+            .flat_map(|target| capture.records_for(target))
+            .collect();
+        assert!(
+            records
+                .iter()
+                .any(|(_, message)| message.contains("waiting for phone confirmation"))
+        );
+        for (_, message) in records {
+            for secret in ["SECR3T12", "15551234567", "synthetic-pairing-ref-marker"] {
+                assert!(!message.contains(secret), "sensitive pairing value logged");
+            }
+        }
+    }
+
     fn options() -> PairCodeOptions {
         PairCodeOptions {
             phone_number: "15551234567".to_string(),
@@ -1965,6 +2191,7 @@ mod tests {
             &[1, 2, 3, 4],
             1,
             crate::test_utils::server_error_iq(500, "internal-server-error", None, None),
+            &client.connection_shutdown_signal(),
         )
         .await;
 
@@ -1992,6 +2219,7 @@ mod tests {
             &[1, 2, 3, 4],
             1,
             crate::test_utils::server_error_iq(400, "bad-request", None, None),
+            &client.connection_shutdown_signal(),
         )
         .await;
 
@@ -2559,6 +2787,7 @@ mod tests {
             vec![7u8; 80],
             [9u8; 32],
             1,
+            client.connection_shutdown_signal(),
         )
         .await;
 
@@ -2571,6 +2800,32 @@ mod tests {
             transport.sent().is_empty(),
             "no companion_finish may go out for a ref nobody is holding"
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn delayed_stage_two_cannot_use_a_matching_ref_on_a_new_connection() {
+        let (client, transport) = create_iq_test_client().await;
+        let pairing_ref = vec![1, 2, 3, 4];
+        let shutdown = client.connection_shutdown_signal();
+        client.notify_connection_shutdown();
+        client.reset_connection_shutdown();
+        set_waiting(&client, pairing_ref.clone(), live_window(), 1).await;
+        let secret = adv(&client);
+        run_stage_two(
+            client.clone(),
+            pairing_ref,
+            "15551234567".to_string(),
+            "ABCD1234".to_string(),
+            KeyPair::generate(&mut rand::make_rng::<rand::rngs::StdRng>()),
+            vec![7u8; 80],
+            [9u8; 32],
+            1,
+            shutdown,
+        )
+        .await;
+        assert_eq!(adv(&client), secret);
+        assert!(transport.sent().is_empty());
+        assert!(is_waiting(&client).await);
     }
 
     /// Regression: `companion_finish` leaving the socket is not the end of the
@@ -2606,6 +2861,117 @@ mod tests {
         assert!(
             !is_waiting(&client).await,
             "the abandoned flow must not reject the replacement it just asked for"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn pair_success_timer_does_not_retain_a_dropped_client() {
+        let (client, transport) = create_iq_test_client().await;
+        let weak = Arc::downgrade(&client);
+        let released = client.store_release();
+        start_pair_success_timeout(
+            client.clone(),
+            vec![1, 2, 3, 4],
+            0,
+            client.connection_shutdown_signal(),
+        );
+        tokio::task::yield_now().await;
+        drop(client);
+        drop(transport);
+        poll_until("pair-code client release", || weak.upgrade().is_none()).await;
+        assert!(futures::FutureExt::now_or_never(released.wait()).is_some());
+        poll_until("all pair-code tasks to exit", || {
+            tokio::runtime::Handle::current()
+                .metrics()
+                .num_alive_tasks()
+                == 0
+        })
+        .await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn delayed_primary_hello_cannot_arm_a_timer_for_the_new_connection() {
+        let (client, transport) = create_iq_test_client().await;
+        let pairing_ref = vec![1, 2, 3, 4];
+        set_waiting(&client, pairing_ref.clone(), live_window(), 0).await;
+        let notification = primary_hello_notif(&pairing_ref);
+        let node = notification.as_node_ref();
+        let shutdown = client.connection_shutdown_signal();
+        let state = client.pair_code_state.lock().await;
+        let pending = handle_pair_code_notification_scoped(&client, &node, &shutdown);
+        futures::pin_mut!(pending);
+        assert!(futures::poll!(&mut pending).is_pending());
+        client.notify_connection_shutdown();
+        client.reset_connection_shutdown();
+        drop(state);
+        assert!(pending.await);
+        assert!(matches!(
+            &*client.pair_code_state.lock().await,
+            PairCodeState::WaitingForPhoneConfirmation {
+                primary_hello_attempt_count: 0,
+                ..
+            }
+        ));
+        assert!(transport.sent().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn old_pair_success_timer_cannot_retire_a_replacement_connection() {
+        let (client, _transport) = create_iq_test_client().await;
+        let collector = Arc::new(crate::test_utils::TestEventCollector::default());
+        client.subscribe_handler(collector.clone()).detach();
+        let pairing_ref = vec![1, 2, 3, 4];
+        set_waiting(&client, pairing_ref.clone(), live_window(), 0).await;
+        start_pair_success_timeout(
+            client.clone(),
+            pairing_ref,
+            0,
+            client.connection_shutdown_signal(),
+        );
+        tokio::task::yield_now().await;
+        client.notify_connection_shutdown();
+        client.reset_connection_shutdown();
+        advance_past(PairCodeUtils::primary_hello_pair_success_timeout()).await;
+        for _ in 0..20 {
+            tokio::task::yield_now().await;
+        }
+        assert!(is_waiting(&client).await);
+        assert!(
+            collector
+                .events()
+                .iter()
+                .all(|e| !matches!(&**e, Event::PairingCodeRefresh(_)))
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn disconnected_pair_success_timer_cannot_commit_after_waiting_for_state() {
+        let (client, _transport) = create_iq_test_client().await;
+        let pairing_ref = vec![1, 2, 3, 4];
+        set_waiting(&client, pairing_ref.clone(), live_window(), 0).await;
+        let secret = client
+            .persistence_manager
+            .get_device_snapshot()
+            .adv_secret_key;
+        let state = client.pair_code_state.lock().await;
+        let timer =
+            pair_success_timeout(&client, pairing_ref, 0, client.connection_shutdown_signal());
+        futures::pin_mut!(timer);
+        assert!(futures::poll!(&mut timer).is_pending());
+        tokio::time::advance(PairCodeUtils::primary_hello_pair_success_timeout()).await;
+        assert!(futures::poll!(&mut timer).is_pending());
+        client.notify_connection_shutdown();
+        client.reset_connection_shutdown();
+        // Cancellation must finish even while the state remains locked.
+        assert!(futures::poll!(&mut timer).is_ready());
+        drop(state);
+        assert!(is_waiting(&client).await);
+        assert_eq!(
+            client
+                .persistence_manager
+                .get_device_snapshot()
+                .adv_secret_key,
+            secret
         );
     }
 

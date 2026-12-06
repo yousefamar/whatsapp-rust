@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use crate::time::Timestamp;
 use serde::Serialize;
 use wacore_binary::Jid;
 
@@ -135,6 +135,10 @@ impl VideoState {
 
 /// Fields kept per-variant (not a shared `BasicCallMeta`) so the `serde` shape
 /// mirrors the stanza 1:1 for downstream JS consumers.
+///
+/// Use [`Self::wire_tag`] for the action's exact wire string (for example,
+/// `"offer_notice"` or `"relaylatency"`), replacing the removed `action_kind`
+/// alias. The serialized `type` discriminator uses that same string.
 #[derive(Debug, Clone, crate::WireEnum)]
 #[wire(tag = "type")]
 // Forward-compat: WA can add call sub-types, so an external exhaustive match must keep a wildcard.
@@ -285,13 +289,6 @@ impl CallAction {
             Self::WaitingRoomUpdate { room } => &room.call_creator,
         }
     }
-
-    /// Backwards-compatible name for the action's wire tag.
-    #[deprecated(since = "0.6.0", note = "use CallAction::wire_tag")]
-    #[inline]
-    pub fn action_kind(&self) -> &'static str {
-        self.wire_tag()
-    }
 }
 
 #[derive(Debug, Clone, Serialize, bon::Builder)]
@@ -312,10 +309,23 @@ pub struct IncomingCall {
     /// Companion recipient metadata copied from the outer `<call>` wrapper.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub recipient: Option<Jid>,
-    #[serde(with = "chrono::serde::ts_seconds")]
-    pub timestamp: DateTime<Utc>,
+    /// Server timestamp, absent on mid-call `enc_rekey` stanzas that omit `t`.
+    /// Key rotation is ordered by its transaction id and does not need a date.
+    #[serde(
+        with = "crate::time::serde_seconds_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub timestamp: Option<Timestamp>,
     pub offline: bool,
     pub action: CallAction,
+    /// Peer measurements retained as metadata, never as trusted transport destinations.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub relay_latency: Option<Box<super::relay_latency::RelayLatencyReport>>,
+    /// The offer's `username` attribute, used to enforce calling phone-number
+    /// privacy before learning a LID/PN mapping. Kept on this extensible payload
+    /// rather than adding a field to the public `CallAction::Offer` variant.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub caller_username: Option<String>,
     /// The rotation the sending device announced on this stanza's `<video>`
     /// child, in `0..=3`. Only an `<offer>` and an `<accept>` carry one; `None`
     /// everywhere else, and for a stanza whose value was out of range.
@@ -351,7 +361,7 @@ pub struct IncomingCall {
     /// the accessor is gated too. What changes is where it lands. A field that comes and goes with
     /// a feature changes how the type is built and matched; a method that does cannot, so code
     /// that constructs or destructures an `IncomingCall` compiles the same either way. That is the
-    /// half `agent_docs/subsystem_boundary.md` test 4 is about. Unconditional is not the
+    /// construction boundary described in `agent_docs/architecture.md`. Unconditional is not the
     /// alternative -- the type carries a parsed `RelayData`, so making it always present would
     /// link the relay parser into every build.
     #[cfg(feature = "voip-control")]
@@ -370,15 +380,15 @@ pub struct MissedCall {
     pub from: Jid,
     /// The call id (from the `<offer>` action); distinct from the `<call>` stanza id.
     pub call_id: String,
-    #[serde(with = "chrono::serde::ts_seconds")]
-    pub timestamp: DateTime<Utc>,
+    #[serde(with = "crate::time::serde_seconds")]
+    pub timestamp: Timestamp,
     pub reason: MissedReason,
 }
 
 impl MissedCall {
     /// Construct a missed-call event. `#[non_exhaustive]` blocks the struct literal cross-crate, so
     /// this is how the high-level crate builds one.
-    pub fn new(from: Jid, call_id: String, timestamp: DateTime<Utc>, reason: MissedReason) -> Self {
+    pub fn new(from: Jid, call_id: String, timestamp: Timestamp, reason: MissedReason) -> Self {
         Self {
             from,
             call_id,
@@ -410,8 +420,8 @@ pub struct CallEndedElsewhere {
     pub from: Jid,
     /// The call id (from the `<offer>` action); distinct from the `<call>` stanza id.
     pub call_id: String,
-    #[serde(with = "chrono::serde::ts_seconds")]
-    pub timestamp: DateTime<Utc>,
+    #[serde(with = "crate::time::serde_seconds")]
+    pub timestamp: Timestamp,
     pub outcome: ElsewhereOutcome,
 }
 
@@ -421,7 +431,7 @@ impl CallEndedElsewhere {
     pub fn new(
         from: Jid,
         call_id: String,
-        timestamp: DateTime<Utc>,
+        timestamp: Timestamp,
         outcome: ElsewhereOutcome,
     ) -> Self {
         Self {
@@ -477,6 +487,7 @@ impl IncomingCall {
     /// The media block is parser output, not something a consumer composes, so it is
     /// `#[non_exhaustive]` and its field is `pub(crate)`. A dependent crate's tests still need a
     /// call that carries a capability, and [`Self::new_for_test`] alone cannot build one.
+    #[cfg(any(test, feature = "test-util"))]
     #[cfg(feature = "voip-control")]
     #[doc(hidden)]
     #[must_use]
@@ -490,14 +501,14 @@ impl IncomingCall {
         })))
     }
 
-    /// Minimal constructor for in-tree tests in dependent crates; `#[non_exhaustive]` blocks the
-    /// struct literal cross-crate, so this is the supported way to build one outside `wacore`. The
-    /// optional/media fields default to absent; mutate the public fields after for other shapes.
+    /// Minimal constructor for dependent-crate tests using the `test-util` feature.
+    /// Optional/media fields default to absent; use the builder for ordinary construction.
+    #[cfg(any(test, feature = "test-util"))]
     #[doc(hidden)]
     pub fn new_for_test(
         from: Jid,
         stanza_id: String,
-        timestamp: DateTime<Utc>,
+        timestamp: Timestamp,
         action: CallAction,
     ) -> Self {
         Self::builder()

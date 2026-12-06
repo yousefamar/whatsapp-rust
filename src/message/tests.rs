@@ -25,9 +25,99 @@ fn mock_http_client() -> Arc<dyn crate::http::HttpClient> {
 }
 
 #[tokio::test]
+async fn self_sync_recipient_pair_warms_then_persists_without_inferring_missing_pn() {
+    use wacore::store::commands::DeviceCommand;
+    let client = crate::test_utils::create_test_client_with_name("self_sync_recipient_pair").await;
+    client
+        .persistence_manager
+        .process_command(DeviceCommand::SetId(Some(Jid::pn("15550000001"))))
+        .await;
+    client
+        .persistence_manager
+        .process_command(DeviceCommand::SetLid(Some(Jid::lid("100000000000001"))))
+        .await;
+    let lid = "100000000000002";
+    let pn = "15550000002";
+    let envelope = |offline: bool, include_pn: bool| {
+        let mut node = NodeBuilder::new("message")
+            .attr("id", "SELF-SYNC-PAIR")
+            .attr("from", "100000000000001:2@lid")
+            .attr("recipient", Jid::lid(lid))
+            .attr("peer_recipient_username", "synthetic_user")
+            .attr("t", "1700000000")
+            .children([NodeBuilder::new("enc")
+                .attr("type", "msg")
+                .bytes(vec![1, 2, 3])
+                .build()]);
+        if offline {
+            node = node.attr("offline", "1");
+        }
+        if include_pn {
+            node = node.attr("peer_recipient_pn", Jid::pn(pn));
+        }
+        node_to_arc(node.build())
+    };
+    client
+        .classify_incoming_message(&envelope(true, false))
+        .await;
+    assert!(client.lid_pn_cache.get_phone_number(lid).await.is_none());
+    client
+        .classify_incoming_message(&envelope(true, true))
+        .await;
+    assert_eq!(
+        client.lid_pn_cache.get_phone_number(lid).await.as_deref(),
+        Some(pn)
+    );
+    assert_eq!(
+        client.lid_pn_cache.get_current_lid(pn).await.as_deref(),
+        Some(lid)
+    );
+    let backend = client.persistence_manager.backend();
+    assert!(backend.get_lid_mapping(lid).await.unwrap().is_none());
+    let absent = envelope(true, false);
+    let info = client.parse_message_info(absent.get()).await.unwrap();
+    assert!(
+        info.source.recipient_alt.is_none(),
+        "known cache must not disclose an omitted PN"
+    );
+    client
+        .ab_props()
+        .apply_props(
+            false,
+            [
+                (
+                    wacore::iq::abprops::web::USERNAME_CONTACT_DISPLAY.code,
+                    "1".into(),
+                ),
+                (
+                    wacore::iq::abprops::web::ENABLE_CALLING_PHONE_NUMBER_PRIVACY.code,
+                    "1".into(),
+                ),
+            ]
+            .into_iter(),
+        )
+        .await;
+    client
+        .classify_incoming_message(&envelope(false, true))
+        .await;
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            if let Ok(Some(mapping)) = backend.get_lid_mapping(lid).await {
+                assert_eq!(mapping.phone_number, pn);
+                assert_eq!(mapping.learning_source, "peer_lid_message");
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("live mapping persisted");
+}
+
+#[tokio::test]
 async fn test_parse_message_info_for_status_broadcast() {
     let backend = Arc::new(
-        SqliteStore::new("file:memdb_status_test?mode=memory&cache=shared")
+        SqliteStore::open("file:memdb_status_test?mode=memory&cache=shared")
             .await
             .expect("Failed to create test backend"),
     );
@@ -36,14 +126,15 @@ async fn test_parse_message_info_for_status_broadcast() {
             .await
             .expect("test backend should initialize"),
     );
-    let (client, _sync_rx) = Client::new(
-        Arc::new(crate::runtime_impl::TokioRuntime),
-        pm,
-        mock_transport(),
-        mock_http_client(),
-        None,
-    )
-    .await;
+    let (client, _sync_rx) = Client::builder()
+        .with_runtime_arc(Arc::new(crate::runtime_impl::TokioRuntime))
+        .with_persistence_manager(pm)
+        .with_transport_factory_arc(mock_transport())
+        .with_http_client_arc(mock_http_client())
+        .build()
+        .await
+        .expect("test client should build")
+        .into_parts();
 
     let participant_jid_str = "556899336555:42@s.whatsapp.net";
     let status_broadcast_jid_str = "status@broadcast";
@@ -88,7 +179,7 @@ async fn test_status_broadcast_cold_cache_resolves_to_lid() {
     use wacore_binary::Server;
 
     let backend = Arc::new(
-        SqliteStore::new("file:memdb_status_cold_cache?mode=memory&cache=shared")
+        SqliteStore::open("file:memdb_status_cold_cache?mode=memory&cache=shared")
             .await
             .expect("Failed to create test backend"),
     );
@@ -97,14 +188,15 @@ async fn test_status_broadcast_cold_cache_resolves_to_lid() {
             .await
             .expect("test backend should initialize"),
     );
-    let (client, _sync_rx) = Client::new(
-        Arc::new(crate::runtime_impl::TokioRuntime),
-        pm,
-        mock_transport(),
-        mock_http_client(),
-        None,
-    )
-    .await;
+    let (client, _sync_rx) = Client::builder()
+        .with_runtime_arc(Arc::new(crate::runtime_impl::TokioRuntime))
+        .with_persistence_manager(pm)
+        .with_transport_factory_arc(mock_transport())
+        .with_http_client_arc(mock_http_client())
+        .build()
+        .await
+        .expect("test client should build")
+        .into_parts();
 
     let pn_user = "559980000001";
     let lid_user = "100000012345678";
@@ -185,7 +277,7 @@ async fn test_status_broadcast_hosted_family_with_device_id_resolves_to_hosted_l
     use wacore_binary::Server;
 
     let backend = Arc::new(
-        SqliteStore::new("file:memdb_status_hosted_device?mode=memory&cache=shared")
+        SqliteStore::open("file:memdb_status_hosted_device?mode=memory&cache=shared")
             .await
             .expect("Failed to create test backend"),
     );
@@ -194,14 +286,15 @@ async fn test_status_broadcast_hosted_family_with_device_id_resolves_to_hosted_l
             .await
             .expect("test backend should initialize"),
     );
-    let (client, _sync_rx) = Client::new(
-        Arc::new(crate::runtime_impl::TokioRuntime),
-        pm,
-        mock_transport(),
-        mock_http_client(),
-        None,
-    )
-    .await;
+    let (client, _sync_rx) = Client::builder()
+        .with_runtime_arc(Arc::new(crate::runtime_impl::TokioRuntime))
+        .with_persistence_manager(pm)
+        .with_transport_factory_arc(mock_transport())
+        .with_http_client_arc(mock_http_client())
+        .build()
+        .await
+        .expect("test client should build")
+        .into_parts();
 
     let pn_user = "559980000001";
     let lid_user = "100000012345678";
@@ -281,7 +374,7 @@ async fn test_process_session_enc_batch_handles_session_not_found_gracefully() {
     use wacore::libsignal::protocol::{IdentityKeyPair, KeyPair, SignalMessage};
 
     let backend = Arc::new(
-        SqliteStore::new("file:memdb_graceful_fail?mode=memory&cache=shared")
+        SqliteStore::open("file:memdb_graceful_fail?mode=memory&cache=shared")
             .await
             .expect("Failed to create test backend"),
     );
@@ -290,14 +383,15 @@ async fn test_process_session_enc_batch_handles_session_not_found_gracefully() {
             .await
             .expect("test backend should initialize"),
     );
-    let (client, _sync_rx) = Client::new(
-        Arc::new(crate::runtime_impl::TokioRuntime),
-        pm,
-        mock_transport(),
-        mock_http_client(),
-        None,
-    )
-    .await;
+    let (client, _sync_rx) = Client::builder()
+        .with_runtime_arc(Arc::new(crate::runtime_impl::TokioRuntime))
+        .with_persistence_manager(pm)
+        .with_transport_factory_arc(mock_transport())
+        .with_http_client_arc(mock_http_client())
+        .build()
+        .await
+        .expect("test client should build")
+        .into_parts();
 
     let sender_jid: Jid = "1234567890@s.whatsapp.net"
         .parse()
@@ -354,7 +448,7 @@ async fn test_process_session_enc_batch_handles_session_not_found_gracefully() {
 #[tokio::test]
 async fn batch_accumulates_undecryptable_and_dispatches_once() {
     let backend = Arc::new(
-        SqliteStore::new("file:memdb_batch_undec_once?mode=memory&cache=shared")
+        SqliteStore::open("file:memdb_batch_undec_once?mode=memory&cache=shared")
             .await
             .expect("Failed to create test backend"),
     );
@@ -363,14 +457,15 @@ async fn batch_accumulates_undecryptable_and_dispatches_once() {
             .await
             .expect("test backend should initialize"),
     );
-    let (client, _sync_rx) = Client::new(
-        Arc::new(crate::runtime_impl::TokioRuntime),
-        pm,
-        mock_transport(),
-        mock_http_client(),
-        None,
-    )
-    .await;
+    let (client, _sync_rx) = Client::builder()
+        .with_runtime_arc(Arc::new(crate::runtime_impl::TokioRuntime))
+        .with_persistence_manager(pm)
+        .with_transport_factory_arc(mock_transport())
+        .with_http_client_arc(mock_http_client())
+        .build()
+        .await
+        .expect("test client should build")
+        .into_parts();
 
     let recorder = Arc::new(EventRecorder::default());
     client.subscribe_handler(recorder.clone()).detach();
@@ -429,7 +524,7 @@ async fn test_empty_session_record_treated_as_session_not_found() {
     use wacore::libsignal::protocol::{IdentityKeyPair, KeyPair, SessionRecord, SignalMessage};
 
     let backend = Arc::new(
-        SqliteStore::new("file:memdb_empty_session?mode=memory&cache=shared")
+        SqliteStore::open("file:memdb_empty_session?mode=memory&cache=shared")
             .await
             .expect("Failed to create test backend"),
     );
@@ -438,14 +533,15 @@ async fn test_empty_session_record_treated_as_session_not_found() {
             .await
             .expect("test backend should initialize"),
     );
-    let (client, _sync_rx) = Client::new(
-        Arc::new(crate::runtime_impl::TokioRuntime),
-        pm,
-        mock_transport(),
-        mock_http_client(),
-        None,
-    )
-    .await;
+    let (client, _sync_rx) = Client::builder()
+        .with_runtime_arc(Arc::new(crate::runtime_impl::TokioRuntime))
+        .with_persistence_manager(pm)
+        .with_transport_factory_arc(mock_transport())
+        .with_http_client_arc(mock_http_client())
+        .build()
+        .await
+        .expect("test client should build")
+        .into_parts();
 
     let sender_jid: Jid = "0000000000000@s.whatsapp.net"
         .parse()
@@ -639,6 +735,2699 @@ struct AlicePeer {
     sender_keys: MemSenderKeyStore,
 }
 
+#[tokio::test]
+async fn group_status_skmsg_reaches_application_with_status_context_and_receipt() {
+    use wacore::iq::abprops::web::STATUS_INFRA_1_1_SESSION_SPLIT;
+    let (client, transport) = capturing_client("group_status_skmsg").await;
+    client
+        .ab_props()
+        .apply_props(
+            false,
+            [(STATUS_INFRA_1_1_SESSION_SPLIT.code, "3".into())].into_iter(),
+        )
+        .await;
+    let recorder = Arc::new(EventRecorder::default());
+    client
+        .core
+        .event_bus
+        .subscribe_handler(recorder.clone())
+        .detach();
+    let mut peer = AlicePeer::new("100000000000002@lid").await;
+    let group: Jid = "120363000000000001@g.us".parse().unwrap();
+    let skdm = peer.create_group_skdm(&group).await;
+    let distribution = wacore::libsignal::protocol::SenderKeyDistributionMessage::try_from(
+        skdm.axolotl_sender_key_distribution_message
+            .as_deref()
+            .unwrap(),
+    )
+    .unwrap();
+    let name = make_sender_key_name(&group, &peer.jid.to_protocol_address());
+    let mut adapter = client.signal_adapter();
+    wacore::libsignal::protocol::process_sender_key_distribution_message(
+        &name,
+        &distribution,
+        &mut adapter.sender_key_store,
+    )
+    .await
+    .unwrap();
+    drop(adapter);
+    let mut proto = wa::Message::default();
+    proto.conversation = Some("synthetic group status".into());
+    let ciphertext = peer
+        .encrypt_group_message(&group, &MessageUtils::encode_and_pad(&proto))
+        .await;
+    const ID: &str = "GROUP-STATUS-SKMSG";
+    client
+        .process_node(node_to_arc(
+            NodeBuilder::new("status")
+                .attr("from", group.clone())
+                .attr("participant", peer.jid.clone())
+                .attr("type", "media")
+                .attr("id", ID)
+                .attr("t", wacore::time::now_secs().to_string())
+                .children([NodeBuilder::new("enc")
+                    .attr("type", "skmsg")
+                    .attr("v", "2")
+                    .bytes(ciphertext)
+                    .build()])
+                .build(),
+        ))
+        .await;
+    let event = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            if let Some(event) = recorder
+                .events
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|event| matches!(&***event, Event::Messages(_)))
+                .cloned()
+            {
+                break event;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("group status must reach the application");
+    let Event::Messages(batch) = &*event else {
+        unreachable!()
+    };
+    let info = &batch.messages[0].info;
+    assert_eq!(info.source.chat, group);
+    assert_eq!(info.source.sender, peer.jid);
+    assert!(info.is_status_stanza);
+    assert!(info.meta_info.as_deref().unwrap().is_group_status);
+    assert_eq!(
+        batch.messages[0].message.conversation.as_deref(),
+        Some("synthetic group status")
+    );
+    assert_exactly_one_confirmation(&transport, ID).await;
+    assert_eq!(delivery_receipts_for(&transport.sent(), ID), 1);
+    let frames = transport.sent();
+    let receipt = frames
+        .iter()
+        .enumerate()
+        .find_map(|(index, frame)| {
+            let bytes = decode_frame(index, frame)?;
+            let node = wacore_binary::marshal::unmarshal_packed_ref(&bytes).ok()?;
+            (node.tag.as_ref() == "receipt"
+                && node.attrs().optional_string("id").as_deref() == Some(ID))
+            .then(|| node.attrs().optional_string("class").map(|v| v.to_string()))
+        })
+        .flatten();
+    assert_eq!(receipt.as_deref(), Some("status"));
+}
+
+#[tokio::test]
+async fn confirmations_include_status_acks_but_exclude_nacks() {
+    let (client, transport) = capturing_client("confirmation_classes").await;
+    const ID: &str = "CONFIRMATION-CLASSES";
+    for (tag, class, error) in [
+        ("ack", "status", None),
+        ("ack", "message", None),
+        ("ack", "status", Some("491")),
+        ("ack", "receipt", None),
+        ("receipt", "status", None),
+    ] {
+        let mut node = NodeBuilder::new(tag).attr("id", ID).attr("class", class);
+        if let Some(error) = error {
+            node = node.attr("error", error);
+        }
+        client.send_node(node.build()).await.unwrap();
+    }
+    assert_eq!(transport.sent_count(), 5);
+    assert_eq!(confirmations_for(&transport.sent(), ID), 3);
+}
+
+#[cfg(feature = "instance-clock")]
+#[tokio::test]
+async fn status_expiring_while_waiting_for_sender_key_lock_is_terminal() {
+    use crate::{ClockedRuntime, VirtualClock};
+    let now = 1_700_100_000i64;
+    for (failure, is_status_stanza) in [
+        ("missing_key", true),
+        ("invalid_ciphertext", true),
+        ("missing_key", false),
+        ("invalid_ciphertext", false),
+    ] {
+        let clock = Arc::new(VirtualClock::new(now * 1000, wacore::time::Instant::ZERO).unwrap());
+        let backend = Arc::new(wacore::store::InMemoryBackend::new().with_clock(clock.clone()));
+        let persistence = Arc::new(PersistenceManager::new(backend).await.unwrap());
+        let (client, _) = capturing_client_configured("expiry_boundary", |builder| {
+            builder
+                .with_runtime(ClockedRuntime::new(
+                    Arc::new(crate::TokioRuntime),
+                    clock.clone(),
+                ))
+                .with_persistence_manager(persistence)
+        })
+        .await;
+        let group = Jid::status_broadcast();
+        let mut peer = AlicePeer::new("100000000000022@lid").await;
+        peer.create_group_skdm(&group).await;
+        let ciphertext = if failure == "missing_key" {
+            encrypt_group_text(&mut peer, &group, "sender key absent").await
+        } else {
+            vec![0]
+        };
+        let mut info = (*group_message_info("EXPIRY-BOUNDARY", &group, &peer.jid, false)).clone();
+        info.is_status_stanza = is_status_stanza;
+        info.timestamp = wacore::time::Timestamp::from_secs(now - 86400).unwrap();
+        let info = Arc::new(info);
+        let adapter = client.signal_adapter();
+        let name = make_sender_key_name(&group, &peer.jid.to_protocol_address());
+        let lock = adapter.sender_key_store.sender_key_lock(&name).await;
+        let guard = lock.lock().await;
+        let payloads = [skmsg_payload_from_bytes(ciphertext)];
+        let mut processing = Box::pin(
+            client
+                .clone()
+                .group_expiry_outcome_for_test(&payloads, &info),
+        );
+        assert!(futures::poll!(processing.as_mut()).is_pending());
+        clock.advance(std::time::Duration::from_secs(1)).unwrap();
+        drop(guard);
+        assert!(
+            processing.await,
+            "{failure} skipped at expiry must be terminal"
+        );
+    }
+}
+
+#[tokio::test]
+async fn status_processing_failure_respects_envelope_nack_guard() {
+    for (tag, from, kind, hide, error) in [
+        (
+            "status",
+            "120363000000000001@g.us",
+            "media",
+            false,
+            Some("487"),
+        ),
+        ("status", "120363000000000001@g.us", "media", true, None),
+        ("status", "120363000000000001@g.us", "reaction", false, None),
+        (
+            "status",
+            "120363000000000001@g.us",
+            "reaction",
+            true,
+            Some("487"),
+        ),
+        ("message", "status@broadcast", "media", false, Some("487")),
+        ("message", "status@broadcast", "media", true, None),
+        ("message", "status@broadcast", "reaction", false, None),
+        ("message", "status@broadcast", "reaction", true, Some("487")),
+    ] {
+        let (client, transport) = capturing_client("status_nack_guard").await;
+        client
+            .ab_props()
+            .apply_props(false, std::iter::empty())
+            .await;
+        let mut enc = NodeBuilder::new("enc")
+            .attr("type", "msg")
+            .attr("v", "2")
+            .bytes(vec![1, 2, 3]);
+        if hide {
+            enc = enc.attr("decrypt-fail", "hide");
+        }
+        client
+            .process_node(node_to_arc(
+                NodeBuilder::new(tag)
+                    .attr("from", from)
+                    .attr("participant", "100000000000002@lid")
+                    .attr("id", "STATUS-NACK-GUARD")
+                    .attr("type", kind)
+                    .attr("t", wacore::time::now_secs().to_string())
+                    .children([enc.build()])
+                    .build(),
+            ))
+            .await;
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while transport.sent_count() == 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        crate::test_utils::wait_for_outbound_tasks(&client).await;
+        let frames = transport.sent();
+        assert_eq!(frames.len(), 1);
+        let bytes = decode_frame(0, &frames[0]).unwrap();
+        let ack = wacore_binary::marshal::unmarshal_packed_ref(&bytes).unwrap();
+        assert_eq!(ack.tag.as_ref(), "ack");
+        assert_eq!(
+            ack.attrs().optional_string("class").as_deref(),
+            Some(if tag == "status" { "status" } else { "message" })
+        );
+        assert_eq!(ack.attrs().optional_string("error").as_deref(), error);
+    }
+}
+
+async fn props_request_id(transport: &crate::transport::mock::CapturingMockTransport) -> String {
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            for (index, frame) in transport.sent().iter().enumerate() {
+                let Some(bytes) = decode_frame(index, frame) else {
+                    continue;
+                };
+                let Ok(node) = wacore_binary::marshal::unmarshal_packed_ref(&bytes) else {
+                    continue;
+                };
+                if node.tag.as_ref() == "iq" && node.get_optional_child("props").is_some() {
+                    return node.attrs().optional_string("id").unwrap().to_string();
+                }
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("cold status must fetch props before choosing its Signal address")
+}
+
+#[tokio::test]
+async fn status_envelope_requires_binary_content_for_every_enc_before_decrypting() {
+    for malformed_first in [false, true] {
+        let (client, transport) = capturing_client("status_missing_binary").await;
+        let (handler, events) = wacore::types::events::ChannelEventHandler::new();
+        client.core.event_bus.subscribe_handler(handler).detach();
+        let group: Jid = "120363000000000001@g.us".parse().unwrap();
+        let mut peer = joined_group_sender(&client, "100000000000024@lid", &group).await;
+        let mut proto = wa::Message::default();
+        proto.image_message.get_or_insert_default().caption =
+            Some("synthetic encrypted status media".into());
+        let ciphertext = peer
+            .encrypt_group_message(&group, &MessageUtils::encode_and_pad(&proto))
+            .await;
+        let enc = |bytes: Vec<u8>| {
+            NodeBuilder::new("enc")
+                .attr("type", "skmsg")
+                .attr("v", "2")
+                .bytes(bytes)
+                .build()
+        };
+        let stanza = |children: Vec<wacore_binary::Node>| {
+            node_to_arc(
+                NodeBuilder::new("status")
+                    .attr("from", group.clone())
+                    .attr("participant", peer.jid.clone())
+                    .attr("type", "media")
+                    .attr("id", "STATUS-MISSING-BINARY")
+                    .attr("t", wacore::time::now_secs().to_string())
+                    .children(children)
+                    .build(),
+            )
+        };
+        let mut children = vec![
+            enc(ciphertext.clone()),
+            NodeBuilder::new("enc").attr("type", "skmsg").build(),
+        ];
+        if malformed_first {
+            children.reverse();
+        }
+        assert!(
+            client
+                .classify_incoming_message(&stanza(children))
+                .await
+                .is_none()
+        );
+        crate::test_utils::wait_for_outbound_tasks(&client).await;
+        let frames = transport.sent();
+        assert_eq!(frames.len(), 1);
+        let bytes = decode_frame(0, &frames[0]).unwrap();
+        let nack = wacore_binary::marshal::unmarshal_packed_ref(&bytes).unwrap();
+        assert_eq!(
+            nack.attrs().optional_string("class").as_deref(),
+            Some("status")
+        );
+        assert_eq!(
+            nack.attrs().optional_string("error").as_deref(),
+            Some("487")
+        );
+        assert!(events.try_recv().is_err());
+
+        // An explicitly empty binary is present: Web accepts its envelope and
+        // leaves the ciphertext failure to per-slot processing.
+        let empty_binary = stanza(vec![enc(ciphertext.clone()), enc(vec![])]);
+        assert!(
+            client
+                .classify_incoming_message(&empty_binary)
+                .await
+                .is_some()
+        );
+
+        // Rejecting the malformed envelope must not consume the usable sibling's ratchet.
+        client
+            .clone()
+            .process_node(stanza(vec![enc(ciphertext)]))
+            .await;
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let event = events.recv().await.unwrap();
+                if let Some(message) = event
+                    .messages()
+                    .find(|message| message.info.id == "STATUS-MISSING-BINARY")
+                {
+                    assert_eq!(
+                        message.message.image_message.caption.as_deref(),
+                        Some("synthetic encrypted status media")
+                    );
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("valid replay must still decrypt the original skmsg");
+        assert!(
+            !client.ab_props().is_seeded(),
+            "skmsg does not need status session props"
+        );
+    }
+}
+
+#[tokio::test]
+async fn cold_status_reaction_fetches_props_before_selecting_a_session() {
+    use wacore::iq::abprops::web::STATUS_INFRA_1_1_SESSION_SPLIT;
+    for (value, fetch_enabled) in [(Some("1"), true), (None, true), (None, false)] {
+        let split = value == Some("1");
+        let (client, transport) = capturing_client_configured("cold_status_props", |builder| {
+            builder.with_ab_props_fetch(fetch_enabled)
+        })
+        .await;
+        client.set_driver_running_for_test(true, Ordering::Release);
+        let (handler, events) = wacore::types::events::ChannelEventHandler::new();
+        client.core.event_bus.subscribe_handler(handler).detach();
+        assert!(!client.ab_props().is_seeded());
+        if !fetch_enabled {
+            // A manually supplied full catalog may omit the optional flag;
+            // this is known-default state, unlike an uninitialized catalog.
+            client
+                .ab_props()
+                .apply_props(false, std::iter::empty())
+                .await;
+        }
+        let group: Jid = "120363000000000001@g.us".parse().unwrap();
+        let mut peer = AlicePeer::new("100000000000023@lid").await;
+        let (bundle, receiver) = bobs_prekey_bundle(&client).await;
+        let ordinary_receiver = receiver.to_protocol_address();
+        let receiver_address = if split {
+            wacore::types::jid::status_session_address(&ordinary_receiver).unwrap()
+        } else {
+            ordinary_receiver
+        };
+        peer.install_bob_session(&receiver_address, &bundle).await;
+        let mut key = wa::MessageKey::default();
+        key.remote_jid = Some(group.to_string());
+        key.id = Some("SYNTHETIC-COLD-STATUS".into());
+        key.participant = Some("100000000000099@lid".into());
+        key.from_me = Some(false);
+        let mut reaction = wa::message::ReactionMessage::default();
+        reaction.key = waproto::protobuf::MessageField::some(key);
+        reaction.text = Some("\u{1f44d}".into());
+        let mut proto = wa::Message::default();
+        proto.reaction_message = waproto::protobuf::MessageField::some(reaction);
+        for index in 0..2 {
+            if index == 1 {
+                peer.sessions
+                    .0
+                    .get_mut(&receiver_address)
+                    .unwrap()
+                    .session_state_mut()
+                    .unwrap()
+                    .clear_unacknowledged_pre_key_message();
+            }
+            let ciphertext = peer
+                .encrypt(&receiver_address, &MessageUtils::encode_and_pad(&proto))
+                .await;
+            let enc = enc_payload_from_ciphertext(&ciphertext);
+            assert_eq!(
+                enc.enc_type,
+                if index == 0 {
+                    EncType::PreKeyMessage
+                } else {
+                    EncType::Message
+                }
+            );
+            let id = format!("COLD-STATUS-REACTION-{index}");
+            let node = node_to_arc(
+                NodeBuilder::new("status")
+                    .attr("from", group.clone())
+                    .attr("participant", peer.jid.clone())
+                    .attr("type", "reaction")
+                    .attr("id", id.as_str())
+                    .attr("t", wacore::time::now_secs().to_string())
+                    .children([
+                        NodeBuilder::new("meta")
+                            .attr("session_scope", "status")
+                            .attr("target_id", "SYNTHETIC-COLD-STATUS")
+                            .build(),
+                        NodeBuilder::new("enc")
+                            .attr("type", enc.enc_type.as_wire_str())
+                            .attr("v", "2")
+                            .bytes(enc.ciphertext.to_vec())
+                            .build(),
+                    ])
+                    .build(),
+            );
+            let classified = client.classify_incoming_message(&node).await.unwrap();
+            let processing = tokio::spawn(client.clone().process_classified_message(
+                classified,
+                client.connection_generation.load(Ordering::Acquire),
+            ));
+            if index == 0 && fetch_enabled {
+                let request = props_request_id(&transport).await;
+                let adapter = client.signal_adapter();
+                let ordinary = peer.jid.to_protocol_address();
+                assert!(
+                    adapter
+                        .session_store
+                        .load_session(&ordinary)
+                        .await
+                        .unwrap()
+                        .is_none()
+                );
+                assert!(
+                    adapter
+                        .session_store
+                        .load_session(
+                            &wacore::types::jid::status_session_address(&ordinary).unwrap()
+                        )
+                        .await
+                        .unwrap()
+                        .is_none()
+                );
+                let props = value
+                    .into_iter()
+                    .map(|value| {
+                        NodeBuilder::new("prop")
+                            .attr("config_code", STATUS_INFRA_1_1_SESSION_SPLIT.code)
+                            .attr("config_value", value)
+                            .build()
+                    })
+                    .collect::<Vec<_>>();
+                client
+                    .clone()
+                    .process_node(node_to_arc(
+                        NodeBuilder::new("iq")
+                            .attr("from", "s.whatsapp.net")
+                            .attr("type", "result")
+                            .attr("id", request)
+                            .children([NodeBuilder::new("props")
+                                .attr("hash", "synthetic-props")
+                                .attr("delta_update", "false")
+                                .children(props)
+                                .build()])
+                            .build(),
+                    ))
+                    .await;
+            }
+            tokio::time::timeout(std::time::Duration::from_secs(5), processing)
+                .await
+                .unwrap()
+                .unwrap();
+            let delivered = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                loop {
+                    let event = events.recv().await.unwrap();
+                    if let Some(message) = event.messages().find(|message| message.info.id == id) {
+                        assert_eq!(
+                            message.message.reaction_message.text.as_deref(),
+                            Some("\u{1f44d}")
+                        );
+                        break;
+                    }
+                }
+            })
+            .await;
+            assert!(delivered.is_ok(), "reaction must reach the application");
+            let ordinary = peer.jid.to_protocol_address();
+            let adapter = client.signal_adapter();
+            assert_eq!(
+                adapter
+                    .session_store
+                    .load_session(&ordinary)
+                    .await
+                    .unwrap()
+                    .is_some(),
+                !split
+            );
+            assert_eq!(
+                adapter
+                    .session_store
+                    .load_session(&wacore::types::jid::status_session_address(&ordinary).unwrap())
+                    .await
+                    .unwrap()
+                    .is_some(),
+                split
+            );
+        }
+        assert!(client.ab_props().is_seeded());
+    }
+}
+
+#[tokio::test]
+async fn classic_status_waits_for_props_before_any_ack() {
+    use wacore::iq::abprops::web::STATUS_INFRA_1_1_SESSION_SPLIT;
+    let (client, transport) = capturing_client("classic_status_cold_props").await;
+    client.set_driver_running_for_test(true, Ordering::Release);
+    let (handler, events) = wacore::types::events::ChannelEventHandler::new();
+    client.core.event_bus.subscribe_handler(handler).detach();
+    let mut peer = AlicePeer::new("100000000000026@lid").await;
+    let (bundle, receiver) = bobs_prekey_bundle(&client).await;
+    let address =
+        wacore::types::jid::status_session_address(&receiver.to_protocol_address()).unwrap();
+    peer.install_bob_session(&address, &bundle).await;
+    let mut proto = wa::Message::default();
+    proto.conversation = Some("synthetic classic status".into());
+    let ciphertext = peer
+        .encrypt(&address, &MessageUtils::encode_and_pad(&proto))
+        .await;
+    let payload = enc_payload_from_ciphertext(&ciphertext);
+    let id = "CLASSIC-STATUS-COLD-PROPS";
+    client
+        .clone()
+        .process_node(node_to_arc(
+            NodeBuilder::new("message")
+                .attr("from", Jid::status_broadcast())
+                .attr("participant", peer.jid.clone())
+                .attr("id", id)
+                .attr("type", "text")
+                .attr("t", wacore::time::now_secs().to_string())
+                .children([
+                    NodeBuilder::new("meta")
+                        .attr("session_scope", "status")
+                        .build(),
+                    NodeBuilder::new("enc")
+                        .attr("type", payload.enc_type.as_wire_str())
+                        .attr("v", "2")
+                        .bytes(payload.ciphertext.to_vec())
+                        .build(),
+                ])
+                .build(),
+        ))
+        .await;
+    let request = props_request_id(&transport).await;
+    assert_eq!(
+        confirmations_for(&transport.sent(), id),
+        0,
+        "unknown status session must not be acknowledged on enqueue"
+    );
+    client
+        .clone()
+        .process_node(node_to_arc(
+            NodeBuilder::new("iq")
+                .attr("from", "s.whatsapp.net")
+                .attr("type", "result")
+                .attr("id", request)
+                .children([NodeBuilder::new("props")
+                    .attr("hash", "synthetic-props")
+                    .attr("delta_update", "false")
+                    .children([NodeBuilder::new("prop")
+                        .attr("config_code", STATUS_INFRA_1_1_SESSION_SPLIT.code)
+                        .attr("config_value", "1")
+                        .build()])
+                    .build()])
+                .build(),
+        ))
+        .await;
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while message_texts_for_id(&events, id).is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("classic status must reach the application after props resolve");
+    assert_exactly_one_confirmation(&transport, id).await;
+    assert_eq!(delivery_receipts_for(&transport.sent(), id), 1);
+    assert_eq!(message_acks_for(&transport.sent(), id), 0);
+}
+
+#[tokio::test]
+async fn classic_empty_status_receives_one_parsing_nack() {
+    check_classic_status_fanout("empty").await;
+}
+
+#[tokio::test]
+async fn classic_status_for_other_device_receives_one_parsing_nack() {
+    check_classic_status_fanout("other_device").await;
+}
+
+#[tokio::test]
+async fn classic_status_for_local_device_is_decrypted() {
+    check_classic_status_fanout("local_device").await;
+}
+
+#[tokio::test]
+async fn classic_mixed_status_fanout_decrypts_only_local_copy() {
+    check_classic_status_fanout("mixed_devices").await;
+}
+
+#[tokio::test]
+async fn classic_unavailable_status_keeps_its_success_ack() {
+    check_classic_status_fanout("unavailable").await;
+}
+
+async fn check_classic_status_fanout(shape: &str) {
+    let (client, transport) = capturing_client("classic_status_fanout").await;
+    client
+        .ab_props()
+        .apply_props(false, std::iter::empty())
+        .await;
+    let (handler, events) = wacore::types::events::ChannelEventHandler::new();
+    client.core.event_bus.subscribe_handler(handler).detach();
+    let mut peer = AlicePeer::new("100000000000028@lid").await;
+    let (bundle, _) = bobs_prekey_bundle(&client).await;
+    let receiver = client.pn().unwrap();
+    peer.install_bob_session(&receiver.to_protocol_address(), &bundle)
+        .await;
+    let mut proto = wa::Message::default();
+    proto.conversation = Some("synthetic local status fanout".into());
+    let ciphertext = peer
+        .encrypt(
+            &receiver.to_protocol_address(),
+            &MessageUtils::encode_and_pad(&proto),
+        )
+        .await;
+    let payload = enc_payload_from_ciphertext(&ciphertext);
+    let for_us = matches!(shape, "local_device" | "mixed_devices");
+    let mut destinations = Vec::new();
+    let mut other = receiver.clone();
+    other.device += 1;
+    for (recipient, include) in [
+        (other, matches!(shape, "other_device" | "mixed_devices")),
+        (receiver, for_us),
+    ] {
+        if !include {
+            continue;
+        }
+        destinations.push(
+            NodeBuilder::new("to")
+                .attr("jid", recipient)
+                .children([NodeBuilder::new("enc")
+                    .attr("type", payload.enc_type.as_wire_str())
+                    .attr("v", "2")
+                    .bytes(payload.ciphertext.to_vec())
+                    .build()])
+                .build(),
+        );
+    }
+    let id = "CLASSIC-STATUS-FANOUT";
+    let mut stanza = NodeBuilder::new("message")
+        .attr("from", Jid::status_broadcast())
+        .attr("participant", peer.jid.clone())
+        .attr("id", id)
+        .attr("type", "text")
+        .attr("t", wacore::time::now_secs().to_string());
+    if shape == "unavailable" {
+        stanza = stanza.children([NodeBuilder::new("unavailable")
+            .attr("type", "view_once")
+            .build()]);
+    } else if !destinations.is_empty() {
+        stanza = stanza.children([NodeBuilder::new("participants")
+            .children(destinations)
+            .build()]);
+    }
+    client
+        .clone()
+        .process_node(node_to_arc(stanza.build()))
+        .await;
+    if for_us {
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let event = events.recv().await.unwrap();
+                if let Some(message) = event.messages().find(|message| message.info.id == id) {
+                    assert_eq!(
+                        message.message.conversation.as_deref(),
+                        Some("synthetic local status fanout")
+                    );
+                    assert!(!message.info.is_status_stanza);
+                    assert!(message.info.source.chat.is_status_broadcast());
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("locally addressed ciphertext must reach the application");
+    }
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while transport.sent_count() == 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("classic status must receive a terminal response");
+    crate::test_utils::wait_for_outbound_tasks(&client).await;
+    let frames = transport.sent();
+    assert_eq!(frames.len(), 1, "shape={shape}");
+    let bytes = decode_frame(0, &frames[0]).unwrap();
+    let response = wacore_binary::marshal::unmarshal_packed_ref(&bytes).unwrap();
+    assert_eq!(response.attrs().optional_string("id").as_deref(), Some(id));
+    assert_eq!(
+        response.attrs().optional_jid("to"),
+        Some(Jid::status_broadcast())
+    );
+    let ordinary = peer.jid.to_protocol_address();
+    let scoped = wacore::types::jid::status_session_address(&ordinary).unwrap();
+    let adapter = client.signal_adapter();
+    if for_us {
+        assert_eq!(response.tag.as_ref(), "receipt");
+        assert_eq!(
+            response.attrs().optional_string("class").as_deref(),
+            Some("status")
+        );
+        assert!(
+            adapter
+                .session_store
+                .load_session(&ordinary)
+                .await
+                .unwrap()
+                .is_some()
+        );
+    } else {
+        assert_eq!(response.tag.as_ref(), "ack");
+        assert_eq!(
+            response.attrs().optional_string("class").as_deref(),
+            Some("message")
+        );
+        assert_eq!(
+            response.attrs().optional_string("error").as_deref(),
+            if shape == "unavailable" {
+                None
+            } else {
+                Some("487")
+            }
+        );
+        assert!(message_texts_for_id(&events, id).is_empty());
+        assert!(
+            adapter
+                .session_store
+                .load_session(&ordinary)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            adapter
+                .identity_store
+                .get_identity(&ordinary)
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+    assert!(
+        adapter
+            .session_store
+            .load_session(&scoped)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        adapter
+            .identity_store
+            .get_identity(&scoped)
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn initial_props_fetch_coalesces_concurrent_receivers() {
+    let (client, transport) = capturing_client("initial_props_singleflight").await;
+    client.set_driver_running_for_test(true, Ordering::Release);
+    let first = {
+        let client = client.clone();
+        tokio::spawn(async move { client.fetch_initial_props().await })
+    };
+    let second = {
+        let client = client.clone();
+        tokio::spawn(async move { client.fetch_initial_props().await })
+    };
+    let request = props_request_id(&transport).await;
+    client
+        .clone()
+        .process_node(node_to_arc(
+            NodeBuilder::new("iq")
+                .attr("from", "s.whatsapp.net")
+                .attr("type", "result")
+                .attr("id", request)
+                .children([NodeBuilder::new("props")
+                    .attr("hash", "synthetic-props")
+                    .attr("delta_update", "false")
+                    .build()])
+                .build(),
+        ))
+        .await;
+    first.await.unwrap().unwrap();
+    second.await.unwrap().unwrap();
+    assert!(client.ab_props().is_seeded());
+    assert_eq!(
+        transport.sent_count(),
+        1,
+        "waiting receivers reuse the first full catalog"
+    );
+}
+
+#[tokio::test]
+async fn unknown_status_session_props_never_mutate_sessions_or_ack() {
+    for (fetch_enabled, retry_count) in [(false, 0), (true, 0), (true, MAX_DECRYPT_RETRIES)] {
+        let (client, transport) = capturing_client_configured("unknown_status_props", |builder| {
+            builder.with_ab_props_fetch(fetch_enabled)
+        })
+        .await;
+        client.set_driver_running_for_test(true, Ordering::Release);
+        let mut peer = AlicePeer::new("100000000000025@lid").await;
+        let (bundle, receiver) = bobs_prekey_bundle(&client).await;
+        let receiver_address =
+            wacore::types::jid::status_session_address(&receiver.to_protocol_address()).unwrap();
+        peer.install_bob_session(&receiver_address, &bundle).await;
+        let ciphertext = peer
+            .encrypt(
+                &receiver_address,
+                &MessageUtils::encode_and_pad(&wa::Message::default()),
+            )
+            .await;
+        let enc = enc_payload_from_ciphertext(&ciphertext);
+        let id = "UNKNOWN-STATUS-PROPS";
+        let node = node_to_arc(
+            NodeBuilder::new("status")
+                .attr("from", "120363000000000001@g.us")
+                .attr("participant", peer.jid.clone())
+                .attr("type", "reaction")
+                .attr("id", id)
+                .attr("t", wacore::time::now_secs().to_string())
+                .children([
+                    NodeBuilder::new("meta")
+                        .attr("session_scope", "status")
+                        .attr("target_id", "SYNTHETIC-STATUS")
+                        .build(),
+                    NodeBuilder::new("enc")
+                        .attr("type", enc.enc_type.as_wire_str())
+                        .attr("v", "2")
+                        .attr("count", retry_count.to_string())
+                        .bytes(enc.ciphertext.to_vec())
+                        .build(),
+                ])
+                .build(),
+        );
+        let classified = client.classify_incoming_message(&node).await.unwrap();
+        // PDO is an independent recovery path with its own native suite.
+        // Model an already completed request so this fixture can await the
+        // retry task without needing an authenticated primary phone.
+        client
+            .pdo_requested
+            .insert(
+                wacore::types::message::SenderMessageId::new(
+                    classified.info.source.chat.clone(),
+                    classified.info.id.clone(),
+                    classified.info.source.sender.clone(),
+                ),
+                crate::pdo::PdoRequestMemo::sent_for_test(
+                    &classified.info,
+                    "SYNTHETIC-PRIOR-PDO".into(),
+                    false,
+                ),
+            )
+            .await;
+        let processing = tokio::spawn(client.clone().process_classified_message(
+            classified,
+            client.connection_generation.load(Ordering::Acquire),
+        ));
+        if fetch_enabled {
+            let request = props_request_id(&transport).await;
+            client
+                .clone()
+                .process_node(node_to_arc(
+                    NodeBuilder::new("iq")
+                        .attr("from", "s.whatsapp.net")
+                        .attr("type", "error")
+                        .attr("id", request)
+                        .children([NodeBuilder::new("error").attr("code", "500").build()])
+                        .build(),
+                ))
+                .await;
+        }
+        tokio::time::timeout(std::time::Duration::from_secs(5), processing)
+            .await
+            .unwrap()
+            .unwrap();
+        crate::test_utils::wait_for_outbound_tasks(&client).await;
+        let ordinary = peer.jid.to_protocol_address();
+        let scoped = wacore::types::jid::status_session_address(&ordinary).unwrap();
+        let adapter = client.signal_adapter();
+        assert!(
+            adapter
+                .session_store
+                .load_session(&ordinary)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            adapter
+                .session_store
+                .load_session(&scoped)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(!client.ab_props().is_seeded());
+        assert_eq!(confirmations_for(&transport.sent(), id), 0);
+        assert!(
+            adapter
+                .identity_store
+                .get_identity(&ordinary)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            adapter
+                .identity_store
+                .get_identity(&scoped)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let retries = retry_counts_for(&transport.sent(), id);
+        assert_eq!(retries.len(), usize::from(retry_count == 0));
+    }
+}
+
+#[tokio::test]
+async fn status_backfill_and_retry_have_distinct_single_responses() {
+    for mode in ["backfill", "retry", "expired"] {
+        let unavailable = mode == "backfill";
+        let expired = mode == "expired";
+        let (client, transport) = capturing_client("status_backfill_retry").await;
+        let _ = bobs_prekey_bundle(&client).await;
+        let mut peer = AlicePeer::new("100000000000002@lid").await;
+        let group: Jid = if expired {
+            Jid::status_broadcast()
+        } else {
+            "120363000000000001@g.us".parse().unwrap()
+        };
+        let payload = if unavailable {
+            NodeBuilder::new("unavailable")
+                .attr("type", "view_once")
+                .build()
+        } else {
+            // A real ciphertext with no installed receiver-side sender key.
+            let _ = peer.create_group_skdm(&group).await;
+            let mut proto = wa::Message::default();
+            proto.conversation = Some("synthetic retry status".into());
+            let encrypted = peer
+                .encrypt_group_message(&group, &MessageUtils::encode_and_pad(&proto))
+                .await;
+            NodeBuilder::new("enc")
+                .attr("type", "skmsg")
+                .attr("v", "2")
+                .bytes(encrypted)
+                .build()
+        };
+        const ID: &str = "STATUS-BACKFILL-RETRY";
+        client
+            .process_node(node_to_arc(
+                NodeBuilder::new("status")
+                    .attr("from", group)
+                    .attr("participant", peer.jid)
+                    .attr("id", ID)
+                    .attr("type", "media")
+                    .attr(
+                        "t",
+                        if expired {
+                            wacore::time::now_secs() - 25 * 3600
+                        } else {
+                            wacore::time::now_secs()
+                        }
+                        .to_string(),
+                    )
+                    .children([payload])
+                    .build(),
+            ))
+            .await;
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while transport.sent_count() == 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("status result must produce a response");
+        crate::test_utils::wait_for_outbound_tasks(&client).await;
+        let frames = transport.sent();
+        let responses: Vec<_> = frames
+            .iter()
+            .enumerate()
+            .filter_map(|(index, frame)| {
+                let bytes = decode_frame(index, frame)?;
+                let node = wacore_binary::marshal::unmarshal_packed_ref(&bytes).ok()?;
+                (node.attrs().optional_string("id").as_deref() == Some(ID)).then(|| {
+                    (
+                        node.tag.to_string(),
+                        node.attrs().optional_string("type").map(|v| v.to_string()),
+                        node.attrs().optional_string("class").map(|v| v.to_string()),
+                        node.attrs().optional_string("error").map(|v| v.to_string()),
+                    )
+                })
+            })
+            .collect();
+        assert_eq!(responses.len(), 1);
+        if unavailable || expired {
+            assert_eq!(
+                responses[0],
+                (
+                    "ack".into(),
+                    Some("media".into()),
+                    Some("status".into()),
+                    None
+                )
+            );
+        } else {
+            assert_eq!(
+                responses[0],
+                ("receipt".into(), Some("retry".into()), None, None)
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn expired_status_mixed_group_payloads_wait_for_durable_commit() {
+    check_status_mixed_group_payloads_commit(true, false, 0).await;
+}
+
+#[tokio::test]
+async fn unexpired_status_mixed_group_payloads_wait_for_durable_commit() {
+    check_status_mixed_group_payloads_commit(false, false, 0).await;
+}
+
+#[tokio::test]
+async fn status_session_sibling_and_terminal_group_failure_wait_for_durable_commit() {
+    check_status_mixed_group_payloads_commit(false, true, 0).await;
+}
+
+#[tokio::test]
+async fn capped_status_group_recovery_waits_for_durable_commit() {
+    check_status_mixed_group_payloads_commit(false, false, MAX_DECRYPT_RETRIES).await;
+}
+
+async fn check_status_mixed_group_payloads_commit(
+    expired: bool,
+    session_sibling: bool,
+    initial_retry_count: u8,
+) {
+    #[derive(Default)]
+    struct Hook {
+        content: std::sync::Mutex<Vec<String>>,
+    }
+    #[async_trait::async_trait]
+    impl crate::InboundDurabilityHook for Hook {
+        async fn on_messages(
+            &self,
+            _: Arc<Client>,
+            batch: &[wacore::types::events::InboundMessage],
+        ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+            self.content.lock().unwrap().extend(
+                batch
+                    .iter()
+                    .map(|item| item.message.conversation.clone().unwrap_or_default()),
+            );
+            Ok(())
+        }
+    }
+    for failure in ["missing_key", "invalid_ciphertext", "invalid_plaintext"] {
+        if session_sibling && failure != "invalid_ciphertext" {
+            continue;
+        }
+        let requires_recovery = !expired && failure != "invalid_plaintext";
+        for (failure_first, is_status_stanza, can_nack) in [
+            (false, true, false),
+            (true, true, false),
+            (false, false, false),
+            (true, false, false),
+            (false, true, true),
+            (true, true, true),
+            (false, false, true),
+            (true, false, true),
+        ] {
+            let (client, transport) = capturing_client("expired_status_mixed").await;
+            let hook = Arc::new(Hook::default());
+            client
+                .inbound_durability_hook
+                .set(hook.clone())
+                .ok()
+                .unwrap();
+            client.enter_drain_mode_for_tests();
+            let group = Jid::status_broadcast();
+            let mut alice = joined_group_sender(&client, "100000000000012@lid", &group).await;
+            let useful = if session_sibling {
+                client
+                    .ab_props()
+                    .apply_props(false, std::iter::empty())
+                    .await;
+                let (bundle, receiver) = bobs_prekey_bundle(&client).await;
+                let address = receiver.to_protocol_address();
+                alice.install_bob_session(&address, &bundle).await;
+                let mut message = wa::Message::default();
+                message.conversation = Some("save before responding".into());
+                enc_payload_from_ciphertext(
+                    &alice
+                        .encrypt(&address, &MessageUtils::encode_and_pad(&message))
+                        .await,
+                )
+            } else {
+                skmsg_payload_from_bytes(
+                    encrypt_group_text(&mut alice, &group, "save before responding").await,
+                )
+            };
+            let bad = if failure == "missing_key" {
+                let mut stranger = AlicePeer::new("100000000000012@lid").await;
+                stranger.create_group_skdm(&group).await;
+                encrypt_group_text(&mut stranger, &group, "unknown sender key").await
+            } else if failure == "invalid_plaintext" {
+                alice.encrypt_group_message(&group, &[0, 1]).await
+            } else {
+                vec![0]
+            };
+            let mut payloads = vec![useful, skmsg_payload_from_bytes(bad)];
+            if failure_first {
+                payloads.reverse();
+            }
+            for (index, payload) in payloads.iter_mut().enumerate() {
+                payload.enc_index = index;
+            }
+            let replay: Vec<_> = payloads
+                .iter()
+                .map(|p| (p.ciphertext.to_vec(), p.enc_type))
+                .collect();
+            let (sessions, groups) = payloads.into_iter().partition(|p| p.enc_type.is_session());
+            let mut info =
+                (*group_message_info("EXPIRED_MIXED_COMMIT", &group, &alice.jid, false)).clone();
+            info.is_status_stanza = is_status_stanza;
+            info.meta_info
+                .get_or_insert_with(Default::default)
+                .status_can_nack = can_nack;
+            info.timestamp = wacore::time::now_utc()
+                .checked_sub(std::time::Duration::from_secs(if expired {
+                    25 * 3600
+                } else {
+                    0
+                }))
+                .unwrap();
+            let info = Arc::new(info);
+            let key = client
+                .make_retry_cache_key(&info.source.chat, &info.id, &info.source.sender)
+                .await;
+            client.preseed_retry_count(&key, initial_retry_count).await;
+            process_group_classified_with_sessions(
+                &client,
+                info.clone(),
+                &alice.jid,
+                sessions,
+                groups,
+            )
+            .await;
+            crate::test_utils::wait_for_outbound_tasks(&client).await;
+            assert_eq!(
+                transport.sent_count(),
+                0,
+                "pending commit must withhold the stanza response"
+            );
+            client
+                .inbound_commit_batch
+                .fail_commits
+                .store(true, Ordering::Release);
+            assert!(
+                !client
+                    .flush_inbound_commits_under_permit(true, None, None)
+                    .await
+            );
+            crate::test_utils::wait_for_outbound_tasks(&client).await;
+            assert_eq!(
+                transport.sent_count(),
+                0,
+                "failed commit must withhold the stanza response"
+            );
+            assert!(hook.content.lock().unwrap().is_empty());
+            client
+                .inbound_commit_batch
+                .fail_commits
+                .store(false, Ordering::Release);
+            assert!(
+                client
+                    .flush_inbound_commits_under_permit(true, None, None)
+                    .await
+            );
+            if requires_recovery {
+                // Recovery also runs the existing first-attempt PDO, which
+                // waits for offline sync. The useful content is now durable;
+                // finish the drain before exercising its recovery redelivery.
+                client.enter_live_mode_for_tests();
+            }
+            assert_eq!(&*hook.content.lock().unwrap(), &["save before responding"]);
+            if failure == "invalid_plaintext" || requires_recovery {
+                crate::test_utils::wait_for_outbound_tasks(&client).await;
+                assert_eq!(
+                    transport.sent_count(),
+                    0,
+                    "a rejected sibling blocks this arrival's receipt"
+                );
+                let payloads: (Vec<EncPayload>, Vec<EncPayload>) = replay
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, (bytes, enc_type))| {
+                        let mut payload = skmsg_payload_from_bytes(bytes);
+                        payload.enc_type = enc_type;
+                        payload.enc_index = index;
+                        payload
+                    })
+                    .partition(|p| p.enc_type.is_session());
+                process_group_classified_with_sessions(
+                    &client,
+                    Arc::new((*info).clone()),
+                    &alice.jid,
+                    payloads.0,
+                    payloads.1,
+                )
+                .await;
+            }
+            if requires_recovery && initial_retry_count < MAX_DECRYPT_RETRIES {
+                crate::test_utils::wait_for_outbound_tasks(&client).await;
+                assert_eq!(transport.sent_count(), 1);
+                let frame = decode_frame(0, &transport.sent()[0]).unwrap();
+                let node = wacore_binary::marshal::unmarshal_packed_ref(&frame).unwrap();
+                assert_eq!(node.tag.as_ref(), "receipt");
+                assert_eq!(
+                    node.attrs().optional_string("type").as_deref(),
+                    Some("retry")
+                );
+                assert_eq!(
+                    node.attrs().optional_string("id").as_deref(),
+                    Some(info.id.as_str())
+                );
+                assert!(node.get_attr("error").is_none());
+                assert_eq!(confirmations_for(&transport.sent(), &info.id), 0);
+            } else {
+                assert_exactly_one_confirmation(&transport, &info.id).await;
+            }
+            assert_eq!(&*hook.content.lock().unwrap(), &["save before responding"]);
+        }
+    }
+}
+
+#[tokio::test]
+async fn status_group_signal_failures_request_recovery_once_per_arrival() {
+    struct Hook;
+    #[async_trait::async_trait]
+    impl crate::InboundDurabilityHook for Hook {
+        async fn on_messages(
+            &self,
+            _: Arc<Client>,
+            _: &[wacore::types::events::InboundMessage],
+        ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+            panic!("undecryptable siblings must not reach the durability hook")
+        }
+    }
+    for journal in [false, true] {
+        for raw_status in [false, true] {
+            for reverse in [false, true] {
+                for initial_count in [0, MAX_DECRYPT_RETRIES - 1, MAX_DECRYPT_RETRIES] {
+                    let (client, transport) = capturing_client("single_status_recovery").await;
+                    if journal {
+                        client
+                            .inbound_durability_hook
+                            .set(Arc::new(Hook))
+                            .ok()
+                            .unwrap();
+                    }
+                    // Fifth retries include keys. Provision a real synthetic ADV
+                    // certificate rather than bypassing the production preflight.
+                    let snapshot = client.persistence_manager.get_device_snapshot();
+                    let certificate = wacore::adv::test_util::signed_identity(
+                        crate::test_utils::adv_test_account(),
+                        &snapshot.core.identity_key,
+                        b"\x18\x01",
+                        &[6, 0],
+                        Some(&[6, 1]),
+                        true,
+                    );
+                    client
+                        .persistence_manager
+                        .process_command(crate::store::commands::DeviceCommand::SetAccount(Some(
+                            certificate,
+                        )))
+                        .await;
+                    let group = Jid::status_broadcast();
+                    let peer = joined_group_sender(&client, "100000000000044@lid", &group).await;
+                    let mut stranger = AlicePeer::new("100000000000044@lid").await;
+                    stranger.create_group_skdm(&group).await;
+                    let foreign = encrypt_group_text(&mut stranger, &group, "unknown chain").await;
+                    let mut payloads = vec![
+                        skmsg_payload_from_bytes(vec![0]),
+                        skmsg_payload_from_bytes(foreign),
+                    ];
+                    if reverse {
+                        payloads.reverse();
+                    }
+                    for (index, payload) in payloads.iter_mut().enumerate() {
+                        payload.enc_index = index;
+                    }
+                    let mut info =
+                        (*group_message_info("ONE-STATUS-RECOVERY", &group, &peer.jid, false))
+                            .clone();
+                    info.is_status_stanza = raw_status;
+                    info.timestamp = wacore::time::now_utc();
+                    let info = Arc::new(info);
+                    let key = client
+                        .make_retry_cache_key(&group, &info.id, &peer.jid)
+                        .await;
+                    client.preseed_retry_count(&key, initial_count).await;
+                    process_group_classified_with_sessions(
+                        &client,
+                        info.clone(),
+                        &peer.jid,
+                        Vec::new(),
+                        payloads,
+                    )
+                    .await;
+                    crate::test_utils::wait_for_outbound_tasks(&client).await;
+                    assert!(client.pending_device_sync.take_all().is_empty());
+                    let frames = transport.sent();
+                    assert_eq!(
+                        frames.len(),
+                        1,
+                        "journal={journal}, raw={raw_status}, reverse={reverse}, initial={initial_count}"
+                    );
+                    let bytes = decode_frame(0, &frames[0]).unwrap();
+                    let node = wacore_binary::marshal::unmarshal_packed_ref(&bytes).unwrap();
+                    if initial_count < MAX_DECRYPT_RETRIES {
+                        assert_eq!(node.tag.as_ref(), "receipt");
+                        assert_eq!(
+                            node.attrs().optional_string("type").as_deref(),
+                            Some("retry")
+                        );
+                        let retry = node.get_optional_child("retry").expect("retry details");
+                        assert_eq!(
+                            retry.attrs().optional_string("count").as_deref(),
+                            Some((initial_count + 1).to_string().as_str())
+                        );
+                    } else {
+                        assert_eq!(node.tag.as_ref(), "ack");
+                        assert!(node.get_attr("error").is_none());
+                    }
+                    let count = client.message_retry_counts.get(&key).await.unwrap().0;
+                    assert_eq!(count, (initial_count + 1).min(MAX_DECRYPT_RETRIES));
+                }
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn status_unknown_companion_refresh_survives_later_signal_failure() {
+    for raw_status in [false, true] {
+        for reverse in [false, true] {
+            let (client, transport) = capturing_client("status_unknown_companion_refresh").await;
+            let group = Jid::status_broadcast();
+            let peer = joined_group_sender(&client, "100000000000045:1@lid", &group).await;
+            assert!(!client.is_from_known_device(&peer.jid).await);
+            let mut stranger = AlicePeer::new("100000000000045:1@lid").await;
+            stranger.create_group_skdm(&group).await;
+            let foreign = encrypt_group_text(&mut stranger, &group, "unknown chain").await;
+            let mut payloads = vec![
+                skmsg_payload_from_bytes(foreign),
+                skmsg_payload_from_bytes(vec![0]),
+            ];
+            if reverse {
+                payloads.reverse();
+            }
+            for (index, payload) in payloads.iter_mut().enumerate() {
+                payload.enc_index = index;
+            }
+            let mut info =
+                (*group_message_info("UNKNOWN-STATUS-COMPANION", &group, &peer.jid, false)).clone();
+            info.is_status_stanza = raw_status;
+            info.is_offline = true;
+            info.timestamp = wacore::time::now_utc();
+            let info = Arc::new(info);
+            process_group_classified_with_sessions(&client, info, &peer.jid, Vec::new(), payloads)
+                .await;
+            assert_eq!(
+                client.pending_device_sync.take_all(),
+                vec![peer.jid.to_non_ad()],
+                "raw={raw_status}, reverse={reverse}"
+            );
+            crate::test_utils::wait_for_outbound_tasks(&client).await;
+            assert_eq!(
+                transport.sent_count(),
+                1,
+                "device refresh must not duplicate recovery"
+            );
+            let bytes = decode_frame(0, &transport.sent()[0]).unwrap();
+            let node = wacore_binary::marshal::unmarshal_packed_ref(&bytes).unwrap();
+            assert_eq!(node.tag.as_ref(), "receipt");
+            let retry = node.get_optional_child("retry").unwrap();
+            assert_eq!(retry.attrs().optional_string("count").as_deref(), Some("1"));
+            let expected_reason =
+                reverse.then(|| (RetryReason::UnknownCompanionNoPrekey as u8).to_string());
+            assert_eq!(
+                retry.attrs().optional_string("error").as_deref(),
+                expected_reason.as_deref()
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn status_skdm_session_does_not_respond_before_group_recovery() {
+    struct Hook;
+    #[async_trait::async_trait]
+    impl crate::InboundDurabilityHook for Hook {
+        async fn on_messages(
+            &self,
+            _: Arc<Client>,
+            _: &[wacore::types::events::InboundMessage],
+        ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+            panic!("protocol-only session and failed group ciphertext have no consumer content")
+        }
+    }
+    for journal in [false, true] {
+        for raw_status in [false, true] {
+            for missing_key in [false, true] {
+                let (client, transport) = capturing_client("status_skdm_group_recovery").await;
+                if journal {
+                    client
+                        .inbound_durability_hook
+                        .set(Arc::new(Hook))
+                        .ok()
+                        .unwrap();
+                }
+                client
+                    .ab_props()
+                    .apply_props(false, std::iter::empty())
+                    .await;
+                let (bundle, receiver) = bobs_prekey_bundle(&client).await;
+                let address = receiver.to_protocol_address();
+                let group = Jid::status_broadcast();
+                let mut peer = AlicePeer::new("100000000000046@lid").await;
+                peer.install_bob_session(&address, &bundle).await;
+                let mut message = wa::Message::default();
+                message.sender_key_distribution_message =
+                    waproto::protobuf::MessageField::some(peer.create_group_skdm(&group).await);
+                let session = peer
+                    .encrypt(&address, &MessageUtils::encode_and_pad(&message))
+                    .await;
+                let group_bytes = if missing_key {
+                    let mut stranger = AlicePeer::new("100000000000046@lid").await;
+                    stranger.create_group_skdm(&group).await;
+                    encrypt_group_text(&mut stranger, &group, "unknown chain").await
+                } else {
+                    vec![0]
+                };
+                let mut group_payload = skmsg_payload_from_bytes(group_bytes);
+                group_payload.enc_index = 1;
+                let mut info =
+                    (*group_message_info("SKDM-STATUS-RECOVERY", &group, &peer.jid, false)).clone();
+                info.is_status_stanza = raw_status;
+                info.timestamp = wacore::time::now_utc();
+                let info = Arc::new(info);
+                process_group_classified_with_sessions(
+                    &client,
+                    info.clone(),
+                    &peer.jid,
+                    vec![enc_payload_from_ciphertext(&session)],
+                    vec![group_payload],
+                )
+                .await;
+                crate::test_utils::wait_for_outbound_tasks(&client).await;
+                let frames = transport.sent();
+                assert_eq!(
+                    frames.len(),
+                    1,
+                    "journal={journal}, raw={raw_status}, missing_key={missing_key}"
+                );
+                let bytes = decode_frame(0, &frames[0]).unwrap();
+                let node = wacore_binary::marshal::unmarshal_packed_ref(&bytes).unwrap();
+                assert_eq!(node.tag.as_ref(), "receipt");
+                assert_eq!(
+                    node.attrs().optional_string("type").as_deref(),
+                    Some("retry")
+                );
+                assert_eq!(confirmations_for(&frames, &info.id), 0);
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn skdm_only_sender_key_status_is_acknowledged_once() {
+    struct Hook;
+    #[async_trait::async_trait]
+    impl crate::InboundDurabilityHook for Hook {
+        async fn on_messages(
+            &self,
+            _: Arc<Client>,
+            _: &[wacore::types::events::InboundMessage],
+        ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+            panic!("SKDM-only content must not reach the consumer hook")
+        }
+    }
+    for journal in [false, true] {
+        for is_status_stanza in [false, true] {
+            let (client, transport) = capturing_client("skdm_sender_key_status").await;
+            if journal {
+                client
+                    .inbound_durability_hook
+                    .set(Arc::new(Hook))
+                    .ok()
+                    .unwrap();
+            }
+            let group = Jid::status_broadcast();
+            let mut peer = joined_group_sender(&client, "100000000000038@lid", &group).await;
+            let mut message = wa::Message::default();
+            message.sender_key_distribution_message =
+                waproto::protobuf::MessageField::some(peer.create_group_skdm(&group).await);
+            let ciphertext = peer
+                .encrypt_group_message(&group, &MessageUtils::encode_and_pad(&message))
+                .await;
+            let mut info = (*group_message_info("SKDM-STATUS", &group, &peer.jid, false)).clone();
+            info.is_status_stanza = is_status_stanza;
+            process_group_classified_with_sessions(
+                &client,
+                Arc::new(info),
+                &peer.jid,
+                vec![],
+                vec![skmsg_payload_from_bytes(ciphertext)],
+            )
+            .await;
+            assert_exactly_one_confirmation(&transport, "SKDM-STATUS").await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn ignored_expired_group_failure_preserves_skdm_only_status_response() {
+    struct Hook;
+    #[async_trait::async_trait]
+    impl crate::InboundDurabilityHook for Hook {
+        async fn on_messages(
+            &self,
+            _: Arc<Client>,
+            _: &[wacore::types::events::InboundMessage],
+        ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+            panic!("protocol-only and ignored ciphertext must not reach the consumer hook")
+        }
+    }
+    for journal in [false, true] {
+        for (raw_status, chat) in [
+            (false, "status@broadcast"),
+            (true, "status@broadcast"),
+            (true, "120363000000000047@g.us"),
+        ] {
+            for failure_first in [false, true] {
+                for missing_key in [false, true] {
+                    let (client, transport) = capturing_client("expired_skdm_group_sibling").await;
+                    if journal {
+                        client
+                            .inbound_durability_hook
+                            .set(Arc::new(Hook))
+                            .ok()
+                            .unwrap();
+                    }
+                    let group: Jid = chat.parse().unwrap();
+                    let mut peer =
+                        joined_group_sender(&client, "100000000000047@lid", &group).await;
+                    let mut message = wa::Message::default();
+                    message.sender_key_distribution_message =
+                        waproto::protobuf::MessageField::some(peer.create_group_skdm(&group).await);
+                    let good = peer
+                        .encrypt_group_message(&group, &MessageUtils::encode_and_pad(&message))
+                        .await;
+                    let bad = if missing_key {
+                        let mut stranger = AlicePeer::new("100000000000047@lid").await;
+                        stranger.create_group_skdm(&group).await;
+                        encrypt_group_text(&mut stranger, &group, "unknown chain").await
+                    } else {
+                        vec![0]
+                    };
+                    let mut payloads = vec![
+                        skmsg_payload_from_bytes(good),
+                        skmsg_payload_from_bytes(bad),
+                    ];
+                    if failure_first {
+                        payloads.reverse();
+                    }
+                    for (index, payload) in payloads.iter_mut().enumerate() {
+                        payload.enc_index = index;
+                    }
+                    let mut info =
+                        (*group_message_info("EXPIRED-SKDM-SIBLING", &group, &peer.jid, false))
+                            .clone();
+                    info.is_status_stanza = raw_status;
+                    info.timestamp = wacore::time::now_utc()
+                        .checked_sub(std::time::Duration::from_secs(25 * 3600))
+                        .unwrap();
+                    let info = Arc::new(info);
+                    let key = client
+                        .make_retry_cache_key(&group, &info.id, &peer.jid)
+                        .await;
+                    process_group_classified_with_sessions(
+                        &client,
+                        info.clone(),
+                        &peer.jid,
+                        Vec::new(),
+                        payloads,
+                    )
+                    .await;
+                    crate::test_utils::wait_for_outbound_tasks(&client).await;
+                    let frames = transport.sent();
+                    assert_eq!(
+                        frames.len(),
+                        1,
+                        "journal={journal}, raw={raw_status}, chat={chat}, failure_first={failure_first}, missing_key={missing_key}"
+                    );
+                    let bytes = decode_frame(0, &frames[0]).unwrap();
+                    let node = wacore_binary::marshal::unmarshal_packed_ref(&bytes).unwrap();
+                    assert_eq!(node.tag.as_ref(), "receipt");
+                    assert!(node.get_attr("error").is_none());
+                    if group.is_status_broadcast() {
+                        assert!(node.attrs().optional_string("type").is_none());
+                        assert_eq!(confirmations_for(&frames, &info.id), 1);
+                        assert!(
+                            client.message_retry_counts.get(&key).await.is_none(),
+                            "ignored expired ciphertext must not spend a retry attempt"
+                        );
+                    } else {
+                        // Age alone does not expire raw group statuses. Their
+                        // Signal failures must keep the existing recovery path.
+                        assert_eq!(
+                            node.attrs().optional_string("type").as_deref(),
+                            Some("retry")
+                        );
+                        assert_eq!(confirmations_for(&frames, &info.id), 0);
+                        assert_eq!(
+                            client
+                                .message_retry_counts
+                                .get(&key)
+                                .await
+                                .map(|(count, _)| count),
+                            Some(1)
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn skdm_only_sibling_does_not_hide_status_plaintext_failure() {
+    struct Hook;
+    #[async_trait::async_trait]
+    impl crate::InboundDurabilityHook for Hook {
+        async fn on_messages(
+            &self,
+            _: Arc<Client>,
+            _: &[wacore::types::events::InboundMessage],
+        ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+            panic!("protocol-only and malformed payloads must not reach the consumer hook")
+        }
+    }
+    for journal in [false, true] {
+        for is_status_stanza in [false, true] {
+            for can_nack in [false, true] {
+                for failure_first in [false, true] {
+                    let (client, transport) = capturing_client("skdm_bad_status_sibling").await;
+                    if journal {
+                        client
+                            .inbound_durability_hook
+                            .set(Arc::new(Hook))
+                            .ok()
+                            .unwrap();
+                    }
+                    let group = Jid::status_broadcast();
+                    let mut peer =
+                        joined_group_sender(&client, "100000000000039@lid", &group).await;
+                    let mut message = wa::Message::default();
+                    message.sender_key_distribution_message =
+                        waproto::protobuf::MessageField::some(peer.create_group_skdm(&group).await);
+                    let good = peer
+                        .encrypt_group_message(&group, &MessageUtils::encode_and_pad(&message))
+                        .await;
+                    let bad = peer.encrypt_group_message(&group, &[5]).await;
+                    let mut payloads = vec![
+                        skmsg_payload_from_bytes(good),
+                        skmsg_payload_from_bytes(bad),
+                    ];
+                    if failure_first {
+                        payloads.reverse();
+                    }
+                    for (index, payload) in payloads.iter_mut().enumerate() {
+                        payload.enc_index = index;
+                    }
+                    let mut info =
+                        (*group_message_info("SKDM-BAD-SIBLING", &group, &peer.jid, false)).clone();
+                    info.is_status_stanza = is_status_stanza;
+                    info.meta_info
+                        .get_or_insert_with(Default::default)
+                        .status_can_nack = can_nack;
+                    process_group_classified_with_sessions(
+                        &client,
+                        Arc::new(info),
+                        &peer.jid,
+                        vec![],
+                        payloads,
+                    )
+                    .await;
+                    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                        while transport.sent_count() == 0 {
+                            tokio::task::yield_now().await;
+                        }
+                    })
+                    .await
+                    .expect("a protocol-only sibling cannot swallow the failure response");
+                    crate::test_utils::wait_for_outbound_tasks(&client).await;
+                    let frames = transport.sent();
+                    assert_eq!(frames.len(), 1);
+                    let bytes = decode_frame(0, &frames[0]).unwrap();
+                    let response = wacore_binary::marshal::unmarshal_packed_ref(&bytes).unwrap();
+                    assert_eq!(response.tag.as_ref(), "ack");
+                    assert_eq!(
+                        response.attrs().optional_string("error").as_deref(),
+                        can_nack.then_some("491")
+                    );
+                    assert_eq!(
+                        response.attrs().optional_string("class").as_deref(),
+                        Some(if is_status_stanza {
+                            "status"
+                        } else {
+                            "message"
+                        })
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn unusable_status_plaintext_sends_one_guarded_terminal_response() {
+    struct Hook;
+    #[async_trait::async_trait]
+    impl crate::InboundDurabilityHook for Hook {
+        async fn on_messages(
+            &self,
+            _: Arc<Client>,
+            _: &[wacore::types::events::InboundMessage],
+        ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+            panic!("unusable plaintext must not reach the durability hook")
+        }
+    }
+    for (journal, tag) in [
+        (false, "status"),
+        (true, "status"),
+        (false, "message"),
+        (true, "message"),
+    ] {
+        for can_nack in [false, true] {
+            for (malformed, expired_sibling, invalid_ciphertext) in [
+                (vec![5], false, false),
+                (vec![0, 1], false, false),
+                (vec![0, 1], true, false),
+                (vec![0], false, true),
+            ] {
+                let (client, transport) = capturing_client("unusable_status_plaintext").await;
+                let _ = bobs_prekey_bundle(&client).await;
+                if journal {
+                    client
+                        .inbound_durability_hook
+                        .set(Arc::new(Hook))
+                        .ok()
+                        .unwrap();
+                }
+                let group: Jid = if expired_sibling || tag == "message" {
+                    Jid::status_broadcast()
+                } else {
+                    "120363000000000001@g.us".parse().unwrap()
+                };
+                let mut peer = joined_group_sender(&client, "100000000000002@lid", &group).await;
+                let ciphertext = if invalid_ciphertext {
+                    malformed
+                } else {
+                    peer.encrypt_group_message(&group, &malformed).await
+                };
+                let mut children = vec![
+                    NodeBuilder::new("enc")
+                        .attr("type", "skmsg")
+                        .attr("v", "2")
+                        .bytes(ciphertext)
+                        .build(),
+                ];
+                if expired_sibling {
+                    children.push(
+                        NodeBuilder::new("enc")
+                            .attr("type", "skmsg")
+                            .attr("v", "2")
+                            .bytes(vec![0])
+                            .build(),
+                    );
+                }
+                client
+                    .clone()
+                    .process_node(node_to_arc(
+                        NodeBuilder::new(tag)
+                            .attr("from", group)
+                            .attr("participant", peer.jid)
+                            .attr("id", "STATUS-UNUSABLE")
+                            .attr("type", if can_nack { "text" } else { "reaction" })
+                            .attr(
+                                "t",
+                                (wacore::time::now_secs()
+                                    - if expired_sibling { 25 * 3600 } else { 0 })
+                                .to_string(),
+                            )
+                            .children(children)
+                            .build(),
+                    ))
+                    .await;
+                tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                    while transport.sent_count() == 0 {
+                        tokio::task::yield_now().await;
+                    }
+                })
+                .await
+                .expect("unusable status must receive a terminal response");
+                crate::test_utils::wait_for_outbound_tasks(&client).await;
+                let frames = transport.sent();
+                assert_eq!(frames.len(), 1);
+                let bytes = decode_frame(0, &frames[0]).unwrap();
+                let response = wacore_binary::marshal::unmarshal_packed_ref(&bytes).unwrap();
+                if invalid_ciphertext {
+                    assert_eq!(response.tag.as_ref(), "receipt");
+                    assert_eq!(
+                        response.attrs().optional_string("type").as_deref(),
+                        Some("retry")
+                    );
+                    assert!(response.get_attr("error").is_none());
+                    continue;
+                }
+                assert_eq!(response.tag.as_ref(), "ack");
+                assert_eq!(
+                    response.attrs().optional_string("class").as_deref(),
+                    Some(if tag == "status" { "status" } else { "message" })
+                );
+                assert_eq!(
+                    response.attrs().optional_string("error").as_deref(),
+                    can_nack.then_some("491")
+                );
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn terminal_status_outcomes_send_one_final_ack() {
+    for (mode, is_status_stanza) in [
+        ("own_success", true),
+        ("retry_cap", true),
+        ("retry_suppressed", true),
+        ("own_success", false),
+        ("retry_cap", false),
+        ("retry_suppressed", false),
+    ] {
+        let (client, transport) = capturing_client_configured("status_terminal", |builder| {
+            if mode == "retry_suppressed" {
+                builder.with_decrypt_failure_admission(FixedDecryptFailureAdmission {
+                    verdict: false,
+                    calls: std::sync::Mutex::new(Vec::new()),
+                })
+            } else {
+                builder
+            }
+        })
+        .await;
+        let info = Arc::new(MessageInfo {
+            id: "STATUS-TERMINAL".into(),
+            is_status_stanza,
+            r#type: Some(wacore::types::message::StanzaMessageType::Media),
+            source: wacore::types::message::MessageSource {
+                chat: Jid::status_broadcast(),
+                sender: Jid::pn("15550000002"),
+                is_group: true,
+                is_from_me: mode == "own_success",
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        if mode == "own_success" {
+            client.ack_received_message_unscoped(&info);
+        } else {
+            if mode == "retry_cap" {
+                let key = client
+                    .make_retry_cache_key(&info.source.chat, &info.id, &info.source.sender)
+                    .await;
+                client.preseed_retry_count(&key, MAX_DECRYPT_RETRIES).await;
+            }
+            client
+                .handle_decrypt_failure(&info, RetryReason::BadMac, DecryptFailMode::Show, None)
+                .await;
+        }
+        crate::test_utils::wait_for_outbound_tasks(&client).await;
+        let frames = transport.sent();
+        assert_eq!(frames.len(), 1, "mode={mode}");
+        let bytes = decode_frame(0, &frames[0]).unwrap();
+        let ack = wacore_binary::marshal::unmarshal_packed_ref(&bytes).unwrap();
+        assert_eq!(ack.tag.as_ref(), "ack");
+        assert_eq!(
+            ack.attrs().optional_string("class").as_deref(),
+            Some(if is_status_stanza {
+                "status"
+            } else {
+                "message"
+            })
+        );
+        assert!(ack.get_attr("error").is_none());
+    }
+}
+
+#[tokio::test]
+async fn status_parser_rejects_invalid_envelopes_before_decryption() {
+    for (kind, sender, participant, payload, expected) in [
+        ("future", "15550000002@s.whatsapp.net", None, true, "490"),
+        ("media", "15550000002@s.whatsapp.net", None, false, "487"),
+        ("media", "120363000000000001@g.us", None, true, "487"),
+        (
+            "media",
+            "120363000000000001@g.us",
+            Some("120363000000000002@g.us"),
+            true,
+            "487",
+        ),
+        ("media", "s.whatsapp.net", None, true, "487"),
+    ] {
+        let (client, transport) = capturing_client("status_invalid_envelope").await;
+        let mut node = NodeBuilder::new("status")
+            .attr("from", sender)
+            .attr("type", kind)
+            .attr("id", "STATUS-INVALID")
+            .attr("t", wacore::time::now_secs().to_string());
+        if let Some(participant) = participant {
+            node = node.attr("participant", participant);
+        }
+        if payload {
+            node = node.children([NodeBuilder::new("enc")
+                .attr("type", "msg")
+                .attr("v", "2")
+                .bytes(vec![1, 2, 3])
+                .build()]);
+        }
+        client.process_node(node_to_arc(node.build())).await;
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while transport.sent_count() == 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        crate::test_utils::wait_for_outbound_tasks(&client).await;
+        let frames = transport.sent();
+        assert_eq!(frames.len(), 1);
+        let bytes = decode_frame(0, &frames[0]).unwrap();
+        let nack = wacore_binary::marshal::unmarshal_packed_ref(&bytes).unwrap();
+        assert_eq!(
+            nack.attrs().optional_string("class").as_deref(),
+            Some("status")
+        );
+        assert_eq!(
+            nack.attrs().optional_string("error").as_deref(),
+            Some(expected)
+        );
+    }
+}
+
+#[tokio::test]
+async fn direct_status_rejects_sender_key_context_without_advancing_it() {
+    for sender in ["15550000041@s.whatsapp.net", "100000000000041@lid"] {
+        let (client, transport) = capturing_client("direct_status_sender_key").await;
+        let (handler, events) = wacore::types::events::ChannelEventHandler::new();
+        client.core.event_bus.subscribe_handler(handler).detach();
+        let chat: Jid = sender.parse().unwrap();
+        // The crypto store accepts opaque sender-key names. Its caller must
+        // reject this non-multicast wire context even with decryptable bytes.
+        let mut peer = joined_group_sender(&client, sender, &chat).await;
+        let ciphertext = encrypt_group_text(&mut peer, &chat, "invalid sender-key context").await;
+        let node = node_to_arc(
+            NodeBuilder::new("status")
+                .attr("from", chat.clone())
+                .attr("id", "DIRECT-SKMSG")
+                .attr("type", "text")
+                .attr("t", wacore::time::now_secs().to_string())
+                .children([NodeBuilder::new("enc")
+                    .attr("type", "skmsg")
+                    .attr("v", "2")
+                    .bytes(ciphertext.clone())
+                    .build()])
+                .build(),
+        );
+        let classified = client.classify_incoming_message(&node).await.unwrap();
+        client
+            .clone()
+            .process_classified_message(
+                classified,
+                client.connection_generation.load(Ordering::Acquire),
+            )
+            .await;
+        crate::test_utils::wait_for_outbound_tasks(&client).await;
+        let frames = transport.sent();
+        assert_eq!(frames.len(), 1);
+        let bytes = decode_frame(0, &frames[0]).unwrap();
+        let response = wacore_binary::marshal::unmarshal_packed_ref(&bytes).unwrap();
+        assert_eq!(response.tag.as_ref(), "ack");
+        assert_eq!(
+            response.attrs().optional_string("error").as_deref(),
+            Some("487")
+        );
+        assert_eq!(
+            response.attrs().optional_string("class").as_deref(),
+            Some("status")
+        );
+        assert_eq!(message_events_for_id(&events, "DIRECT-SKMSG"), (0, 0));
+        assert!(!client.ab_props().is_seeded());
+        let mut adapter = client.signal_adapter();
+        let key = make_sender_key_name(&chat, &peer.jid.to_protocol_address());
+        assert!(
+            group_decrypt_shared(ciphertext.into(), &mut adapter.sender_key_store, &key)
+                .await
+                .is_ok(),
+            "rejecting an invalid context must leave its stored ratchet untouched"
+        );
+    }
+}
+
+#[tokio::test]
+async fn direct_status_keeps_session_content_durable_before_rejecting_skmsg_context() {
+    struct Hook(std::sync::atomic::AtomicUsize);
+    #[async_trait::async_trait]
+    impl crate::InboundDurabilityHook for Hook {
+        async fn on_messages(
+            &self,
+            _: Arc<Client>,
+            batch: &[wacore::types::events::InboundMessage],
+        ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+            assert_eq!(batch.len(), 1);
+            assert_eq!(
+                batch[0].message.conversation.as_deref(),
+                Some("preserve direct sibling")
+            );
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+    let (client, transport) = capturing_client("direct_status_mixed_context").await;
+    let hook = Arc::new(Hook(std::sync::atomic::AtomicUsize::new(0)));
+    client
+        .inbound_durability_hook
+        .set(hook.clone())
+        .ok()
+        .unwrap();
+    client
+        .ab_props()
+        .apply_props(false, std::iter::empty())
+        .await;
+    client.enter_drain_mode_for_tests();
+    let mut peer = AlicePeer::new("15550000042@s.whatsapp.net").await;
+    let (bundle, receiver) = bobs_prekey_bundle(&client).await;
+    let address = receiver.to_protocol_address();
+    peer.install_bob_session(&address, &bundle).await;
+    let mut message = wa::Message::default();
+    message.conversation = Some("preserve direct sibling".into());
+    let encrypted = peer
+        .encrypt(&address, &MessageUtils::encode_and_pad(&message))
+        .await;
+    let payload = enc_payload_from_ciphertext(&encrypted);
+    let node = node_to_arc(
+        NodeBuilder::new("status")
+            .attr("from", peer.jid.clone())
+            .attr("id", "DIRECT-MIXED-CONTEXT")
+            .attr("type", "text")
+            .attr("t", wacore::time::now_secs().to_string())
+            .children([
+                NodeBuilder::new("enc")
+                    .attr("type", payload.enc_type.as_wire_str())
+                    .attr("v", "2")
+                    .bytes(payload.ciphertext.to_vec())
+                    .build(),
+                NodeBuilder::new("enc")
+                    .attr("type", "skmsg")
+                    .attr("v", "2")
+                    .bytes(vec![0])
+                    .build(),
+            ])
+            .build(),
+    );
+    let classified = client.classify_incoming_message(&node).await.unwrap();
+    client
+        .clone()
+        .process_classified_message(
+            classified,
+            client.connection_generation.load(Ordering::Acquire),
+        )
+        .await;
+    crate::test_utils::wait_for_outbound_tasks(&client).await;
+    assert_eq!(transport.sent_count(), 0);
+    client
+        .inbound_commit_batch
+        .fail_commits
+        .store(true, Ordering::Release);
+    assert!(
+        !client
+            .flush_inbound_commits_under_permit(true, None, None)
+            .await
+    );
+    crate::test_utils::wait_for_outbound_tasks(&client).await;
+    assert_eq!(transport.sent_count(), 0);
+    assert_eq!(hook.0.load(Ordering::SeqCst), 0);
+    client
+        .inbound_commit_batch
+        .fail_commits
+        .store(false, Ordering::Release);
+    assert!(
+        client
+            .flush_inbound_commits_under_permit(true, None, None)
+            .await
+    );
+    assert_eq!(hook.0.load(Ordering::SeqCst), 1);
+    client.enter_live_mode_for_tests();
+    let classified = client.classify_incoming_message(&node).await.unwrap();
+    client
+        .clone()
+        .process_classified_message(
+            classified,
+            client.connection_generation.load(Ordering::Acquire),
+        )
+        .await;
+    crate::test_utils::wait_for_outbound_tasks(&client).await;
+    let frames = transport.sent();
+    assert_eq!(frames.len(), 1);
+    let bytes = decode_frame(0, &frames[0]).unwrap();
+    let response = wacore_binary::marshal::unmarshal_packed_ref(&bytes).unwrap();
+    assert_eq!(response.tag.as_ref(), "ack");
+    assert_eq!(
+        response.attrs().optional_string("error").as_deref(),
+        Some("487")
+    );
+    assert_eq!(hook.0.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn hosted_status_broadcast_is_rejected_before_props_or_signal() {
+    for sender in ["15550000031:99@hosted", "100000000000031:99@hosted.lid"] {
+        for (tag, from) in [
+            ("message", "status@broadcast"),
+            ("status", "status@broadcast"),
+            ("status", "120363000000000001@g.us"),
+        ] {
+            let (client, transport) = capturing_client("hosted_status_guard").await;
+            let node = node_to_arc(
+                NodeBuilder::new(tag)
+                    .attr("from", from)
+                    .attr("participant", sender)
+                    .attr("id", "HOSTED-STATUS-GUARD")
+                    .attr("type", "text")
+                    .attr("t", wacore::time::now_secs().to_string())
+                    .children([NodeBuilder::new("enc")
+                        .attr("type", "msg")
+                        .attr("v", "2")
+                        .bytes(vec![0])
+                        .build()])
+                    .build(),
+            );
+            assert!(
+                client.classify_incoming_message(&node).await.is_none(),
+                "Web rejects a hosted status participant before processing"
+            );
+            crate::test_utils::wait_for_outbound_tasks(&client).await;
+            let sent = transport.sent();
+            assert_eq!(sent.len(), 1);
+            let bytes = decode_frame(0, &sent[0]).unwrap();
+            let response = wacore_binary::marshal::unmarshal_packed_ref(&bytes).unwrap();
+            assert_eq!(
+                response.attrs().optional_string("error").as_deref(),
+                Some("493")
+            );
+            assert!(!client.ab_props().is_seeded());
+            let sender: Jid = sender.parse().unwrap();
+            assert!(
+                client
+                    .signal_adapter()
+                    .session_store
+                    .load_session(&sender.to_protocol_address())
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn hosted_group_status_context_uses_ordinary_session_without_props() {
+    for sender in ["15550000032:99@hosted", "100000000000032:99@hosted.lid"] {
+        let (client, _) = capturing_client("hosted_status_context").await;
+        let (handler, events) = wacore::types::events::ChannelEventHandler::new();
+        client.core.event_bus.subscribe_handler(handler).detach();
+        let mut peer = AlicePeer::new(sender).await;
+        crate::test_utils::seed_adv_primary(&client, &peer.jid).await;
+        let (bundle, receiver) = bobs_prekey_bundle(&client).await;
+        let receiver = receiver.to_protocol_address();
+        peer.install_bob_session(&receiver, &bundle).await;
+        let mut proto = wa::Message::default();
+        proto.conversation = Some("synthetic hosted status context".into());
+        let ciphertext = peer
+            .encrypt(&receiver, &MessageUtils::encode_and_pad(&proto))
+            .await;
+        let payload = enc_payload_from_ciphertext(&ciphertext);
+        client
+            .clone()
+            .process_node(node_to_arc(
+                NodeBuilder::new("message")
+                    .attr("from", peer.jid.clone())
+                    .attr("id", "HOSTED-STATUS-CONTEXT")
+                    .attr("type", "text")
+                    .attr("t", wacore::time::now_secs().to_string())
+                    .children([
+                        NodeBuilder::new("enc")
+                            .attr("type", payload.enc_type.as_wire_str())
+                            .attr("v", "2")
+                            .bytes(payload.ciphertext.to_vec())
+                            .build(),
+                        NodeBuilder::new("device-identity")
+                            .bytes(peer.adv_certificate())
+                            .build(),
+                        NodeBuilder::new("meta")
+                            .attr("is_group_status", "true")
+                            .attr("session_scope", "status")
+                            .build(),
+                    ])
+                    .build(),
+            ))
+            .await;
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let event = events.recv().await.unwrap();
+                if let Some(message) = event
+                    .messages()
+                    .find(|m| m.info.id == "HOSTED-STATUS-CONTEXT")
+                {
+                    assert_eq!(
+                        message.message.conversation.as_deref(),
+                        Some("synthetic hosted status context")
+                    );
+                    assert!(message.info.meta().is_group_status);
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("hosted context has no props-dependent namespace decision");
+        assert!(!client.ab_props().is_seeded());
+        assert!(
+            client
+                .signal_adapter()
+                .session_store
+                .load_session(&peer.jid.to_protocol_address())
+                .await
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            wacore::types::jid::status_session_address(&peer.jid.to_protocol_address()).is_none()
+        );
+    }
+}
+
+#[tokio::test]
+async fn scoped_status_ratchet_survives_pn_to_lid_discovery() {
+    use wacore::iq::abprops::web::STATUS_INFRA_1_1_SESSION_SPLIT;
+    use wacore::types::LearningSource;
+    let (client, transport) = capturing_client("status_lid_discovery").await;
+    client
+        .ab_props()
+        .apply_props(
+            false,
+            [(STATUS_INFRA_1_1_SESSION_SPLIT.code, "3".into())].into_iter(),
+        )
+        .await;
+    let (handler, events) = wacore::types::events::ChannelEventHandler::new();
+    client.core.event_bus.subscribe_handler(handler).detach();
+    let mut peer = AlicePeer::new("15550000028@s.whatsapp.net").await;
+    let lid: Jid = "100000000000028@lid".parse().unwrap();
+    let pn = peer.jid.clone();
+    let pn_address = pn.to_protocol_address();
+    let lid_address = lid.to_protocol_address();
+    let pn_scoped = wacore::types::jid::status_session_address(&pn_address).unwrap();
+    let lid_scoped = wacore::types::jid::status_session_address(&lid_address).unwrap();
+    let (bundle, receiver) = bobs_prekey_bundle(&client).await;
+    let receiver =
+        wacore::types::jid::status_session_address(&receiver.to_protocol_address()).unwrap();
+    peer.install_bob_session(&receiver, &bundle).await;
+    for (index, id) in ["STATUS-BEFORE-MAPPING", "STATUS-AFTER-MAPPING"]
+        .into_iter()
+        .enumerate()
+    {
+        if index == 1 {
+            client
+                .add_lid_pn_mapping(&lid.user, &pn.user, LearningSource::PeerPnMessage)
+                .await
+                .unwrap();
+            assert!(
+                client
+                    .signal_adapter()
+                    .session_store
+                    .load_session(&lid_scoped)
+                    .await
+                    .unwrap()
+                    .is_some(),
+                "mapping publication must migrate the scoped ratchet"
+            );
+            assert!(
+                client
+                    .signal_adapter()
+                    .session_store
+                    .load_session(&pn_scoped)
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+            peer.sessions
+                .0
+                .get_mut(&receiver)
+                .unwrap()
+                .session_state_mut()
+                .unwrap()
+                .clear_unacknowledged_pre_key_message();
+        }
+        let mut proto = wa::Message::default();
+        proto.conversation = Some(id.into());
+        let encrypted = peer
+            .encrypt(&receiver, &MessageUtils::encode_and_pad(&proto))
+            .await;
+        let payload = enc_payload_from_ciphertext(&encrypted);
+        client
+            .clone()
+            .process_node(node_to_arc(
+                NodeBuilder::new("status")
+                    .attr("from", Jid::status_broadcast())
+                    .attr(
+                        "participant",
+                        if index == 0 { pn.clone() } else { lid.clone() },
+                    )
+                    .attr("id", id)
+                    .attr("type", "text")
+                    .attr("t", wacore::time::now_secs().to_string())
+                    .children([NodeBuilder::new("enc")
+                        .attr("type", payload.enc_type.as_wire_str())
+                        .attr("v", "2")
+                        .bytes(payload.ciphertext.to_vec())
+                        .build()])
+                    .build(),
+            ))
+            .await;
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let event = events.recv().await.unwrap();
+                if let Some(message) = event.messages().find(|message| message.info.id == id) {
+                    assert_eq!(message.message.conversation.as_deref(), Some(id));
+                    assert!(message.info.is_status_stanza);
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("scoped ciphertext must reach the application before and after discovery");
+        assert_exactly_one_confirmation(&transport, id).await;
+    }
+    let adapter = client.signal_adapter();
+    assert!(
+        adapter
+            .identity_store
+            .get_identity(&pn_scoped)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        adapter
+            .identity_store
+            .get_identity(&lid_scoped)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    for ordinary in [&pn_address, &lid_address] {
+        assert!(
+            adapter
+                .session_store
+                .load_session(ordinary)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            adapter
+                .identity_store
+                .get_identity(ordinary)
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+}
+
+#[tokio::test]
+async fn status_session_pkmsg_decrypt_uses_only_selected_namespace() {
+    use wacore::iq::abprops::web::STATUS_INFRA_1_1_SESSION_SPLIT;
+    for companion in [false, true] {
+        for (from, state, scope, split) in [
+            ("status@broadcast", 1, Some("status"), true),
+            ("status@broadcast", 0, Some("status"), false),
+            ("status@broadcast", 1, None, false),
+            ("status@broadcast", 3, None, true),
+            ("120363000000000001@g.us", 1, Some("status"), true),
+            ("120363000000000001@g.us", 3, None, false),
+            ("15550000002@s.whatsapp.net", 3, Some("status"), false),
+        ] {
+            let (client, transport) = capturing_client("status_session_crypto").await;
+            let recorder = Arc::new(EventRecorder::default());
+            client
+                .core
+                .event_bus
+                .subscribe_handler(recorder.clone())
+                .detach();
+            client
+                .ab_props()
+                .apply_props(
+                    false,
+                    [(
+                        STATUS_INFRA_1_1_SESSION_SPLIT.code,
+                        state.to_string().into(),
+                    )]
+                    .into_iter(),
+                )
+                .await;
+            let mut peer = AlicePeer::new(if companion {
+                "15550000002:2@s.whatsapp.net"
+            } else {
+                "15550000002@s.whatsapp.net"
+            })
+            .await;
+            if companion {
+                crate::test_utils::seed_adv_primary(&client, &peer.jid).await;
+            }
+            let from_jid = if from == "15550000002@s.whatsapp.net" {
+                peer.jid.clone()
+            } else {
+                from.parse().unwrap()
+            };
+            let (bundle, receiver) = bobs_prekey_bundle(&client).await;
+            let ordinary_receiver = receiver.to_protocol_address();
+            let receiver_address = if split {
+                ProtocolAddress::new(
+                    &format!("{}_status", ordinary_receiver.name()),
+                    ordinary_receiver.device_id(),
+                )
+            } else {
+                ordinary_receiver
+            };
+            peer.install_bob_session(&receiver_address, &bundle).await;
+            let is_reaction = from.ends_with("@g.us") && scope == Some("status");
+            for (index, id) in ["STATUS-SESSION-PREKEY", "STATUS-SESSION-MESSAGE"]
+                .into_iter()
+                .enumerate()
+            {
+                if id == "STATUS-SESSION-MESSAGE" && !companion {
+                    peer.sessions
+                        .0
+                        .get_mut(&receiver_address)
+                        .unwrap()
+                        .session_state_mut()
+                        .unwrap()
+                        .clear_unacknowledged_pre_key_message();
+                }
+                let mut proto = wa::Message::default();
+                if is_reaction {
+                    let mut key = wa::MessageKey::default();
+                    key.remote_jid = Some(from.into());
+                    key.id = Some("SYNTHETIC-STATUS-POST".into());
+                    key.participant = Some(peer.jid.to_non_ad().to_string());
+                    key.from_me = Some(false);
+                    let mut reaction = wa::message::ReactionMessage::default();
+                    reaction.key = waproto::protobuf::MessageField::some(key);
+                    reaction.text = Some("\u{1f44d}".into());
+                    proto.reaction_message = waproto::protobuf::MessageField::some(reaction);
+                } else {
+                    proto.conversation = Some("synthetic status session".into());
+                }
+                let ciphertext = peer
+                    .encrypt(&receiver_address, &MessageUtils::encode_and_pad(&proto))
+                    .await;
+                let enc = enc_payload_from_ciphertext(&ciphertext);
+                let mut children = vec![
+                    NodeBuilder::new("enc")
+                        .attr("type", enc.enc_type.as_wire_str())
+                        .attr("v", "2")
+                        .bytes(enc.ciphertext.to_vec())
+                        .build(),
+                ];
+                if companion && index == 0 {
+                    children.push(
+                        NodeBuilder::new("device-identity")
+                            .bytes(peer.adv_certificate())
+                            .build(),
+                    );
+                }
+                if let Some(scope) = scope {
+                    let mut meta = NodeBuilder::new("meta").attr("session_scope", scope);
+                    if is_reaction {
+                        meta = meta.attr("target_id", "SYNTHETIC-STATUS-POST");
+                    }
+                    children.push(meta.build());
+                }
+                let parked_session = if companion && split && index == 0 {
+                    let selected =
+                        wacore::types::jid::status_session_address(&peer.jid.to_protocol_address())
+                            .unwrap();
+                    Some(
+                        client
+                            .session_lock_for(selected.as_str())
+                            .await
+                            .lock_arc()
+                            .await,
+                    )
+                } else {
+                    None
+                };
+                client
+                    .clone()
+                    .process_node(node_to_arc(
+                        NodeBuilder::new("status")
+                            .attr("from", from_jid.clone())
+                            .attr("participant", peer.jid.clone())
+                            .attr("id", id)
+                            .attr("type", if is_reaction { "reaction" } else { "text" })
+                            .attr("t", wacore::time::now_secs().to_string())
+                            .children(children)
+                            .build(),
+                    ))
+                    .await;
+                if parked_session.is_some() {
+                    let primary = client
+                        .session_lock_for(peer.jid.with_device(0).to_protocol_address().as_str())
+                        .await;
+                    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                        while primary.try_lock().is_some() { tokio::task::yield_now().await; }
+                    }).await.expect("preflight must acquire its account fence before waiting for the scoped device");
+                    client
+                        .ab_props()
+                        .apply_props(
+                            false,
+                            [(STATUS_INFRA_1_1_SESSION_SPLIT.code, "0".into())].into_iter(),
+                        )
+                        .await;
+                }
+                drop(parked_session);
+                tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                    loop {
+                        let count = recorder
+                            .events
+                            .lock()
+                            .unwrap()
+                            .iter()
+                            .filter(|event| matches!(&***event, Event::Messages(_)))
+                            .count();
+                        if count == index + 1 {
+                            break;
+                        }
+                        tokio::task::yield_now().await;
+                    }
+                })
+                .await
+                .expect("dispatcher must deliver the decrypted status");
+                client
+                    .ab_props()
+                    .apply_props(
+                        false,
+                        [(
+                            STATUS_INFRA_1_1_SESSION_SPLIT.code,
+                            state.to_string().into(),
+                        )]
+                        .into_iter(),
+                    )
+                    .await;
+                assert_exactly_one_confirmation(&transport, id).await;
+            }
+            let ordinary = peer.jid.to_protocol_address();
+            assert_eq!(
+                recorder
+                    .events
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .filter(|event| matches!(&***event, Event::Messages(_)))
+                    .count(),
+                2,
+                "both pkmsg and msg must authenticate and deliver through the selected session"
+            );
+            let scoped =
+                ProtocolAddress::new(&format!("{}_status", ordinary.name()), ordinary.device_id());
+            let backend = client
+                .persistence_manager
+                .get_device_snapshot()
+                .backend
+                .clone();
+            assert_eq!(
+                client
+                    .signal_cache
+                    .get_session(&ordinary, &*backend)
+                    .await
+                    .unwrap()
+                    .is_some(),
+                !split
+            );
+            assert_eq!(
+                client
+                    .signal_cache
+                    .get_session(&scoped, &*backend)
+                    .await
+                    .unwrap()
+                    .is_some(),
+                split
+            );
+        }
+    }
+}
+
 impl AlicePeer {
     async fn new(jid_str: &str) -> Self {
         let mut rng = rand::make_rng::<rand::rngs::StdRng>();
@@ -656,6 +3445,39 @@ impl AlicePeer {
             sessions: MemSessionStore::default(),
             sender_keys: MemSenderKeyStore::default(),
         }
+    }
+
+    fn adv_certificate(&self) -> Vec<u8> {
+        use waproto::protobuf::Message;
+        let device = KeyPair::new(
+            *self.identity.kp.identity_key().public_key(),
+            self.identity.kp.private_key().clone(),
+        );
+        let mut hosted_details = wa::ADVDeviceIdentity::default();
+        hosted_details.key_index = Some(1);
+        hosted_details.device_type = Some(wa::ADVEncryptionType::HOSTED);
+        let hosted_details = hosted_details.encode_to_vec();
+        wacore::adv::test_util::signed_identity(
+            crate::test_utils::adv_test_account(),
+            &device,
+            if self.jid.is_hosted() {
+                &hosted_details
+            } else {
+                b"\x18\x01"
+            },
+            if self.jid.is_hosted() {
+                &[6, 5]
+            } else {
+                &[6, 0]
+            },
+            Some(if self.jid.is_hosted() {
+                &[6, 6]
+            } else {
+                &[6, 1]
+            }),
+            true,
+        )
+        .encode_to_vec()
     }
 
     async fn install_bob_session(&mut self, bob_addr: &ProtocolAddress, bundle: &PreKeyBundle) {
@@ -681,9 +3503,10 @@ impl AlicePeer {
     async fn encrypt_text(&mut self, bob_addr: &ProtocolAddress, text: &str) -> CiphertextMessage {
         use wacore::messages::MessageUtils;
 
-        let plaintext = MessageUtils::encode_and_pad(&wa::Message {
-            conversation: Some(text.to_string()),
-            ..Default::default()
+        let plaintext = MessageUtils::encode_and_pad(&{
+            let mut proto = wa::Message::default();
+            proto.conversation = Some(text.to_string());
+            proto
         });
         self.encrypt(bob_addr, &plaintext).await
     }
@@ -715,9 +3538,11 @@ impl AlicePeer {
         )
         .await
         .expect("create sender key distribution");
-        wa::message::SenderKeyDistributionMessage {
-            group_id: Some(group_jid.to_string()),
-            axolotl_sender_key_distribution_message: Some(skdm.serialized().to_vec()),
+        {
+            let mut proto = wa::message::SenderKeyDistributionMessage::default();
+            proto.group_id = Some(group_jid.to_string());
+            proto.axolotl_sender_key_distribution_message = Some(skdm.serialized().to_vec());
+            proto
         }
     }
 
@@ -863,6 +3688,166 @@ async fn submit_and_check_session(
 }
 
 #[tokio::test]
+async fn identity_replacement_logs_keep_private_addresses_and_useful_context() {
+    use crate::test_utils::log_capture;
+    if log_capture::delegated_to_child(
+        "message::tests::identity_replacement_logs_keep_private_addresses_and_useful_context",
+    ) {
+        return;
+    }
+    let client = crate::test_utils::create_test_client_with_name("identity_log_privacy").await;
+    let (bundle, bob_jid) = bobs_prekey_bundle(&client).await;
+    let bob_address = bob_jid.to_protocol_address();
+    let mut original = AlicePeer::new("19990000041@s.whatsapp.net").await;
+    original.install_bob_session(&bob_address, &bundle).await;
+    let first = original
+        .encrypt_text(&bob_address, "synthetic-initial-content")
+        .await;
+    assert!(
+        submit_and_check_session(&client, &original.jid, &first)
+            .await
+            .0
+    );
+    client
+        .flush_signal_cache()
+        .await
+        .expect("persist initial identity");
+
+    let (bundle, _) = bobs_prekey_bundle(&client).await;
+    let mut replacement = AlicePeer::new("19990000041@s.whatsapp.net").await;
+    replacement.install_bob_session(&bob_address, &bundle).await;
+    let encrypted = replacement
+        .encrypt_text(&bob_address, "synthetic-replacement-content")
+        .await;
+    let capture = log_capture::session();
+    assert!(
+        submit_and_check_session(&client, &replacement.jid, &encrypted)
+            .await
+            .0,
+        "real pre-key decryption must accept the new identity, like WhatsApp Web"
+    );
+    // The SDK's trust adapter always returns true. Exercise the actual
+    // ReplacedExisting reaction, not a synthetic strict-trust branch.
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        loop {
+            if capture
+                .records_for("whatsapp_rust::handlers::notification::device")
+                .iter()
+                .any(|(_, text)| text.contains("Local identity change detected"))
+            {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("real identity-change reaction must run");
+    let mut records = capture.records_for("whatsapp_rust::message::receive");
+    records.extend(capture.records_for("whatsapp_rust::handlers::notification::device"));
+    assert!(
+        records
+            .iter()
+            .any(|(_, text)| text.contains("Local identity change detected"))
+    );
+    for (_, text) in records {
+        if !cfg!(feature = "tracing-pii") {
+            assert!(!text.contains("19990000041"), "raw peer address in {text}");
+        }
+        assert!(!text.contains("synthetic-replacement-content"));
+    }
+    crate::test_utils::wait_for_outbound_tasks(&client).await;
+}
+
+#[tokio::test]
+async fn group_decrypt_logs_keep_private_addresses_and_useful_context() {
+    use crate::test_utils::log_capture;
+    if log_capture::delegated_to_child(
+        "message::tests::group_decrypt_logs_keep_private_addresses_and_useful_context",
+    ) {
+        return;
+    }
+    let (client, _) = capturing_client("group_log_privacy").await;
+    let mut alice = AlicePeer::new("19990000043@s.whatsapp.net").await;
+    let group: Jid = "19990000042-1700000000@g.us".parse().expect("legacy group");
+    let skdm = alice.create_group_skdm(&group).await;
+    let distribution = wacore::libsignal::protocol::SenderKeyDistributionMessage::try_from(
+        skdm.axolotl_sender_key_distribution_message
+            .as_deref()
+            .expect("distribution bytes"),
+    )
+    .expect("real distribution");
+    let name = make_sender_key_name(&group, &alice.jid.to_protocol_address());
+    let mut adapter = client.signal_adapter();
+    wacore::libsignal::protocol::process_sender_key_distribution_message(
+        &name,
+        &distribution,
+        &mut adapter.sender_key_store,
+    )
+    .await
+    .expect("install sender key");
+    let capture = log_capture::session();
+    for (i, mode) in [DecryptFailMode::Show, DecryptFailMode::Hide]
+        .into_iter()
+        .enumerate()
+    {
+        let mut ciphertext = alice
+            .encrypt_group_message(&group, b"synthetic-group-content")
+            .await;
+        *ciphertext.last_mut().expect("signature byte") ^= 1;
+        let info = group_message_info(
+            &format!("synthetic-group-id-{i}"),
+            &group,
+            &alice.jid,
+            false,
+        );
+        client
+            .clone()
+            .process_classified_message(
+                ClassifiedMessage {
+                    info,
+                    sender_encryption_jid: alice.jid.clone(),
+                    session_payloads: vec![],
+                    group_payloads: vec![skmsg_payload_from_bytes(ciphertext)],
+                    bot_payloads: vec![],
+                    had_custom_handler: false,
+                    device_identity: None,
+                    max_sender_retry_count: 0,
+                    decrypt_fail_mode: mode,
+                    ack_recipient: None,
+                },
+                client.connection_generation.load(Ordering::Acquire),
+            )
+            .await;
+    }
+    crate::test_utils::wait_for_outbound_tasks(&client).await;
+    let records = capture.records_for("whatsapp_rust::message::receive");
+    for level in [log::Level::Warn, log::Level::Debug] {
+        assert!(
+            records
+                .iter()
+                .any(|(actual, text)| *actual == level
+                    && text.contains("Group batch decrypt failed")),
+            "missing decrypt failure at {level}"
+        );
+    }
+    assert!(
+        records
+            .iter()
+            .any(|(_, text)| text.contains("invalid signature"))
+    );
+    for (_, text) in records {
+        if !cfg!(feature = "tracing-pii") {
+            for marker in ["19990000042", "19990000043"] {
+                assert!(!text.contains(marker), "raw address in {text}");
+            }
+        }
+        for marker in ["synthetic-group-content", "synthetic-group-id-"] {
+            assert!(!text.contains(marker), "payload or opaque id in {text}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn test_badmac_migrates_pn_session_when_lid_shadow_exists() {
     use crate::lid_pn_cache::{LearningSource, LidPnEntry};
 
@@ -928,6 +3913,86 @@ async fn test_badmac_migrates_pn_session_when_lid_shadow_exists() {
         .await
         .expect("has_session");
     assert!(!pn_after, "PN session should be consumed by migration");
+}
+
+/// A regular companion message can discover its primary trust only when
+/// migration moves the existing PN account into the cold LID namespace.
+#[tokio::test]
+async fn companion_migration_keeps_cold_alias_primary_bootstrap_decryptable() {
+    use crate::lid_pn_cache::{LearningSource, LidPnEntry};
+    let client =
+        crate::test_utils::create_test_client_with_name("companion_cold_lid_primary").await;
+    let phone = Jid::pn_device("12025550130", 7);
+    let lid = Jid::lid_device("100000000000130", 7);
+    client
+        .lid_pn_cache
+        .add(&LidPnEntry::new(
+            lid.user.to_string(),
+            phone.user.to_string(),
+            LearningSource::PeerLidMessage,
+        ))
+        .await;
+    crate::test_utils::seed_adv_primary(&client, &phone).await;
+    let (bundle, bob) = bobs_prekey_bundle(&client).await;
+    let address = bob.to_protocol_address();
+    let mut alice = AlicePeer::new(&phone.to_string()).await;
+    alice.install_bob_session(&address, &bundle).await;
+    let prekey = alice.encrypt_text(&address, "establish under PN").await;
+    assert!(submit_and_check_session(&client, &phone, &prekey).await.0);
+    if let Some(record) = alice.sessions.0.get_mut(&address)
+        && let Some(state) = record.session_state_mut()
+    {
+        state.clear_unacknowledged_pre_key_message();
+    }
+    assert!(
+        client
+            .cached_adv_account_identity(&lid)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let regular = alice
+        .encrypt_text(&address, "migrate with account fence")
+        .await;
+    let CiphertextMessage::SignalMessage(message) = regular else {
+        panic!("regular Signal message expected")
+    };
+    let node = NodeBuilder::new("enc")
+        .attr("type", "msg")
+        .bytes(message.serialized().to_vec())
+        .build();
+    let payloads = vec![EncPayload::from_node_ref(&node.as_node_ref(), 0).unwrap()];
+    let info = Arc::new(MessageInfo {
+        id: "COLD_ALIAS_ACCOUNT_FENCE".into(),
+        source: crate::types::message::MessageSource {
+            chat: lid.to_non_ad(),
+            sender: lid.clone(),
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    let outcome = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        client
+            .clone()
+            .process_session_enc_batch_account_fenced(payloads, &info, &lid),
+    )
+    .await
+    .unwrap();
+    assert!(
+        outcome.decrypted,
+        "cold primary migration must not be treated as rotation"
+    );
+    assert!(!outcome.undecryptable);
+    assert_eq!(
+        client.cached_adv_account_identity(&lid).await.unwrap(),
+        Some(
+            *crate::test_utils::adv_test_account()
+                .public_key
+                .public_key_bytes()
+        )
+    );
+    client.signal_shutdown_sync();
 }
 
 #[tokio::test]
@@ -1336,7 +4401,7 @@ async fn test_handle_incoming_message_skips_skmsg_after_msg_failure() {
     use wacore::libsignal::protocol::{IdentityKeyPair, KeyPair, SignalMessage};
 
     let backend = Arc::new(
-        SqliteStore::new("file:memdb_skip_skmsg_test?mode=memory&cache=shared")
+        SqliteStore::open("file:memdb_skip_skmsg_test?mode=memory&cache=shared")
             .await
             .expect("Failed to create test backend"),
     );
@@ -1345,14 +4410,15 @@ async fn test_handle_incoming_message_skips_skmsg_after_msg_failure() {
             .await
             .expect("test backend should initialize"),
     );
-    let (client, _sync_rx) = Client::new(
-        Arc::new(crate::runtime_impl::TokioRuntime),
-        pm,
-        mock_transport(),
-        mock_http_client(),
-        None,
-    )
-    .await;
+    let (client, _sync_rx) = Client::builder()
+        .with_runtime_arc(Arc::new(crate::runtime_impl::TokioRuntime))
+        .with_persistence_manager(pm)
+        .with_transport_factory_arc(mock_transport())
+        .with_http_client_arc(mock_http_client())
+        .build()
+        .await
+        .expect("test client should build")
+        .into_parts();
 
     let sender_jid: Jid = "1234567890@s.whatsapp.net"
         .parse()
@@ -1425,7 +4491,7 @@ async fn test_self_sent_lid_group_message_sender_key_mismatch() {
     };
 
     let backend = Arc::new(
-        SqliteStore::new("file:memdb_sender_key_test?mode=memory&cache=shared")
+        SqliteStore::open("file:memdb_sender_key_test?mode=memory&cache=shared")
             .await
             .expect("Failed to create test backend"),
     );
@@ -1434,14 +4500,15 @@ async fn test_self_sent_lid_group_message_sender_key_mismatch() {
             .await
             .expect("test backend should initialize"),
     );
-    let (_client, _sync_rx) = Client::new(
-        Arc::new(crate::runtime_impl::TokioRuntime),
-        pm.clone(),
-        mock_transport(),
-        mock_http_client(),
-        None,
-    )
-    .await;
+    let (_client, _sync_rx) = Client::builder()
+        .with_runtime_arc(Arc::new(crate::runtime_impl::TokioRuntime))
+        .with_persistence_manager(pm.clone())
+        .with_transport_factory_arc(mock_transport())
+        .with_http_client_arc(mock_http_client())
+        .build()
+        .await
+        .expect("test client should build")
+        .into_parts();
 
     let own_lid: Jid = "100000000000001.1:75@lid"
         .parse()
@@ -1464,33 +4531,31 @@ async fn test_self_sent_lid_group_message_sender_key_mismatch() {
         lid_protocol_address.to_string()
     );
 
-    let device_arc = pm.get_device_arc().await;
-    let skdm = {
-        let mut device_guard = device_arc.write().await;
-        create_sender_key_distribution_message(
-            &lid_sender_key_name,
-            &mut *device_guard,
-            &mut rand::make_rng::<rand::rngs::StdRng>(),
-        )
-        .await
-        .expect("Failed to create SKDM")
-    };
-
-    {
-        let mut device_guard = device_arc.write().await;
-        process_sender_key_distribution_message(&lid_sender_key_name, &skdm, &mut *device_guard)
+    let name = lid_sender_key_name.clone();
+    pm.modify_device_async(move |device| {
+        Box::pin(async move {
+            let skdm = create_sender_key_distribution_message(
+                &name,
+                device,
+                &mut rand::make_rng::<rand::rngs::StdRng>(),
+            )
             .await
-            .expect("Failed to process SKDM with LID address");
-    }
+            .expect("Failed to create SKDM");
+            process_sender_key_distribution_message(&name, &skdm, device)
+                .await
+                .expect("Failed to process SKDM with LID address");
+        })
+    })
+    .await;
 
     // Try to retrieve using PHONE NUMBER address (THE BUG)
     let phone_protocol_address = own_phone.to_protocol_address();
     let phone_sender_key_name = make_sender_key_name(&group_jid, &phone_protocol_address);
 
-    let phone_lookup_result = {
-        let device_guard = device_arc.read().await;
-        device_guard.load_sender_key(&phone_sender_key_name).await
-    };
+    let phone_lookup_result = pm
+        .get_device_snapshot()
+        .load_sender_key(&phone_sender_key_name)
+        .await;
 
     assert!(
         phone_lookup_result
@@ -1500,10 +4565,10 @@ async fn test_self_sent_lid_group_message_sender_key_mismatch() {
     );
 
     // Try to retrieve using LID address (THE FIX)
-    let lid_lookup_result = {
-        let device_guard = device_arc.read().await;
-        device_guard.load_sender_key(&lid_sender_key_name).await
-    };
+    let lid_lookup_result = pm
+        .get_device_snapshot()
+        .load_sender_key(&lid_sender_key_name)
+        .await;
 
     assert!(
         lid_lookup_result
@@ -1527,7 +4592,7 @@ async fn test_multiple_lid_participants_sender_key_isolation() {
     };
 
     let backend = Arc::new(
-        SqliteStore::new("file:memdb_multi_lid_test?mode=memory&cache=shared")
+        SqliteStore::open("file:memdb_multi_lid_test?mode=memory&cache=shared")
             .await
             .expect("Failed to create test backend"),
     );
@@ -1537,14 +4602,15 @@ async fn test_multiple_lid_participants_sender_key_isolation() {
             .expect("test backend should initialize"),
     );
     let transport_factory = Arc::new(crate::transport::mock::MockTransportFactory::new());
-    let (_client, _sync_rx) = Client::new(
-        Arc::new(crate::runtime_impl::TokioRuntime),
-        pm.clone(),
-        transport_factory,
-        mock_http_client(),
-        None,
-    )
-    .await;
+    let (_client, _sync_rx) = Client::builder()
+        .with_runtime_arc(Arc::new(crate::runtime_impl::TokioRuntime))
+        .with_persistence_manager(pm.clone())
+        .with_transport_factory_arc(transport_factory)
+        .with_http_client_arc(mock_http_client())
+        .build()
+        .await
+        .expect("test client should build")
+        .into_parts();
 
     let group_jid: Jid = "120363021033254949@g.us"
         .parse()
@@ -1557,29 +4623,27 @@ async fn test_multiple_lid_participants_sender_key_isolation() {
         ("111222333444555.3:10@lid", "559876543210:10@s.whatsapp.net"),
     ];
 
-    let device_arc = pm.get_device_arc().await;
-
     // Create and store sender keys for each participant under their LID address
     for (lid_str, _phone_str) in &participants {
         let lid_jid: Jid = lid_str.parse().expect("test JID should be valid");
         let lid_protocol_address = lid_jid.to_protocol_address();
         let lid_sender_key_name = make_sender_key_name(&group_jid, &lid_protocol_address);
 
-        let skdm = {
-            let mut device_guard = device_arc.write().await;
-            create_sender_key_distribution_message(
-                &lid_sender_key_name,
-                &mut *device_guard,
-                &mut rand::make_rng::<rand::rngs::StdRng>(),
-            )
-            .await
-            .expect("Failed to create SKDM")
-        };
-
-        let mut device_guard = device_arc.write().await;
-        process_sender_key_distribution_message(&lid_sender_key_name, &skdm, &mut *device_guard)
-            .await
-            .expect("Failed to process SKDM");
+        pm.modify_device_async(move |device| {
+            Box::pin(async move {
+                let skdm = create_sender_key_distribution_message(
+                    &lid_sender_key_name,
+                    device,
+                    &mut rand::make_rng::<rand::rngs::StdRng>(),
+                )
+                .await
+                .expect("Failed to create SKDM");
+                process_sender_key_distribution_message(&lid_sender_key_name, &skdm, device)
+                    .await
+                    .expect("Failed to process SKDM");
+            })
+        })
+        .await;
     }
 
     // Verify each participant's sender key can be retrieved using their LID address
@@ -1594,10 +4658,10 @@ async fn test_multiple_lid_participants_sender_key_isolation() {
         let phone_sender_key_name = make_sender_key_name(&group_jid, &phone_protocol_address);
 
         // Should find with LID address
-        let lid_lookup = {
-            let device_guard = device_arc.read().await;
-            device_guard.load_sender_key(&lid_sender_key_name).await
-        };
+        let lid_lookup = pm
+            .get_device_snapshot()
+            .load_sender_key(&lid_sender_key_name)
+            .await;
         assert!(
             lid_lookup.expect("lookup should not error").is_some(),
             "Sender key for {} should be found with LID address",
@@ -1605,10 +4669,10 @@ async fn test_multiple_lid_participants_sender_key_isolation() {
         );
 
         // Should NOT find with phone number address (the bug)
-        let phone_lookup = {
-            let device_guard = device_arc.read().await;
-            device_guard.load_sender_key(&phone_sender_key_name).await
-        };
+        let phone_lookup = pm
+            .get_device_snapshot()
+            .load_sender_key(&phone_sender_key_name)
+            .await;
         assert!(
             phone_lookup.expect("lookup should not error").is_none(),
             "Sender key for {} should NOT be found with phone number address",
@@ -1733,7 +4797,7 @@ async fn test_parse_message_info_sender_alt_extraction() {
     use wacore_binary::builder::NodeBuilder;
 
     let backend = Arc::new(
-        SqliteStore::new("file:memdb_sender_alt_test?mode=memory&cache=shared")
+        SqliteStore::open("file:memdb_sender_alt_test?mode=memory&cache=shared")
             .await
             .expect("Failed to create test backend"),
     );
@@ -1758,14 +4822,15 @@ async fn test_parse_message_info_sender_alt_extraction() {
     })
     .await;
 
-    let (client, _sync_rx) = Client::new(
-        Arc::new(crate::runtime_impl::TokioRuntime),
-        pm,
-        mock_transport(),
-        mock_http_client(),
-        None,
-    )
-    .await;
+    let (client, _sync_rx) = Client::builder()
+        .with_runtime_arc(Arc::new(crate::runtime_impl::TokioRuntime))
+        .with_persistence_manager(pm)
+        .with_transport_factory_arc(mock_transport())
+        .with_http_client_arc(mock_http_client())
+        .build()
+        .await
+        .expect("test client should build")
+        .into_parts();
 
     // Test case 1: LID group message with participant_pn
     let lid_group_node = NodeBuilder::new("message")
@@ -1831,7 +4896,7 @@ async fn test_parse_message_info_sender_alt_extraction() {
 #[test]
 fn test_lid_to_phone_mapping_for_device_queries() {
     use std::collections::HashMap;
-    use wacore::client::context::GroupInfo;
+    use wacore::client::context::GroupRoutingInfo;
     use wacore::types::message::AddressingMode;
     use wacore_binary::Jid;
 
@@ -1850,7 +4915,7 @@ fn test_lid_to_phone_mapping_for_device_queries() {
             .expect("test JID should be valid"),
     );
 
-    let mut group_info = GroupInfo::new(
+    let mut group_info = GroupRoutingInfo::new(
         vec![
             "100000000000001.1:75@lid"
                 .parse()
@@ -1899,7 +4964,7 @@ fn test_lid_to_phone_mapping_for_device_queries() {
 #[test]
 fn test_mixed_lid_and_phone_participants() {
     use std::collections::HashMap;
-    use wacore::client::context::GroupInfo;
+    use wacore::client::context::GroupRoutingInfo;
     use wacore::types::message::AddressingMode;
     use wacore_binary::Jid;
 
@@ -1911,7 +4976,7 @@ fn test_mixed_lid_and_phone_participants() {
             .expect("test JID should be valid"),
     );
 
-    let mut group_info = GroupInfo::new(
+    let mut group_info = GroupRoutingInfo::new(
         vec![
             "100000000000001.1:75@lid"
                 .parse()
@@ -1989,7 +5054,7 @@ async fn test_sender_key_always_uses_display_jid() {
     use wacore::libsignal::protocol::{SenderKeyStore, create_sender_key_distribution_message};
 
     let backend = Arc::new(
-        SqliteStore::new("file:memdb_display_jid_test?mode=memory&cache=shared")
+        SqliteStore::open("file:memdb_display_jid_test?mode=memory&cache=shared")
             .await
             .expect("Failed to create test backend"),
     );
@@ -1998,14 +5063,15 @@ async fn test_sender_key_always_uses_display_jid() {
             .await
             .expect("test backend should initialize"),
     );
-    let (_client, _sync_rx) = Client::new(
-        Arc::new(crate::runtime_impl::TokioRuntime),
-        pm.clone(),
-        mock_transport(),
-        mock_http_client(),
-        None,
-    )
-    .await;
+    let (_client, _sync_rx) = Client::builder()
+        .with_runtime_arc(Arc::new(crate::runtime_impl::TokioRuntime))
+        .with_persistence_manager(pm.clone())
+        .with_transport_factory_arc(mock_transport())
+        .with_http_client_arc(mock_http_client())
+        .build()
+        .await
+        .expect("test client should build")
+        .into_parts();
 
     let group_jid: Jid = "120363021033254949@g.us"
         .parse()
@@ -2021,23 +5087,25 @@ async fn test_sender_key_always_uses_display_jid() {
     let display_protocol_address = display_jid.to_protocol_address();
     let display_sender_key_name = make_sender_key_name(&group_jid, &display_protocol_address);
 
-    let device_arc = pm.get_device_arc().await;
-    {
-        let mut device_guard = device_arc.write().await;
-        create_sender_key_distribution_message(
-            &display_sender_key_name,
-            &mut *device_guard,
-            &mut rand::make_rng::<rand::rngs::StdRng>(),
-        )
-        .await
-        .expect("Failed to create SKDM");
-    }
+    let name = display_sender_key_name.clone();
+    pm.modify_device_async(move |device| {
+        Box::pin(async move {
+            create_sender_key_distribution_message(
+                &name,
+                device,
+                &mut rand::make_rng::<rand::rngs::StdRng>(),
+            )
+            .await
+            .expect("Failed to create SKDM");
+        })
+    })
+    .await;
 
     // Verify it's stored under display JID
-    let lookup_with_display = {
-        let device_guard = device_arc.read().await;
-        device_guard.load_sender_key(&display_sender_key_name).await
-    };
+    let lookup_with_display = pm
+        .get_device_snapshot()
+        .load_sender_key(&display_sender_key_name)
+        .await;
     assert!(
         lookup_with_display
             .expect("lookup should not error")
@@ -2049,12 +5117,10 @@ async fn test_sender_key_always_uses_display_jid() {
     let encryption_protocol_address = encryption_jid.to_protocol_address();
     let encryption_sender_key_name = make_sender_key_name(&group_jid, &encryption_protocol_address);
 
-    let lookup_with_encryption = {
-        let device_guard = device_arc.read().await;
-        device_guard
-            .load_sender_key(&encryption_sender_key_name)
-            .await
-    };
+    let lookup_with_encryption = pm
+        .get_device_snapshot()
+        .load_sender_key(&encryption_sender_key_name)
+        .await;
     assert!(
         lookup_with_encryption
             .expect("lookup should not error")
@@ -2083,7 +5149,7 @@ async fn test_second_message_with_only_skmsg_decrypts() {
     use wacore_binary::builder::NodeBuilder;
 
     let backend = Arc::new(
-        SqliteStore::new("file:memdb_second_msg_test?mode=memory&cache=shared")
+        SqliteStore::open("file:memdb_second_msg_test?mode=memory&cache=shared")
             .await
             .expect("Failed to create test backend"),
     );
@@ -2092,14 +5158,15 @@ async fn test_second_message_with_only_skmsg_decrypts() {
             .await
             .expect("test backend should initialize"),
     );
-    let (client, _sync_rx) = Client::new(
-        Arc::new(crate::runtime_impl::TokioRuntime),
-        pm.clone(),
-        mock_transport(),
-        mock_http_client(),
-        None,
-    )
-    .await;
+    let (client, _sync_rx) = Client::builder()
+        .with_runtime_arc(Arc::new(crate::runtime_impl::TokioRuntime))
+        .with_persistence_manager(pm.clone())
+        .with_transport_factory_arc(mock_transport())
+        .with_http_client_arc(mock_http_client())
+        .build()
+        .await
+        .expect("test client should build")
+        .into_parts();
 
     let sender_jid: Jid = "100000000000001.1:75@lid"
         .parse()
@@ -2112,35 +5179,39 @@ async fn test_second_message_with_only_skmsg_decrypts() {
     let sender_protocol_address = sender_jid.to_protocol_address();
     let sender_key_name = make_sender_key_name(&group_jid, &sender_protocol_address);
 
-    let device_arc = pm.get_device_arc().await;
-    {
-        let mut device_guard = device_arc.write().await;
-        let skdm = create_sender_key_distribution_message(
-            &sender_key_name,
-            &mut *device_guard,
-            &mut rand::make_rng::<rand::rngs::StdRng>(),
-        )
-        .await
-        .expect("Failed to create SKDM");
-
-        process_sender_key_distribution_message(&sender_key_name, &skdm, &mut *device_guard)
+    let name = sender_key_name.clone();
+    pm.modify_device_async(move |device| {
+        Box::pin(async move {
+            let skdm = create_sender_key_distribution_message(
+                &name,
+                device,
+                &mut rand::make_rng::<rand::rngs::StdRng>(),
+            )
             .await
-            .expect("Failed to process SKDM");
-    }
+            .expect("Failed to create SKDM");
+            process_sender_key_distribution_message(&name, &skdm, device)
+                .await
+                .expect("Failed to process SKDM");
+        })
+    })
+    .await;
 
     // Create message with ONLY skmsg (simulating second message after session established)
-    let skmsg_ciphertext = {
-        let mut device_guard = device_arc.write().await;
-        let sender_key_msg = group_encrypt(
-            &mut *device_guard,
-            &sender_key_name,
-            b"ping",
-            &mut rand::make_rng::<rand::rngs::StdRng>(),
-        )
-        .await
-        .expect("Failed to encrypt with sender key");
-        sender_key_msg.serialized().to_vec()
-    };
+    let skmsg_ciphertext = pm
+        .modify_device_async(move |device| {
+            Box::pin(async move {
+                let sender_key_msg = group_encrypt(
+                    device,
+                    &sender_key_name,
+                    b"ping",
+                    &mut rand::make_rng::<rand::rngs::StdRng>(),
+                )
+                .await
+                .expect("Failed to encrypt with sender key");
+                sender_key_msg.serialized().to_vec()
+            })
+        })
+        .await;
 
     let skmsg_node = NodeBuilder::new("enc")
         .attr("type", "skmsg")
@@ -2162,6 +5233,100 @@ async fn test_second_message_with_only_skmsg_decrypts() {
 
     // Should NOT skip skmsg - before the fix this would incorrectly skip
     client.clone().handle_incoming_message(message_node).await;
+}
+
+#[tokio::test]
+async fn migration_provider_failure_keeps_a_local_retry_reason_and_recovers() {
+    use crate::lid_pn_cache::{LearningSource, LidPnEntry};
+    use crate::test_utils::crypto::CountingCrypto;
+    use wacore::runtime::CryptoRuntime;
+
+    for opening in [
+        RetryReason::NoSession,
+        RetryReason::BadMac,
+        RetryReason::InvalidKeyId,
+    ] {
+        let provider = Arc::new(CountingCrypto::default());
+        let runtime = Arc::new(CryptoRuntime::new(
+            Arc::new(crate::TokioRuntime),
+            provider.clone(),
+        ));
+        let (client, _) = capturing_client_configured("migration_provider_retry", |builder| {
+            builder.with_runtime_arc(runtime)
+        })
+        .await;
+        let pn: Jid = "15550001009@s.whatsapp.net".parse().unwrap();
+        let lid: Jid = "100000000000009@lid".parse().unwrap();
+        client
+            .lid_pn_cache
+            .add(&LidPnEntry::new(
+                lid.user.to_string(),
+                pn.user.to_string(),
+                LearningSource::PeerLidMessage,
+            ))
+            .await;
+        let (bundle, bob) = bobs_prekey_bundle(&client).await;
+        let address = bob.to_protocol_address();
+        let mut alice = AlicePeer::new(&pn.to_string()).await;
+        alice.install_bob_session(&address, &bundle).await;
+        let first = alice.encrypt_text(&address, "establish PN session").await;
+        assert!(submit_and_check_session(&client, &pn, &first).await.0);
+        client.flush_signal_cache().await.unwrap();
+
+        if opening != RetryReason::InvalidKeyId {
+            alice
+                .sessions
+                .0
+                .get_mut(&address)
+                .unwrap()
+                .session_state_mut()
+                .unwrap()
+                .clear_unacknowledged_pre_key_message();
+        }
+        if opening == RetryReason::BadMac {
+            let mut shadow = alice.clone();
+            shadow.sessions = MemSessionStore::default();
+            let (bundle, _) = bobs_prekey_bundle(&client).await;
+            shadow.install_bob_session(&address, &bundle).await;
+            let first = shadow.encrypt_text(&address, "establish LID shadow").await;
+            assert!(submit_and_check_session(&client, &lid, &first).await.0);
+        }
+        let packet = alice.encrypt_text(&address, "recover the PN session").await;
+        let info = Arc::new(create_test_message_info(
+            &lid.to_string(),
+            "MIGRATION_PROVIDER",
+            &lid.to_string(),
+        ));
+        provider.fail_decrypt.store(true, Ordering::Relaxed);
+        let decrypts = provider.decrypts.load(Ordering::Relaxed);
+        let outcome = client
+            .clone()
+            .process_session_enc_batch(
+                vec![enc_payload_from_ciphertext(&packet)],
+                &info,
+                &lid,
+                DecryptFailMode::Show,
+            )
+            .await;
+        assert!(!outcome.decrypted);
+        assert_eq!(provider.decrypts.load(Ordering::Relaxed) - decrypts, 1);
+        await_retry_receipt(&client, &info, 1, RetryReason::UnknownError).await;
+        provider.fail_decrypt.store(false, Ordering::Relaxed);
+        let outcome = client
+            .clone()
+            .process_session_enc_batch(
+                vec![enc_payload_from_ciphertext(&packet)],
+                &info,
+                &lid,
+                DecryptFailMode::Show,
+            )
+            .await;
+        assert!(
+            outcome.decrypted,
+            "the same packet must recover without a new session"
+        );
+        client.signal_shutdown_sync();
+    }
 }
 
 /// Test case for UntrustedIdentity error handling and recovery
@@ -2186,7 +5351,7 @@ async fn test_untrusted_identity_error_is_caught_and_handled() {
 
     // Setup
     let backend = Arc::new(
-        SqliteStore::new("file:memdb_untrusted_identity_caught?mode=memory&cache=shared")
+        SqliteStore::open("file:memdb_untrusted_identity_caught?mode=memory&cache=shared")
             .await
             .expect("Failed to create test backend"),
     );
@@ -2195,14 +5360,15 @@ async fn test_untrusted_identity_error_is_caught_and_handled() {
             .await
             .expect("test backend should initialize"),
     );
-    let (client, _sync_rx) = Client::new(
-        Arc::new(crate::runtime_impl::TokioRuntime),
-        pm.clone(),
-        mock_transport(),
-        mock_http_client(),
-        None,
-    )
-    .await;
+    let (client, _sync_rx) = Client::builder()
+        .with_runtime_arc(Arc::new(crate::runtime_impl::TokioRuntime))
+        .with_persistence_manager(pm.clone())
+        .with_transport_factory_arc(mock_transport())
+        .with_http_client_arc(mock_http_client())
+        .build()
+        .await
+        .expect("test client should build")
+        .into_parts();
 
     let sender_jid: Jid = "559981212574@s.whatsapp.net"
         .parse()
@@ -2258,7 +5424,7 @@ async fn test_untrusted_identity_does_not_break_batch_processing() {
     use std::sync::Arc;
 
     let backend = Arc::new(
-        SqliteStore::new("file:memdb_untrusted_batch?mode=memory&cache=shared")
+        SqliteStore::open("file:memdb_untrusted_batch?mode=memory&cache=shared")
             .await
             .expect("Failed to create test backend"),
     );
@@ -2267,14 +5433,15 @@ async fn test_untrusted_identity_does_not_break_batch_processing() {
             .await
             .expect("test backend should initialize"),
     );
-    let (client, _sync_rx) = Client::new(
-        Arc::new(crate::runtime_impl::TokioRuntime),
-        pm.clone(),
-        mock_transport(),
-        mock_http_client(),
-        None,
-    )
-    .await;
+    let (client, _sync_rx) = Client::builder()
+        .with_runtime_arc(Arc::new(crate::runtime_impl::TokioRuntime))
+        .with_persistence_manager(pm.clone())
+        .with_transport_factory_arc(mock_transport())
+        .with_http_client_arc(mock_http_client())
+        .build()
+        .await
+        .expect("test client should build")
+        .into_parts();
 
     let sender_jid: Jid = "559981212574@s.whatsapp.net"
         .parse()
@@ -2340,7 +5507,7 @@ async fn test_untrusted_identity_in_group_context() {
     use std::sync::Arc;
 
     let backend = Arc::new(
-        SqliteStore::new("file:memdb_untrusted_group?mode=memory&cache=shared")
+        SqliteStore::open("file:memdb_untrusted_group?mode=memory&cache=shared")
             .await
             .expect("Failed to create test backend"),
     );
@@ -2349,14 +5516,15 @@ async fn test_untrusted_identity_in_group_context() {
             .await
             .expect("test backend should initialize"),
     );
-    let (client, _sync_rx) = Client::new(
-        Arc::new(crate::runtime_impl::TokioRuntime),
-        pm.clone(),
-        mock_transport(),
-        mock_http_client(),
-        None,
-    )
-    .await;
+    let (client, _sync_rx) = Client::builder()
+        .with_runtime_arc(Arc::new(crate::runtime_impl::TokioRuntime))
+        .with_persistence_manager(pm.clone())
+        .with_transport_factory_arc(mock_transport())
+        .with_http_client_arc(mock_http_client())
+        .build()
+        .await
+        .expect("test client should build")
+        .into_parts();
 
     // Simulate a group chat scenario
     let group_jid: Jid = "120363021033254949@g.us"
@@ -2418,7 +5586,7 @@ async fn test_parse_message_info_self_sent_dm_via_lid() {
     use wacore_binary::builder::NodeBuilder;
 
     let backend = Arc::new(
-        SqliteStore::new("file:memdb_self_dm_lid_test?mode=memory&cache=shared")
+        SqliteStore::open("file:memdb_self_dm_lid_test?mode=memory&cache=shared")
             .await
             .expect("Failed to create test backend"),
     );
@@ -2443,14 +5611,15 @@ async fn test_parse_message_info_self_sent_dm_via_lid() {
     })
     .await;
 
-    let (client, _sync_rx) = Client::new(
-        Arc::new(crate::runtime_impl::TokioRuntime),
-        pm,
-        mock_transport(),
-        mock_http_client(),
-        None,
-    )
-    .await;
+    let (client, _sync_rx) = Client::builder()
+        .with_runtime_arc(Arc::new(crate::runtime_impl::TokioRuntime))
+        .with_persistence_manager(pm)
+        .with_transport_factory_arc(mock_transport())
+        .with_http_client_arc(mock_http_client())
+        .build()
+        .await
+        .expect("test client should build")
+        .into_parts();
 
     // Simulate self-sent DM to another user (from your phone to your bot echo)
     // Real log example:
@@ -2516,7 +5685,7 @@ async fn test_parse_message_info_dm_from_other_via_lid() {
     use wacore_binary::builder::NodeBuilder;
 
     let backend = Arc::new(
-        SqliteStore::new("file:memdb_other_dm_lid_test?mode=memory&cache=shared")
+        SqliteStore::open("file:memdb_other_dm_lid_test?mode=memory&cache=shared")
             .await
             .expect("Failed to create test backend"),
     );
@@ -2541,14 +5710,15 @@ async fn test_parse_message_info_dm_from_other_via_lid() {
     })
     .await;
 
-    let (client, _sync_rx) = Client::new(
-        Arc::new(crate::runtime_impl::TokioRuntime),
-        pm,
-        mock_transport(),
-        mock_http_client(),
-        None,
-    )
-    .await;
+    let (client, _sync_rx) = Client::builder()
+        .with_runtime_arc(Arc::new(crate::runtime_impl::TokioRuntime))
+        .with_persistence_manager(pm)
+        .with_transport_factory_arc(mock_transport())
+        .with_http_client_arc(mock_http_client())
+        .build()
+        .await
+        .expect("test client should build")
+        .into_parts();
 
     // Simulate DM from another user via their LID
     // The sender_pn attribute should contain their phone number for session lookup
@@ -2610,7 +5780,7 @@ async fn test_parse_message_info_dm_to_self() {
     use wacore_binary::builder::NodeBuilder;
 
     let backend = Arc::new(
-        SqliteStore::new("file:memdb_dm_to_self_test?mode=memory&cache=shared")
+        SqliteStore::open("file:memdb_dm_to_self_test?mode=memory&cache=shared")
             .await
             .expect("Failed to create test backend"),
     );
@@ -2635,14 +5805,15 @@ async fn test_parse_message_info_dm_to_self() {
     })
     .await;
 
-    let (client, _sync_rx) = Client::new(
-        Arc::new(crate::runtime_impl::TokioRuntime),
-        pm,
-        mock_transport(),
-        mock_http_client(),
-        None,
-    )
-    .await;
+    let (client, _sync_rx) = Client::builder()
+        .with_runtime_arc(Arc::new(crate::runtime_impl::TokioRuntime))
+        .with_persistence_manager(pm)
+        .with_transport_factory_arc(mock_transport())
+        .with_http_client_arc(mock_http_client())
+        .build()
+        .await
+        .expect("test client should build")
+        .into_parts();
 
     // Simulate DM to self (like "Notes to Myself" or pinging yourself)
     // from=your_LID, recipient=your_LID, peer_recipient_pn=your_PN
@@ -2702,7 +5873,7 @@ async fn test_parse_message_info_dm_to_self() {
 async fn test_lid_pn_cache_populated_on_message_with_sender_lid() {
     // Setup client
     let backend = Arc::new(
-        SqliteStore::new("file:memdb_lid_cache_test?mode=memory&cache=shared")
+        SqliteStore::open("file:memdb_lid_cache_test?mode=memory&cache=shared")
             .await
             .expect("Failed to create test backend"),
     );
@@ -2711,14 +5882,15 @@ async fn test_lid_pn_cache_populated_on_message_with_sender_lid() {
             .await
             .expect("test backend should initialize"),
     );
-    let (client, _sync_rx) = Client::new(
-        Arc::new(crate::runtime_impl::TokioRuntime),
-        pm,
-        mock_transport(),
-        mock_http_client(),
-        None,
-    )
-    .await;
+    let (client, _sync_rx) = Client::builder()
+        .with_runtime_arc(Arc::new(crate::runtime_impl::TokioRuntime))
+        .with_persistence_manager(pm)
+        .with_transport_factory_arc(mock_transport())
+        .with_http_client_arc(mock_http_client())
+        .build()
+        .await
+        .expect("test client should build")
+        .into_parts();
 
     let phone = "559980000001";
     let lid = "100000012345678";
@@ -2771,7 +5943,7 @@ async fn test_lid_pn_cache_populated_on_message_with_sender_lid() {
 async fn test_lid_pn_cache_not_populated_without_sender_lid() {
     // Setup client
     let backend = Arc::new(
-        SqliteStore::new("file:memdb_no_lid_cache_test?mode=memory&cache=shared")
+        SqliteStore::open("file:memdb_no_lid_cache_test?mode=memory&cache=shared")
             .await
             .expect("Failed to create test backend"),
     );
@@ -2780,14 +5952,15 @@ async fn test_lid_pn_cache_not_populated_without_sender_lid() {
             .await
             .expect("test backend should initialize"),
     );
-    let (client, _sync_rx) = Client::new(
-        Arc::new(crate::runtime_impl::TokioRuntime),
-        pm,
-        mock_transport(),
-        mock_http_client(),
-        None,
-    )
-    .await;
+    let (client, _sync_rx) = Client::builder()
+        .with_runtime_arc(Arc::new(crate::runtime_impl::TokioRuntime))
+        .with_persistence_manager(pm)
+        .with_transport_factory_arc(mock_transport())
+        .with_http_client_arc(mock_http_client())
+        .build()
+        .await
+        .expect("test client should build")
+        .into_parts();
 
     let phone = "559980000001";
 
@@ -2829,7 +6002,7 @@ async fn test_lid_pn_cache_populated_for_lid_sender_with_participant_pn() {
 
     // Setup client
     let backend = Arc::new(
-        SqliteStore::new("file:memdb_lid_sender_test?mode=memory&cache=shared")
+        SqliteStore::open("file:memdb_lid_sender_test?mode=memory&cache=shared")
             .await
             .expect("Failed to create test backend"),
     );
@@ -2838,14 +6011,15 @@ async fn test_lid_pn_cache_populated_for_lid_sender_with_participant_pn() {
             .await
             .expect("test backend should initialize"),
     );
-    let (client, _sync_rx) = Client::new(
-        Arc::new(crate::runtime_impl::TokioRuntime),
-        pm,
-        mock_transport(),
-        mock_http_client(),
-        None,
-    )
-    .await;
+    let (client, _sync_rx) = Client::builder()
+        .with_runtime_arc(Arc::new(crate::runtime_impl::TokioRuntime))
+        .with_persistence_manager(pm)
+        .with_transport_factory_arc(mock_transport())
+        .with_http_client_arc(mock_http_client())
+        .build()
+        .await
+        .expect("test client should build")
+        .into_parts();
 
     let lid = "100000012345678";
     let phone = "559980000001";
@@ -2902,7 +6076,7 @@ async fn test_lid_pn_cache_populated_for_lid_sender_with_participant_pn() {
 async fn test_lid_pn_cache_handles_repeated_messages() {
     // Setup client
     let backend = Arc::new(
-        SqliteStore::new("file:memdb_repeated_msg_test?mode=memory&cache=shared")
+        SqliteStore::open("file:memdb_repeated_msg_test?mode=memory&cache=shared")
             .await
             .expect("Failed to create test backend"),
     );
@@ -2911,14 +6085,15 @@ async fn test_lid_pn_cache_handles_repeated_messages() {
             .await
             .expect("test backend should initialize"),
     );
-    let (client, _sync_rx) = Client::new(
-        Arc::new(crate::runtime_impl::TokioRuntime),
-        pm,
-        mock_transport(),
-        mock_http_client(),
-        None,
-    )
-    .await;
+    let (client, _sync_rx) = Client::builder()
+        .with_runtime_arc(Arc::new(crate::runtime_impl::TokioRuntime))
+        .with_persistence_manager(pm)
+        .with_transport_factory_arc(mock_transport())
+        .with_http_client_arc(mock_http_client())
+        .build()
+        .await
+        .expect("test client should build")
+        .into_parts();
 
     let phone = "559980000001";
     let lid = "100000012345678";
@@ -2979,7 +6154,7 @@ async fn test_pn_message_uses_lid_for_session_lookup_when_mapping_known() {
     use wacore::types::jid::JidExt;
 
     let backend = Arc::new(
-        SqliteStore::new("file:memdb_pn_to_lid_session_test?mode=memory&cache=shared")
+        SqliteStore::open("file:memdb_pn_to_lid_session_test?mode=memory&cache=shared")
             .await
             .expect("Failed to create test backend"),
     );
@@ -2988,14 +6163,15 @@ async fn test_pn_message_uses_lid_for_session_lookup_when_mapping_known() {
             .await
             .expect("test backend should initialize"),
     );
-    let (client, _sync_rx) = Client::new(
-        Arc::new(crate::runtime_impl::TokioRuntime),
-        pm,
-        mock_transport(),
-        mock_http_client(),
-        None,
-    )
-    .await;
+    let (client, _sync_rx) = Client::builder()
+        .with_runtime_arc(Arc::new(crate::runtime_impl::TokioRuntime))
+        .with_persistence_manager(pm)
+        .with_transport_factory_arc(mock_transport())
+        .with_http_client_arc(mock_http_client())
+        .build()
+        .await
+        .expect("test client should build")
+        .into_parts();
 
     let lid = "100000012345678";
     let phone = "559980000001";
@@ -3118,7 +6294,7 @@ async fn test_pn_message_uses_cached_lid_without_sender_lid_attribute() {
     use wacore::types::jid::JidExt;
 
     let backend = Arc::new(
-        SqliteStore::new("file:memdb_cached_lid_test?mode=memory&cache=shared")
+        SqliteStore::open("file:memdb_cached_lid_test?mode=memory&cache=shared")
             .await
             .expect("Failed to create test backend"),
     );
@@ -3127,14 +6303,15 @@ async fn test_pn_message_uses_cached_lid_without_sender_lid_attribute() {
             .await
             .expect("test backend should initialize"),
     );
-    let (client, _sync_rx) = Client::new(
-        Arc::new(crate::runtime_impl::TokioRuntime),
-        pm,
-        mock_transport(),
-        mock_http_client(),
-        None,
-    )
-    .await;
+    let (client, _sync_rx) = Client::builder()
+        .with_runtime_arc(Arc::new(crate::runtime_impl::TokioRuntime))
+        .with_persistence_manager(pm)
+        .with_transport_factory_arc(mock_transport())
+        .with_http_client_arc(mock_http_client())
+        .build()
+        .await
+        .expect("test client should build")
+        .into_parts();
 
     let lid = "100000012345678";
     let phone = "559980000001";
@@ -3231,7 +6408,7 @@ async fn test_pn_message_uses_pn_when_no_lid_mapping() {
     use wacore::types::jid::JidExt;
 
     let backend = Arc::new(
-        SqliteStore::new("file:memdb_no_lid_mapping_test?mode=memory&cache=shared")
+        SqliteStore::open("file:memdb_no_lid_mapping_test?mode=memory&cache=shared")
             .await
             .expect("Failed to create test backend"),
     );
@@ -3240,14 +6417,15 @@ async fn test_pn_message_uses_pn_when_no_lid_mapping() {
             .await
             .expect("test backend should initialize"),
     );
-    let (client, _sync_rx) = Client::new(
-        Arc::new(crate::runtime_impl::TokioRuntime),
-        pm,
-        mock_transport(),
-        mock_http_client(),
-        None,
-    )
-    .await;
+    let (client, _sync_rx) = Client::builder()
+        .with_runtime_arc(Arc::new(crate::runtime_impl::TokioRuntime))
+        .with_persistence_manager(pm)
+        .with_transport_factory_arc(mock_transport())
+        .with_http_client_arc(mock_http_client())
+        .build()
+        .await
+        .expect("test client should build")
+        .into_parts();
 
     let phone = "559980000001";
 
@@ -3332,8 +6510,10 @@ fn create_test_message_info(chat: &str, msg_id: &str, sender: &str) -> MessageIn
     let sender_jid: Jid = sender.parse().expect("valid sender JID");
 
     MessageInfo {
+        is_status_stanza: false,
         id: msg_id.into(),
         server_id: 0,
+        newsletter_server_id: None,
         r#type: Some(wacore::types::message::StanzaMessageType::Text),
         source: MessageSource {
             chat: chat_jid.clone(),
@@ -3381,7 +6561,7 @@ async fn create_test_client_for_retry_with_id(test_id: &str) -> Arc<Client> {
     );
 
     let backend = Arc::new(
-        SqliteStore::new(&db_name)
+        SqliteStore::open(&db_name)
             .await
             .expect("Failed to create test backend"),
     );
@@ -3390,14 +6570,15 @@ async fn create_test_client_for_retry_with_id(test_id: &str) -> Arc<Client> {
             .await
             .expect("test backend should initialize"),
     );
-    let (client, _sync_rx) = Client::new(
-        Arc::new(crate::runtime_impl::TokioRuntime),
-        pm,
-        mock_transport(),
-        mock_http_client(),
-        None,
-    )
-    .await;
+    let (client, _sync_rx) = Client::builder()
+        .with_runtime_arc(Arc::new(crate::runtime_impl::TokioRuntime))
+        .with_persistence_manager(pm)
+        .with_transport_factory_arc(mock_transport())
+        .with_http_client_arc(mock_http_client())
+        .build()
+        .await
+        .expect("test client should build")
+        .into_parts();
     client
 }
 
@@ -4024,7 +7205,7 @@ fn skdm_only_fallback_ack_decision_requires_clean_session_batch() {
 #[tokio::test]
 async fn test_parse_message_info_missing_id_returns_error() {
     let backend = Arc::new(
-        SqliteStore::new("file:memdb_missing_id_test?mode=memory&cache=shared")
+        SqliteStore::open("file:memdb_missing_id_test?mode=memory&cache=shared")
             .await
             .expect("Failed to create test backend"),
     );
@@ -4033,14 +7214,15 @@ async fn test_parse_message_info_missing_id_returns_error() {
             .await
             .expect("test backend should initialize"),
     );
-    let (client, _sync_rx) = Client::new(
-        Arc::new(crate::runtime_impl::TokioRuntime),
-        pm,
-        mock_transport(),
-        mock_http_client(),
-        None,
-    )
-    .await;
+    let (client, _sync_rx) = Client::builder()
+        .with_runtime_arc(Arc::new(crate::runtime_impl::TokioRuntime))
+        .with_persistence_manager(pm)
+        .with_transport_factory_arc(mock_transport())
+        .with_http_client_arc(mock_http_client())
+        .build()
+        .await
+        .expect("test client should build")
+        .into_parts();
 
     let node = NodeBuilder::new("message")
         .attr("from", "15551234567@s.whatsapp.net")
@@ -4074,7 +7256,7 @@ async fn test_no_sender_key_sends_immediate_retry() {
     use wacore_binary::builder::NodeBuilder;
 
     let backend = Arc::new(
-        SqliteStore::new("file:memdb_retry_immediate?mode=memory&cache=shared")
+        SqliteStore::open("file:memdb_retry_immediate?mode=memory&cache=shared")
             .await
             .expect("Failed to create test backend"),
     );
@@ -4083,14 +7265,15 @@ async fn test_no_sender_key_sends_immediate_retry() {
             .await
             .expect("test backend should initialize"),
     );
-    let (client, _rx) = Client::new(
-        Arc::new(crate::runtime_impl::TokioRuntime),
-        pm.clone(),
-        mock_transport(),
-        mock_http_client(),
-        None,
-    )
-    .await;
+    let (client, _rx) = Client::builder()
+        .with_runtime_arc(Arc::new(crate::runtime_impl::TokioRuntime))
+        .with_persistence_manager(pm.clone())
+        .with_transport_factory_arc(mock_transport())
+        .with_http_client_arc(mock_http_client())
+        .build()
+        .await
+        .expect("test client should build")
+        .into_parts();
 
     let group_jid: Jid = "120363021033254949@g.us".parse().unwrap();
     let sender_jid: Jid = "1234567890:1@s.whatsapp.net".parse().unwrap();
@@ -4149,45 +7332,54 @@ async fn test_no_sender_key_sends_immediate_retry() {
 
 #[test]
 fn test_is_sender_key_distribution_only() {
-    let skdm = wa::message::SenderKeyDistributionMessage {
-        group_id: Some("group".into()),
-        axolotl_sender_key_distribution_message: Some(vec![1, 2, 3]),
+    let skdm = {
+        let mut proto = wa::message::SenderKeyDistributionMessage::default();
+        proto.group_id = Some("group".into());
+        proto.axolotl_sender_key_distribution_message = Some(vec![1, 2, 3]);
+        proto
     };
 
     // Empty message → false (no SKDM)
     assert!(!is_sender_key_distribution_only(&mut wa::Message::default()));
 
     // SKDM only → true
-    assert!(is_sender_key_distribution_only(&mut wa::Message {
-        sender_key_distribution_message: buffa::MessageField::some(skdm.clone()),
-        ..Default::default()
+    assert!(is_sender_key_distribution_only(&mut {
+        let mut proto = wa::Message::default();
+        proto.sender_key_distribution_message = waproto::protobuf::MessageField::some(skdm.clone());
+        proto
     }));
 
     // SKDM + message_context_info → still true (context_info is metadata)
-    assert!(is_sender_key_distribution_only(&mut wa::Message {
-        sender_key_distribution_message: buffa::MessageField::some(skdm.clone()),
-        message_context_info: buffa::MessageField::some(Default::default()),
-        ..Default::default()
+    assert!(is_sender_key_distribution_only(&mut {
+        let mut proto = wa::Message::default();
+        proto.sender_key_distribution_message = waproto::protobuf::MessageField::some(skdm.clone());
+        proto.message_context_info = waproto::protobuf::MessageField::some(Default::default());
+        proto
     }));
 
     // SKDM + sticker → false (has user content)
-    assert!(!is_sender_key_distribution_only(&mut wa::Message {
-        sender_key_distribution_message: buffa::MessageField::some(skdm.clone()),
-        sticker_message: buffa::MessageField::some(wa::message::StickerMessage::default()),
-        ..Default::default()
+    assert!(!is_sender_key_distribution_only(&mut {
+        let mut proto = wa::Message::default();
+        proto.sender_key_distribution_message = waproto::protobuf::MessageField::some(skdm.clone());
+        proto.sticker_message =
+            waproto::protobuf::MessageField::some(wa::message::StickerMessage::default());
+        proto
     }));
 
     // SKDM + text → false (has user content)
-    assert!(!is_sender_key_distribution_only(&mut wa::Message {
-        sender_key_distribution_message: buffa::MessageField::some(skdm.clone()),
-        conversation: Some("hello".into()),
-        ..Default::default()
+    assert!(!is_sender_key_distribution_only(&mut {
+        let mut proto = wa::Message::default();
+        proto.sender_key_distribution_message = waproto::protobuf::MessageField::some(skdm.clone());
+        proto.conversation = Some("hello".into());
+        proto
     }));
 
     // protocol_message only (no SKDM) → false
-    assert!(!is_sender_key_distribution_only(&mut wa::Message {
-        protocol_message: buffa::MessageField::some(wa::message::ProtocolMessage::default()),
-        ..Default::default()
+    assert!(!is_sender_key_distribution_only(&mut {
+        let mut proto_ = wa::Message::default();
+        proto_.protocol_message =
+            waproto::protobuf::MessageField::some(wa::message::ProtocolMessage::default());
+        proto_
     }));
 }
 
@@ -4195,24 +7387,27 @@ fn test_is_sender_key_distribution_only() {
 fn skdm_only_detection_restores_carrier_fields() {
     // The slow path takes the carrier fields out to compare the rest against
     // default; it must restore them so callers still see the original message.
-    let mut msg = wa::Message {
-        sender_key_distribution_message: buffa::MessageField::some(
-            wa::message::SenderKeyDistributionMessage {
-                group_id: Some("group".into()),
-                axolotl_sender_key_distribution_message: Some(vec![1, 2, 3]),
-            },
-        ),
-        fast_ratchet_key_sender_key_distribution_message: buffa::MessageField::some(
-            wa::message::SenderKeyDistributionMessage {
-                group_id: Some("group".into()),
-                axolotl_sender_key_distribution_message: Some(vec![4, 5, 6]),
-            },
-        ),
-        message_context_info: buffa::MessageField::some(wa::MessageContextInfo {
-            message_secret: Some(vec![9, 8, 7]),
-            ..Default::default()
-        }),
-        ..Default::default()
+    let mut msg = {
+        let mut proto = wa::Message::default();
+        proto.sender_key_distribution_message = waproto::protobuf::MessageField::some({
+            let mut proto = wa::message::SenderKeyDistributionMessage::default();
+            proto.group_id = Some("group".into());
+            proto.axolotl_sender_key_distribution_message = Some(vec![1, 2, 3]);
+            proto
+        });
+        proto.fast_ratchet_key_sender_key_distribution_message =
+            waproto::protobuf::MessageField::some({
+                let mut proto = wa::message::SenderKeyDistributionMessage::default();
+                proto.group_id = Some("group".into());
+                proto.axolotl_sender_key_distribution_message = Some(vec![4, 5, 6]);
+                proto
+            });
+        proto.message_context_info = waproto::protobuf::MessageField::some({
+            let mut proto = wa::MessageContextInfo::default();
+            proto.message_secret = Some(vec![9, 8, 7]);
+            proto
+        });
+        proto
     };
 
     assert!(is_sender_key_distribution_only(&mut msg));
@@ -4246,19 +7441,24 @@ fn skdm_only_detection_restores_carrier_fields() {
 /// Test: unwrap_device_sent extracts a reaction from a DeviceSentMessage wrapper.
 #[test]
 fn test_unwrap_device_sent_extracts_reaction() {
-    let wrapped = wa::Message {
-        device_sent_message: buffa::MessageField::some(wa::message::DeviceSentMessage {
-            destination_jid: Some("5511999999999@s.whatsapp.net".to_string()),
-            message: buffa::MessageField::some(wa::Message {
-                reaction_message: buffa::MessageField::some(wa::message::ReactionMessage {
-                    text: Some("\u{2764}".to_string()),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            }),
-            phash: None,
-        }),
-        ..Default::default()
+    let wrapped = {
+        let mut proto = wa::Message::default();
+        proto.device_sent_message = waproto::protobuf::MessageField::some({
+            let mut proto = wa::message::DeviceSentMessage::default();
+            proto.destination_jid = Some("5511999999999@s.whatsapp.net".to_string());
+            proto.message = waproto::protobuf::MessageField::some({
+                let mut proto = wa::Message::default();
+                proto.reaction_message = waproto::protobuf::MessageField::some({
+                    let mut proto = wa::message::ReactionMessage::default();
+                    proto.text = Some("\u{2764}".to_string());
+                    proto
+                });
+                proto
+            });
+            proto.phash = None;
+            proto
+        });
+        proto
     };
 
     let mut unwrapped = unwrap_device_sent(wrapped);
@@ -4283,13 +7483,16 @@ fn test_unwrap_device_sent_extracts_reaction() {
 /// Test: unwrap_device_sent preserves the wrapper when inner message is None.
 #[test]
 fn test_unwrap_device_sent_preserves_empty_wrapper() {
-    let wrapped = wa::Message {
-        device_sent_message: buffa::MessageField::some(wa::message::DeviceSentMessage {
-            destination_jid: Some("5511999999999@s.whatsapp.net".to_string()),
-            message: Default::default(),
-            phash: None,
-        }),
-        ..Default::default()
+    let wrapped = {
+        let mut proto = wa::Message::default();
+        proto.device_sent_message = waproto::protobuf::MessageField::some({
+            let mut proto = wa::message::DeviceSentMessage::default();
+            proto.destination_jid = Some("5511999999999@s.whatsapp.net".to_string());
+            proto.message = Default::default();
+            proto.phash = None;
+            proto
+        });
+        proto
     };
 
     let result = unwrap_device_sent(wrapped);
@@ -4302,9 +7505,10 @@ fn test_unwrap_device_sent_preserves_empty_wrapper() {
 /// Test: unwrap_device_sent passes through a plain message unchanged.
 #[test]
 fn test_unwrap_device_sent_passthrough() {
-    let msg = wa::Message {
-        conversation: Some("hello".to_string()),
-        ..Default::default()
+    let msg = {
+        let mut proto = wa::Message::default();
+        proto.conversation = Some("hello".to_string());
+        proto
     };
 
     let result = unwrap_device_sent(msg);
@@ -4315,27 +7519,34 @@ fn test_unwrap_device_sent_passthrough() {
 /// matching WAWebDeviceSentMessageProtoUtils.unwrapDeviceSentMessage.
 #[test]
 fn test_unwrap_device_sent_merges_context_info() {
-    let wrapped = wa::Message {
-        // Outer message_context_info (from the DSM envelope)
-        message_context_info: buffa::MessageField::some(wa::MessageContextInfo {
-            message_secret: Some(vec![10, 20, 30]),
-            limit_sharing_v2: buffa::MessageField::some(wa::LimitSharing::default()),
-            ..Default::default()
-        }),
-        device_sent_message: buffa::MessageField::some(wa::message::DeviceSentMessage {
-            destination_jid: Some("5511999999999@s.whatsapp.net".to_string()),
-            message: buffa::MessageField::some(wa::Message {
-                conversation: Some("hello".to_string()),
-                // Inner has its own message_secret but no limit_sharing_v2
-                message_context_info: buffa::MessageField::some(wa::MessageContextInfo {
-                    message_secret: Some(vec![1, 2, 3]),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            }),
-            phash: None,
-        }),
-        ..Default::default()
+    let wrapped = {
+        let mut proto = wa::Message::default(); // Outer message_context_info (from the DSM envelope)
+
+        proto.message_context_info = waproto::protobuf::MessageField::some({
+            let mut proto = wa::MessageContextInfo::default();
+            proto.message_secret = Some(vec![10, 20, 30]);
+            proto.limit_sharing_v2 =
+                waproto::protobuf::MessageField::some(wa::LimitSharing::default());
+            proto
+        });
+        proto.device_sent_message = waproto::protobuf::MessageField::some({
+            let mut proto = wa::message::DeviceSentMessage::default();
+            proto.destination_jid = Some("5511999999999@s.whatsapp.net".to_string());
+            proto.message = waproto::protobuf::MessageField::some({
+                let mut proto = wa::Message::default();
+                proto.conversation = Some("hello".to_string()); // Inner has its own message_secret but no limit_sharing_v2
+
+                proto.message_context_info = waproto::protobuf::MessageField::some({
+                    let mut proto = wa::MessageContextInfo::default();
+                    proto.message_secret = Some(vec![1, 2, 3]);
+                    proto
+                });
+                proto
+            });
+            proto.phash = None;
+            proto
+        });
+        proto
     };
 
     let result = unwrap_device_sent(wrapped);
@@ -4355,21 +7566,25 @@ fn test_unwrap_device_sent_merges_context_info() {
 /// Test: unwrap_device_sent falls back to outer message_secret when inner has none.
 #[test]
 fn test_unwrap_device_sent_secret_fallback() {
-    let wrapped = wa::Message {
-        message_context_info: buffa::MessageField::some(wa::MessageContextInfo {
-            message_secret: Some(vec![10, 20, 30]),
-            ..Default::default()
-        }),
-        device_sent_message: buffa::MessageField::some(wa::message::DeviceSentMessage {
-            destination_jid: Some("5511999999999@s.whatsapp.net".to_string()),
-            message: buffa::MessageField::some(wa::Message {
-                conversation: Some("hello".to_string()),
-                // Inner has no message_context_info at all
-                ..Default::default()
-            }),
-            phash: None,
-        }),
-        ..Default::default()
+    let wrapped = {
+        let mut proto = wa::Message::default();
+        proto.message_context_info = waproto::protobuf::MessageField::some({
+            let mut proto = wa::MessageContextInfo::default();
+            proto.message_secret = Some(vec![10, 20, 30]);
+            proto
+        });
+        proto.device_sent_message = waproto::protobuf::MessageField::some({
+            let mut proto = wa::message::DeviceSentMessage::default();
+            proto.destination_jid = Some("5511999999999@s.whatsapp.net".to_string());
+            proto.message = waproto::protobuf::MessageField::some({
+                let mut proto = wa::Message::default();
+                proto.conversation = Some("hello".to_string());
+                proto
+            });
+            proto.phash = None;
+            proto
+        });
+        proto
     };
 
     let result = unwrap_device_sent(wrapped);
@@ -4989,7 +8204,12 @@ async fn test_undecryptable_fires_before_retry_task() {
     );
 
     let _ = client
-        .handle_decrypt_failure(&info, RetryReason::InvalidKeyId, DecryptFailMode::Show)
+        .handle_decrypt_failure(
+            &info,
+            RetryReason::InvalidKeyId,
+            DecryptFailMode::Show,
+            None,
+        )
         .await;
 
     assert_eq!(
@@ -5039,7 +8259,7 @@ async fn test_undecryptable_dedup_is_atomic() {
         let c = Arc::clone(&client);
         let i = Arc::clone(&info);
         handles.push(tokio::spawn(async move {
-            c.handle_decrypt_failure(&i, RetryReason::InvalidKeyId, DecryptFailMode::Show)
+            c.handle_decrypt_failure(&i, RetryReason::InvalidKeyId, DecryptFailMode::Show, None)
                 .await;
         }));
     }
@@ -5069,10 +8289,20 @@ async fn test_undecryptable_deduped_across_resends() {
     ));
 
     let _ = client
-        .handle_decrypt_failure(&info, RetryReason::InvalidKeyId, DecryptFailMode::Show)
+        .handle_decrypt_failure(
+            &info,
+            RetryReason::InvalidKeyId,
+            DecryptFailMode::Show,
+            None,
+        )
         .await;
     let _ = client
-        .handle_decrypt_failure(&info, RetryReason::InvalidKeyId, DecryptFailMode::Show)
+        .handle_decrypt_failure(
+            &info,
+            RetryReason::InvalidKeyId,
+            DecryptFailMode::Show,
+            None,
+        )
         .await;
 
     let events = recorder.undecryptable();
@@ -5095,10 +8325,11 @@ fn receive_logs_for(
     session: &crate::test_utils::log_capture::Session,
     msg_id: &str,
 ) -> Vec<(log::Level, String)> {
+    let observed = wacore_binary::diagnostics::ObservedId::new(msg_id).to_string();
     session
         .records_for("whatsapp_rust::message::receive")
         .into_iter()
-        .filter(|(_, message)| message.contains(msg_id))
+        .filter(|(_, message)| message.contains(&observed))
         .collect()
 }
 
@@ -5165,13 +8396,16 @@ async fn undecryptable_receive_branch_stays_silent_when_batch_dispatched() {
         .clone()
         .process_classified_message(
             ClassifiedMessage {
+                device_identity: None,
                 info,
                 sender_encryption_jid: sender.clone(),
                 session_payloads: vec![payload],
                 group_payloads: vec![],
                 bot_payloads: vec![],
+                had_custom_handler: false,
                 max_sender_retry_count: 0,
                 decrypt_fail_mode: DecryptFailMode::Show,
+                ack_recipient: None,
             },
             client.connection_generation.load(Ordering::Acquire),
         )
@@ -5240,13 +8474,16 @@ async fn undecryptable_receive_branch_announces_the_dispatch_it_performs() {
         .clone()
         .process_classified_message(
             ClassifiedMessage {
+                device_identity: None,
                 info,
                 sender_encryption_jid: group,
                 session_payloads: vec![payload],
                 group_payloads: vec![],
                 bot_payloads: vec![],
+                had_custom_handler: false,
                 max_sender_retry_count: 0,
                 decrypt_fail_mode: DecryptFailMode::Show,
+                ack_recipient: None,
             },
             client.connection_generation.load(Ordering::Acquire),
         )
@@ -5373,7 +8610,9 @@ async fn test_pdo_skipped_for_ancient_messages() {
 
     let mut info =
         create_test_message_info("85010891714716@lid", "ANCIENT_MSG_1", "85010891714716@lid");
-    info.timestamp = wacore::time::now_utc() - chrono::Duration::days(30);
+    info.timestamp = wacore::time::now_utc()
+        .checked_sub(std::time::Duration::from_secs(30 * 86_400))
+        .unwrap();
     let info = Arc::new(info);
 
     let cache_key = ChatMessageId::new(info.source.chat.clone(), info.id.clone());
@@ -5402,8 +8641,9 @@ async fn test_pdo_rejects_just_past_14d_boundary() {
 
     let mut info =
         create_test_message_info("85010891714716@lid", "BOUNDARY_MSG_1", "85010891714716@lid");
-    info.timestamp =
-        wacore::time::now_utc() - chrono::Duration::days(14) - chrono::Duration::minutes(1);
+    info.timestamp = wacore::time::now_utc()
+        .checked_sub(std::time::Duration::from_secs(14 * 86_400 + 60))
+        .unwrap();
     let info = Arc::new(info);
 
     let cache_key = ChatMessageId::new(info.source.chat.clone(), info.id.clone());
@@ -5658,7 +8898,7 @@ fn test_undecryptable_event_has_no_pending_pdo_hint() {
 }
 
 /// Seed `device.pn` so `send_nack` clears its `pn()` guard.
-async fn seed_test_pn(client: &Arc<Client>) {
+pub(super) async fn seed_test_pn(client: &Arc<Client>) {
     use crate::store::commands::DeviceCommand;
     client
         .persistence_manager
@@ -5689,6 +8929,16 @@ async fn capturing_client_with_cache_config(
     Arc<Client>,
     Arc<crate::transport::mock::CapturingMockTransport>,
 ) {
+    capturing_client_configured(test_id, |builder| builder.with_cache_config(cache_config)).await
+}
+
+async fn capturing_client_configured(
+    test_id: &str,
+    configure: impl FnOnce(crate::client::ClientBuilder) -> crate::client::ClientBuilder,
+) -> (
+    Arc<Client>,
+    Arc<crate::transport::mock::CapturingMockTransport>,
+) {
     use crate::socket::NoiseSocket;
     use crate::store::SqliteStore;
     use crate::store::persistence_manager::PersistenceManager;
@@ -5707,7 +8957,7 @@ async fn capturing_client_with_cache_config(
     );
 
     let backend = Arc::new(
-        SqliteStore::new(&db_name)
+        SqliteStore::open(&db_name)
             .await
             .expect("test backend should initialize"),
     );
@@ -5718,15 +8968,17 @@ async fn capturing_client_with_cache_config(
     );
     let factory = CapturingMockTransportFactory::new();
     let transport = factory.transport();
-    let (client, _sync_rx) = Client::new_with_cache_config(
-        Arc::new(crate::runtime_impl::TokioRuntime),
-        pm,
-        Arc::new(factory),
-        Arc::new(MockHttpClient),
-        None,
-        cache_config,
+    let (client, _sync_rx) = configure(
+        Client::builder()
+            .with_runtime_arc(Arc::new(crate::runtime_impl::TokioRuntime))
+            .with_persistence_manager(pm)
+            .with_transport_factory_arc(Arc::new(factory))
+            .with_http_client_arc(Arc::new(MockHttpClient)),
     )
-    .await;
+    .build()
+    .await
+    .expect("test client should build")
+    .into_parts();
 
     let key = [0u8; 32];
     let write_key = NoiseCipher::new(&key).expect("32-byte key");
@@ -5868,7 +9120,7 @@ async fn explicit_and_automatic_receipt_acks_use_distinct_participant_policies()
         .attr("type", "read")
         .build();
     client
-        .send_ack_for(&automatic.as_node_ref())
+        .send_ack_for(&automatic.as_node_ref(), None)
         .await
         .expect("specialized receipt ack should send");
 
@@ -6014,9 +9266,9 @@ async fn explicit_retry_sends_only_the_retry_receipt() {
             continue;
         };
         if receipt.tag.as_ref() != "receipt"
-            || !receipt
+            || receipt
                 .get_attr("id")
-                .is_some_and(|value| value.as_str() == "EXPLICIT-RETRY")
+                .is_none_or(|value| value.as_str() != "EXPLICIT-RETRY")
         {
             continue;
         }
@@ -6930,16 +10182,14 @@ async fn decrypt_peer_message_after(
                 let buf = decode_frame(index, frame)?;
                 let node = wacore_binary::marshal::unmarshal_packed_ref(&buf).ok()?;
                 if node.tag.as_ref() != "message"
-                    || !node
-                        .get_attr("to")
-                        .is_some_and(|value| value.as_str() == to)
+                    || node.get_attr("to").is_none_or(|value| value.as_str() != to)
                 {
                     return None;
                 }
                 let enc = node.get_optional_child_by_tag(&["enc"])?;
-                if !enc
+                if enc
                     .get_attr("type")
-                    .is_some_and(|value| value.as_str() == "msg")
+                    .is_none_or(|value| value.as_str() != "msg")
                 {
                     return None;
                 }
@@ -7099,7 +10349,7 @@ fn find_message_ack_for(frames: &[bytes::Bytes], id: &str) -> Option<SentMessage
 }
 
 /// Count delivery `<receipt>` (anything but type="retry") on the wire for `id`.
-fn delivery_receipts_for(frames: &[bytes::Bytes], id: &str) -> usize {
+pub(super) fn delivery_receipts_for(frames: &[bytes::Bytes], id: &str) -> usize {
     let mut count = 0;
     for (i, frame) in frames.iter().enumerate() {
         let Some(buf) = decode_frame(i, frame) else {
@@ -7124,6 +10374,10 @@ fn delivery_receipts_for(frames: &[bytes::Bytes], id: &str) -> usize {
 }
 
 fn message_acks_for(frames: &[bytes::Bytes], id: &str) -> usize {
+    successful_acks_for(frames, id, &["message"])
+}
+
+fn successful_acks_for(frames: &[bytes::Bytes], id: &str, classes: &[&str]) -> usize {
     let mut count = 0;
     for (i, frame) in frames.iter().enumerate() {
         let Some(buf) = decode_frame(i, frame) else {
@@ -7135,7 +10389,7 @@ fn message_acks_for(frames: &[bytes::Bytes], id: &str) -> usize {
         if node.tag.as_ref() == "ack"
             && node
                 .get_attr("class")
-                .is_some_and(|v| v.as_str() == "message")
+                .is_some_and(|v| classes.iter().any(|class| v.as_str() == *class))
             && node.get_attr("error").is_none()
             && node.get_attr("id").is_some_and(|v| v.as_str() == id)
         {
@@ -7167,7 +10421,7 @@ fn sender_receipts_for(frames: &[bytes::Bytes], id: &str) -> usize {
 }
 
 fn confirmations_for(frames: &[bytes::Bytes], id: &str) -> usize {
-    delivery_receipts_for(frames, id) + message_acks_for(frames, id)
+    delivery_receipts_for(frames, id) + successful_acks_for(frames, id, &["message", "status"])
 }
 
 async fn wait_for_confirmations(
@@ -7225,7 +10479,7 @@ async fn decrypt_failure_emits_transport_ack() {
     });
 
     client
-        .handle_decrypt_failure(&info, RetryReason::BadMac, DecryptFailMode::Hide)
+        .handle_decrypt_failure(&info, RetryReason::BadMac, DecryptFailMode::Hide, None)
         .await;
 
     // retry + ack are detached spawns; poll the wire until the ack appears.
@@ -7274,7 +10528,7 @@ async fn self_fanout_decrypt_failure_acked_via_sender_receipt() {
     });
 
     client
-        .handle_decrypt_failure(&info, RetryReason::BadMac, DecryptFailMode::Hide)
+        .handle_decrypt_failure(&info, RetryReason::BadMac, DecryptFailMode::Hide, None)
         .await;
 
     let mut found = None;
@@ -7336,7 +10590,7 @@ async fn bot_author_self_fanout_decrypt_failure_not_sender_receipt() {
     });
 
     client
-        .handle_decrypt_failure(&info, RetryReason::BadMac, DecryptFailMode::Hide)
+        .handle_decrypt_failure(&info, RetryReason::BadMac, DecryptFailMode::Hide, None)
         .await;
 
     // Positive: the message IS cleared, via the bot-invoke-response bare
@@ -7384,7 +10638,7 @@ async fn decrypt_failure_does_not_ack_when_retry_send_fails() {
     });
     transport.fail_next_sends(1);
     client
-        .handle_decrypt_failure(&info, RetryReason::BadMac, DecryptFailMode::Show)
+        .handle_decrypt_failure(&info, RetryReason::BadMac, DecryptFailMode::Show, None)
         .await;
     tokio::time::timeout(std::time::Duration::from_secs(2), async {
         while transport.failed_sends() == 0 {
@@ -7418,7 +10672,7 @@ async fn decrypt_failure_sends_retry_before_ack() {
     // BadMac (not NoSession) so the retry receipt carries no keys and needs
     // no device account in this harness.
     client
-        .handle_decrypt_failure(&info, RetryReason::BadMac, DecryptFailMode::Show)
+        .handle_decrypt_failure(&info, RetryReason::BadMac, DecryptFailMode::Show, None)
         .await;
 
     let find = |tag: &str, retry: bool| -> Option<usize> {
@@ -7456,17 +10710,14 @@ async fn decrypt_failure_sends_retry_before_ack() {
     );
 }
 
-/// status@broadcast is already acked by the `should_ack` gate post-dispatch,
-/// so the decrypt-failure path must NOT emit a second transport ack
-/// (whatsmeow/WA Web send exactly one per message). The retry receipt still
-/// goes out.
+/// Web's sent retry receipt owns the status response, without an enqueue ACK.
 #[tokio::test]
-async fn status_broadcast_decrypt_failure_acks_to_chat() {
+async fn status_broadcast_decrypt_failure_retries_to_chat_without_extra_ack() {
     let (client, transport) = capturing_client("status_fail_ack").await;
     let info = Arc::new(MessageInfo {
         id: "STATUSMSGID".into(),
         source: crate::types::message::MessageSource {
-            sender: "236395184570386@lid".parse().expect("sender"),
+            sender: "100000000000027@lid".parse().expect("sender"),
             chat: "status@broadcast".parse().expect("status chat"),
             is_group: true,
             ..Default::default()
@@ -7475,34 +10726,258 @@ async fn status_broadcast_decrypt_failure_acks_to_chat() {
     });
 
     client
-        .handle_decrypt_failure(&info, RetryReason::BadMac, DecryptFailMode::Show)
+        .handle_decrypt_failure(&info, RetryReason::BadMac, DecryptFailMode::Show, None)
         .await;
 
-    // status failures are acked from the flushed task (not just the detached
-    // should_ack gate), so the ack survives a disconnect mid-flush.
-    let mut found = None;
+    crate::test_utils::wait_for_outbound_tasks(&client).await;
+    let frames = transport.sent();
+    assert_eq!(frames.len(), 1);
+    let counts = retry_counts_for(&frames, &info.id);
+    assert_eq!(counts.len(), 1);
+    assert_eq!(counts[0].0, "1");
+    assert!(find_message_ack(&frames).is_none());
+    let bytes = decode_frame(0, &frames[0]).unwrap();
+    let retry = wacore_binary::marshal::unmarshal_packed_ref(&bytes).unwrap();
+    assert_eq!(
+        retry.attrs().optional_jid("to"),
+        Some(Jid::status_broadcast())
+    );
+}
+
+/// Runs a companion pkmsg through `process_classified_message` with the given
+/// certificate and sender-echoed retry count, and returns the wire frames once
+/// the stanza has been acked.
+async fn run_unverifiable_companion_adv(
+    test_id: &str,
+    certificate: Option<Vec<u8>>,
+    max_sender_retry_count: u8,
+) -> Vec<bytes::Bytes> {
+    let (client, transport) = capturing_client(test_id).await;
+    // Retries after the first carry `<keys>`, which need our own ADV account.
+    client
+        .persistence_manager
+        .process_command(crate::store::commands::DeviceCommand::SetAccount(Some(
+            wa::ADVSignedDeviceIdentity::default(),
+        )))
+        .await;
+    let (bundle, receiver) = bobs_prekey_bundle(&client).await;
+    let mut companion = AlicePeer::new("777000000000082:3@lid").await;
+    crate::test_utils::seed_adv_primary(&client, &companion.jid).await;
+    companion
+        .install_bob_session(&receiver.to_protocol_address(), &bundle)
+        .await;
+    let ciphertext = companion
+        .encrypt_text(&receiver.to_protocol_address(), "unverifiable")
+        .await;
+    let payload = enc_payload_from_ciphertext(&ciphertext);
+    assert_eq!(payload.enc_type.as_wire_str(), "pkmsg");
+    let info = Arc::new(MessageInfo {
+        id: "ADV-FAIL".into(),
+        source: crate::types::message::MessageSource {
+            sender: companion.jid.clone(),
+            chat: companion.jid.clone(),
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+
+    client
+        .clone()
+        .process_classified_message(
+            ClassifiedMessage {
+                device_identity: certificate.map(bytes::Bytes::from),
+                info,
+                sender_encryption_jid: companion.jid.clone(),
+                session_payloads: vec![payload],
+                group_payloads: vec![],
+                bot_payloads: vec![],
+                had_custom_handler: false,
+                max_sender_retry_count,
+                decrypt_fail_mode: DecryptFailMode::Show,
+                ack_recipient: None,
+            },
+            client.connection_generation.load(Ordering::Acquire),
+        )
+        .await;
+
     for _ in 0..80 {
-        if let Some(a) = find_message_ack(&transport.sent()) {
-            found = Some(a);
+        if find_message_ack(&transport.sent()).is_some() {
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(25)).await;
     }
-    let (to, _) = found.expect("status failure must emit a flushed transport ack");
+    transport.sent()
+}
+
+/// `(count, error)` of each `<retry>` in the retry receipts for `id`.
+fn retry_counts_for(frames: &[bytes::Bytes], id: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for (i, frame) in frames.iter().enumerate() {
+        let Some(buf) = decode_frame(i, frame) else {
+            continue;
+        };
+        let Ok(node) = wacore_binary::marshal::unmarshal_packed_ref(&buf) else {
+            continue;
+        };
+        if node.tag.as_ref() == "receipt"
+            && node.get_attr("id").is_some_and(|v| v.as_str() == id)
+            && node.get_attr("type").is_some_and(|v| v.as_str() == "retry")
+            && let Some(retry) = node.get_optional_child("retry")
+        {
+            let attr = |name| {
+                retry
+                    .get_attr(name)
+                    .map(|v| v.as_str().to_string())
+                    .unwrap_or_default()
+            };
+            out.push((attr("count"), attr("error")));
+        }
+    }
+    out
+}
+
+/// Regression: a companion pkmsg whose ADV identity cannot be verified was
+/// dropped with no response, so the server kept it queued, redelivered it on
+/// every reconnect and eventually closed the stream with `<stream:error><ack/>`.
+/// WA Web (`WAWebMsgProcessingDecryptApi`) answers with an AdvFailure retry.
+#[tokio::test]
+async fn unverifiable_companion_adv_requests_retry_and_acks() {
+    let adv_failure = (RetryReason::AdvFailure as u8).to_string();
+
+    let missing = run_unverifiable_companion_adv("adv_missing", None, 0).await;
     assert_eq!(
-        to, "status@broadcast",
-        "status ack `to` must be the status chat"
+        retry_counts_for(&missing, "ADV-FAIL"),
+        vec![("1".to_string(), adv_failure.clone())],
+        "a missing certificate must request one AdvFailure retry"
+    );
+    assert!(
+        find_message_ack(&missing).is_some(),
+        "the stanza must be acked"
+    );
+
+    // Signed by the test account, but for another device's identity key.
+    let other = AlicePeer::new("777000000000083:4@lid").await;
+    let invalid =
+        run_unverifiable_companion_adv("adv_invalid", Some(other.adv_certificate()), 0).await;
+    assert_eq!(
+        retry_counts_for(&invalid, "ADV-FAIL"),
+        vec![("1".to_string(), adv_failure.clone())],
+        "a certificate for another identity must request one AdvFailure retry"
+    );
+    assert!(
+        find_message_ack(&invalid).is_some(),
+        "the stanza must be acked"
+    );
+}
+
+/// The sender-echoed `<enc count>` must reach the retry cache before the ADV
+/// retry, or an empty cache (restart, eviction) restarts the cap at 1.
+#[tokio::test]
+async fn unverifiable_companion_adv_honors_sender_retry_count() {
+    let continued = run_unverifiable_companion_adv("adv_count_3", None, 3).await;
+    assert_eq!(
+        retry_counts_for(&continued, "ADV-FAIL"),
+        vec![("4".to_string(), (RetryReason::AdvFailure as u8).to_string())],
+        "the retry must continue from the sender's count"
+    );
+    assert!(find_message_ack(&continued).is_some());
+
+    let exhausted =
+        run_unverifiable_companion_adv("adv_count_max", None, MAX_DECRYPT_RETRIES).await;
+    assert!(
+        retry_counts_for(&exhausted, "ADV-FAIL").is_empty(),
+        "an exhausted budget must not request another retry"
+    );
+    assert!(
+        find_message_ack(&exhausted).is_some(),
+        "an exhausted budget must still ack the stanza"
+    );
+}
+
+/// Only the pkmsg whose ADV identity failed was judged; every other `<enc>` in
+/// the stanza, a second pkmsg included, was abandoned without an attempt.
+#[tokio::test]
+async fn unverifiable_companion_adv_reports_only_the_failing_enc() {
+    let (client, _transport) = capturing_client("adv_report_encs").await;
+    let (recorder, _leases) = watch_enc_outcomes(&client);
+    let (bundle, receiver) = bobs_prekey_bundle(&client).await;
+    let mut companion = AlicePeer::new("777000000000084:5@lid").await;
+    crate::test_utils::seed_adv_primary(&client, &companion.jid).await;
+    companion
+        .install_bob_session(&receiver.to_protocol_address(), &bundle)
+        .await;
+    let first = companion
+        .encrypt_text(&receiver.to_protocol_address(), "first")
+        .await;
+    let second = companion
+        .encrypt_text(&receiver.to_protocol_address(), "second")
+        .await;
+    let second = enc_payload_from_ciphertext(&second);
+    assert_eq!(second.enc_type.as_wire_str(), "pkmsg");
+
+    client
+        .clone()
+        .process_classified_message(
+            ClassifiedMessage {
+                device_identity: None,
+                info: dm_info("ADV-ENCS", &companion.jid),
+                sender_encryption_jid: companion.jid.clone(),
+                session_payloads: vec![
+                    enc_payload_from_ciphertext(&first),
+                    enc_payload_at("pkmsg", second.ciphertext.to_vec(), 1),
+                ],
+                group_payloads: vec![enc_payload_at("skmsg", vec![7u8; 16], 2)],
+                bot_payloads: vec![],
+                had_custom_handler: false,
+                max_sender_retry_count: 0,
+                decrypt_fail_mode: DecryptFailMode::Show,
+                ack_recipient: None,
+            },
+            client.connection_generation.load(Ordering::Acquire),
+        )
+        .await;
+
+    let mut failures = Vec::new();
+    for _ in 0..40 {
+        failures = recorder.failures();
+        if failures.len() >= 3 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    assert_eq!(
+        failures,
+        vec![
+            (
+                0,
+                Some("pkmsg".to_string()),
+                EncDecryptFailureReason::UntrustedIdentity
+            ),
+            (
+                1,
+                Some("pkmsg".to_string()),
+                EncDecryptFailureReason::NotAttempted
+            ),
+            (
+                2,
+                Some("skmsg".to_string()),
+                EncDecryptFailureReason::NotAttempted
+            ),
+        ]
     );
 }
 
 /// Run a single session ciphertext through the full classify->process path.
 async fn process_session_ct(
     client: &Arc<Client>,
-    sender: &Jid,
+    sender: &AlicePeer,
     id: &str,
     ct: &wacore::libsignal::protocol::CiphertextMessage,
 ) {
     use wacore::libsignal::protocol::CiphertextMessage;
+    crate::test_utils::seed_adv_primary(client, &sender.jid).await;
+    let certificate = bytes::Bytes::from(sender.adv_certificate());
+    let sender = &sender.jid;
     let (enc_type, bytes) = match ct {
         CiphertextMessage::PreKeySignalMessage(m) => ("pkmsg", m.serialized().to_vec()),
         CiphertextMessage::SignalMessage(m) => ("msg", m.serialized().to_vec()),
@@ -7527,13 +11002,16 @@ async fn process_session_ct(
         .clone()
         .process_classified_message(
             ClassifiedMessage {
+                device_identity: Some(certificate),
                 info,
                 sender_encryption_jid: sender.clone(),
                 session_payloads: vec![payload],
                 group_payloads: vec![],
                 bot_payloads: vec![],
+                had_custom_handler: false,
                 max_sender_retry_count: 0,
                 decrypt_fail_mode: DecryptFailMode::Show,
+                ack_recipient: None,
             },
             client.connection_generation.load(Ordering::Acquire),
         )
@@ -7630,13 +11108,16 @@ async fn process_group_classified_with_payloads(
         .clone()
         .process_classified_message(
             ClassifiedMessage {
+                device_identity: None,
                 info,
                 sender_encryption_jid: sender.clone(),
                 session_payloads,
                 group_payloads,
                 bot_payloads,
+                had_custom_handler: false,
                 max_sender_retry_count: 0,
                 decrypt_fail_mode: DecryptFailMode::Show,
+                ack_recipient: None,
             },
             client.connection_generation.load(Ordering::Acquire),
         )
@@ -7669,12 +11150,184 @@ fn message_texts_for_id(rx: &async_channel::Receiver<Arc<Event>>, id: &str) -> V
     texts
 }
 
+/// Closest safe reporter path: encrypted own-device peers enter the real
+/// receive/commit pipeline, then the exact ciphertexts are redelivered as
+/// old-counter duplicates. This does not emulate the server's 45-minute timer.
+#[tokio::test]
+async fn encrypted_offline_peers_and_redelivered_duplicates_get_individual_receipts() {
+    use crate::types::durability_hook::InboundDurabilityHook;
+    use wacore::types::events::{ChannelEventHandler, InboundMessage};
+
+    struct PausedHook {
+        entered: async_channel::Sender<()>,
+        release: async_channel::Receiver<()>,
+    }
+    #[async_trait::async_trait]
+    impl InboundDurabilityHook for PausedHook {
+        async fn on_messages(
+            &self,
+            _: Arc<Client>,
+            batch: &[InboundMessage],
+        ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+            assert_eq!(
+                batch
+                    .iter()
+                    .map(|item| item.info.id.as_str())
+                    .collect::<Vec<_>>(),
+                ["PEER_A", "PEER_B", "PEER_C"]
+            );
+            self.entered.send(()).await.unwrap();
+            self.release.recv().await.unwrap();
+            Ok(())
+        }
+    }
+
+    let (client, transport) = capturing_client("offline_peer_redelivery").await;
+    client
+        .persistence_manager
+        .process_command(crate::store::commands::DeviceCommand::SetLid(Some(
+            "777000000000081:4@lid".parse().unwrap(),
+        )))
+        .await;
+    let (bundle, receiver) = bobs_prekey_bundle(&client).await;
+    let mut phone = AlicePeer::new("777000000000081:7@lid").await;
+    crate::test_utils::seed_adv_primary(&client, &phone.jid).await;
+    phone
+        .install_bob_session(&receiver.to_protocol_address(), &bundle)
+        .await;
+    let (entered_tx, entered_rx) = async_channel::bounded(1);
+    let (release_tx, release_rx) = async_channel::bounded(1);
+    client
+        .inbound_durability_hook
+        .set(Arc::new(PausedHook {
+            entered: entered_tx,
+            release: release_rx,
+        }))
+        .ok()
+        .unwrap();
+    let (handler, events) = ChannelEventHandler::new();
+    client.core.event_bus.subscribe_handler(handler).detach();
+    client.inbound_commit_batch.reset();
+    client.swap_message_semaphore(1);
+    let mut stanzas = Vec::new();
+    for id in ["PEER_A", "PEER_B", "PEER_C"] {
+        let ciphertext = phone
+            .encrypt_text(&receiver.to_protocol_address(), "synthetic own-device peer")
+            .await;
+        let enc = enc_payload_from_ciphertext(&ciphertext);
+        assert_eq!(enc.enc_type.as_wire_str(), "pkmsg");
+        let stanza = node_to_arc(
+            NodeBuilder::new("message")
+                .attr("from", &phone.jid)
+                .attr("id", id)
+                .attr("type", "text")
+                .attr("category", "peer")
+                .attr("offline", "9")
+                .attr("t", wacore::time::now_secs().to_string())
+                .children([
+                    NodeBuilder::new("device-identity")
+                        .bytes(phone.adv_certificate())
+                        .build(),
+                    NodeBuilder::new("enc")
+                        .attr("type", "pkmsg")
+                        .attr("v", "2")
+                        .bytes(enc.ciphertext.to_vec())
+                        .build(),
+                ])
+                .build(),
+        );
+        let info = client.parse_message_info(stanza.get()).await.unwrap();
+        assert!(info.source.is_from_me && info.is_offline);
+        client.clone().handle_incoming_message(stanza.clone()).await;
+        stanzas.push(stanza);
+    }
+    crate::test_utils::wait_for_outbound_tasks(&client).await;
+    assert!(
+        transport.sent().is_empty(),
+        "fresh peers must wait for durable commit"
+    );
+    assert_eq!(client.inbound_commit_batch.pending_stats().0, 3);
+    let flush_client = client.clone();
+    let flush = tokio::spawn(async move {
+        flush_client
+            .flush_inbound_commits_under_permit(true, None, None)
+            .await
+    });
+    entered_rx.recv().await.unwrap();
+    // The hook is reached only after durable rows and Signal; receipts/events
+    // remain withheld until the consumer's commit also succeeds.
+    let backend = client.persistence_manager.backend();
+    assert!(
+        backend
+            .get_session(phone.jid.to_protocol_address().as_str())
+            .await
+            .unwrap()
+            .is_some()
+    );
+    for id in ["PEER_A", "PEER_B", "PEER_C"] {
+        assert!(
+            backend
+                .get_pending_inbound(&receiver.to_string(), &phone.jid.to_string(), id)
+                .await
+                .unwrap()
+                .is_some()
+        );
+    }
+    assert!(transport.sent().is_empty());
+    assert_eq!(drain_message_events(&events).len(), 0);
+    release_tx.send(()).await.unwrap();
+    assert!(flush.await.unwrap());
+    crate::test_utils::wait_for_outbound_tasks(&client).await;
+    assert_eq!(drain_message_events(&events).len(), 3);
+
+    // Replay the same three pkmsgs through Signal's real duplicate branch.
+    client.inbound_commit_batch.reset();
+    client.swap_message_semaphore(1);
+    let before = transport.sent().len();
+    for stanza in stanzas {
+        client.clone().handle_incoming_message(stanza).await;
+    }
+    assert_eq!(client.offline_receipt_buffer.lock().unwrap().len(), 3);
+    assert_eq!(
+        transport.sent().len(),
+        before,
+        "duplicate peers still buffer"
+    );
+    assert!(
+        client
+            .flush_inbound_commits_under_permit(true, None, None)
+            .await
+    );
+    crate::test_utils::wait_for_outbound_tasks(&client).await;
+    assert!(drain_message_events(&events).is_empty());
+    let sent = transport.sent();
+    assert_eq!(sent.len(), 6);
+    for (index, frame) in sent.iter().enumerate() {
+        let bytes = decode_frame(index, frame).unwrap();
+        let node = wacore_binary::marshal::unmarshal_packed_ref(&bytes).unwrap();
+        assert_eq!(node.tag.as_ref(), "receipt", "no additional transport ack");
+        assert_eq!(
+            node.get_attr("id").unwrap().as_str(),
+            ["PEER_A", "PEER_B", "PEER_C"][index % 3]
+        );
+        assert_eq!(node.get_attr("type").unwrap().as_str(), "peer_msg");
+        assert_eq!(node.get_attr("to").unwrap().as_str(), phone.jid.to_string());
+        assert!(node.get_attr("recipient").is_none());
+        assert!(node.children().is_none(), "no list-item ids");
+    }
+}
+
 #[tokio::test]
 async fn skdm_only_group_session_acknowledged_once_without_message_event() {
     use wacore::messages::MessageUtils;
     use wacore::types::events::ChannelEventHandler;
 
     let (client, transport) = capturing_client("skdm_only_group_ack").await;
+    client
+        .inbound_commit_batch
+        .live_retention
+        .forbid_access
+        .store(true, Ordering::Relaxed);
     let (handler, rx) = ChannelEventHandler::new();
     client.core.event_bus.subscribe_handler(handler).detach();
 
@@ -7685,9 +11338,10 @@ async fn skdm_only_group_session_acknowledged_once_without_message_event() {
 
     let group: Jid = "120363408782575443@g.us".parse().expect("group");
     let skdm = alice.create_group_skdm(&group).await;
-    let plaintext = MessageUtils::encode_and_pad(&wa::Message {
-        sender_key_distribution_message: buffa::MessageField::some(skdm),
-        ..Default::default()
+    let plaintext = MessageUtils::encode_and_pad(&{
+        let mut proto = wa::Message::default();
+        proto.sender_key_distribution_message = waproto::protobuf::MessageField::some(skdm);
+        proto
     });
     let session_ct = alice.encrypt(&bob_addr, &plaintext).await;
     let id = "SKDM_ONLY_SESSION";
@@ -7737,6 +11391,11 @@ async fn session_plaintext_decode_error_is_not_acked_as_skdm_only() {
     use wacore::types::events::ChannelEventHandler;
 
     let (client, transport) = capturing_client("bad_plaintext_no_skdm_ack").await;
+    client
+        .inbound_commit_batch
+        .live_retention
+        .forbid_access
+        .store(true, Ordering::Relaxed);
     let (handler, rx) = ChannelEventHandler::new();
     client.core.event_bus.subscribe_handler(handler).detach();
     let recorder = Arc::new(EventRecorder::default());
@@ -7813,9 +11472,10 @@ async fn mixed_skdm_and_bad_plaintext_session_is_nacked_not_positive_acked() {
 
     let group: Jid = "120363408782575449@g.us".parse().expect("group");
     let skdm = alice.create_group_skdm(&group).await;
-    let skdm_plaintext = MessageUtils::encode_and_pad(&wa::Message {
-        sender_key_distribution_message: buffa::MessageField::some(skdm),
-        ..Default::default()
+    let skdm_plaintext = MessageUtils::encode_and_pad(&{
+        let mut proto = wa::Message::default();
+        proto.sender_key_distribution_message = waproto::protobuf::MessageField::some(skdm);
+        proto
     });
     let skdm_ct = alice.encrypt(&bob_addr, &skdm_plaintext).await;
     let bad_ct = alice.encrypt(&bob_addr, &[0xff, 0x01]).await;
@@ -7878,15 +11538,17 @@ async fn bad_session_plaintext_skips_skmsg_sibling_after_nack() {
 
     let group: Jid = "120363408782575450@g.us".parse().expect("group");
     let skdm = alice.create_group_skdm(&group).await;
-    let skdm_plaintext = MessageUtils::encode_and_pad(&wa::Message {
-        sender_key_distribution_message: buffa::MessageField::some(skdm),
-        ..Default::default()
+    let skdm_plaintext = MessageUtils::encode_and_pad(&{
+        let mut proto = wa::Message::default();
+        proto.sender_key_distribution_message = waproto::protobuf::MessageField::some(skdm);
+        proto
     });
     let skdm_ct = alice.encrypt(&bob_addr, &skdm_plaintext).await;
     let bad_ct = alice.encrypt(&bob_addr, &[0xff, 0x01]).await;
-    let content_plaintext = MessageUtils::encode_and_pad(&wa::Message {
-        conversation: Some("must not dispatch".to_string()),
-        ..Default::default()
+    let content_plaintext = MessageUtils::encode_and_pad(&{
+        let mut proto = wa::Message::default();
+        proto.conversation = Some("must not dispatch".to_string());
+        proto
     });
     let skmsg = alice
         .encrypt_group_message(&group, &content_plaintext)
@@ -7951,15 +11613,17 @@ async fn group_skmsg_decrypts_under_sender_key_lock() {
 
     let group: Jid = "120363408782575460@g.us".parse().expect("group");
     let skdm = alice.create_group_skdm(&group).await;
-    let skdm_plaintext = MessageUtils::encode_and_pad(&wa::Message {
-        sender_key_distribution_message: buffa::MessageField::some(skdm),
-        ..Default::default()
+    let skdm_plaintext = MessageUtils::encode_and_pad(&{
+        let mut proto = wa::Message::default();
+        proto.sender_key_distribution_message = waproto::protobuf::MessageField::some(skdm);
+        proto
     });
     let skdm_ct = alice.encrypt(&bob_addr, &skdm_plaintext).await;
 
-    let content = MessageUtils::encode_and_pad(&wa::Message {
-        conversation: Some("hello group".to_string()),
-        ..Default::default()
+    let content = MessageUtils::encode_and_pad(&{
+        let mut proto = wa::Message::default();
+        proto.conversation = Some("hello group".to_string());
+        proto
     });
     let skmsg = alice.encrypt_group_message(&group, &content).await;
 
@@ -8014,7 +11678,8 @@ async fn skdm_processing_waits_for_sender_key_lock() {
             started.wait().await;
             client
                 .handle_sender_key_distribution_message(&group, &sender, "3EB0TESTMSGID001", &bytes)
-                .await;
+                .await
+                .unwrap();
         }
     });
 
@@ -8058,7 +11723,8 @@ async fn public_group_decrypt_waits_for_sender_key_lock() {
         .expect("SKDM bytes");
     client
         .handle_sender_key_distribution_message(&group, &alice.jid, "3EB0TESTMSGID002", &skdm_bytes)
-        .await;
+        .await
+        .unwrap();
 
     let plaintext = b"serialized group decrypt".to_vec();
     let ciphertext = alice.encrypt_group_message(&group, &plaintext).await;
@@ -8147,9 +11813,10 @@ async fn group_skmsg_without_sender_key_takes_retry_path() {
     // Init alice's own sender key so she can encrypt, but never deliver the SKDM:
     // Bob has no sender key for this (group, sender).
     let _ = alice.create_group_skdm(&group).await;
-    let content = MessageUtils::encode_and_pad(&wa::Message {
-        conversation: Some("no key".to_string()),
-        ..Default::default()
+    let content = MessageUtils::encode_and_pad(&{
+        let mut proto = wa::Message::default();
+        proto.conversation = Some("no key".to_string());
+        proto
     });
     let skmsg = alice.encrypt_group_message(&group, &content).await;
 
@@ -8197,9 +11864,10 @@ async fn skdm_only_session_with_msmsg_waits_for_bot_payload_response() {
 
     let group: Jid = "120363408782575451@g.us".parse().expect("group");
     let skdm = alice.create_group_skdm(&group).await;
-    let plaintext = MessageUtils::encode_and_pad(&wa::Message {
-        sender_key_distribution_message: buffa::MessageField::some(skdm),
-        ..Default::default()
+    let plaintext = MessageUtils::encode_and_pad(&{
+        let mut proto = wa::Message::default();
+        proto.sender_key_distribution_message = waproto::protobuf::MessageField::some(skdm);
+        proto
     });
     let session_ct = alice.encrypt(&bob_addr, &plaintext).await;
     let id = "SKDM_WITH_MSMSG";
@@ -8246,9 +11914,10 @@ async fn session_content_group_message_acknowledged_once_without_fallback() {
     alice.install_bob_session(&bob_addr, &bundle).await;
 
     let group: Jid = "120363408782575447@g.us".parse().expect("group");
-    let plaintext = MessageUtils::encode_and_pad(&wa::Message {
-        conversation: Some("session content".to_string()),
-        ..Default::default()
+    let plaintext = MessageUtils::encode_and_pad(&{
+        let mut proto = wa::Message::default();
+        proto.conversation = Some("session content".to_string());
+        proto
     });
     let session_ct = alice.encrypt(&bob_addr, &plaintext).await;
     let id = "SESSION_CONTENT_GROUP";
@@ -8284,10 +11953,20 @@ async fn session_content_group_message_acknowledged_once_without_fallback() {
 
 #[tokio::test]
 async fn status_skdm_only_session_uses_one_status_receipt() {
+    for expired_sibling in [false, true] {
+        check_status_skdm_only_session_receipt(expired_sibling).await;
+    }
+}
+
+async fn check_status_skdm_only_session_receipt(expired_sibling: bool) {
     use wacore::messages::MessageUtils;
     use wacore::types::events::ChannelEventHandler;
 
     let (client, transport) = capturing_client("status_skdm_only_ack").await;
+    client
+        .ab_props()
+        .apply_props(false, std::iter::empty())
+        .await;
     let (handler, rx) = ChannelEventHandler::new();
     client.core.event_bus.subscribe_handler(handler).detach();
 
@@ -8298,20 +11977,34 @@ async fn status_skdm_only_session_uses_one_status_receipt() {
 
     let status: Jid = "status@broadcast".parse().expect("status");
     let skdm = alice.create_group_skdm(&status).await;
-    let plaintext = MessageUtils::encode_and_pad(&wa::Message {
-        sender_key_distribution_message: buffa::MessageField::some(skdm),
-        ..Default::default()
+    let plaintext = MessageUtils::encode_and_pad(&{
+        let mut proto = wa::Message::default();
+        proto.sender_key_distribution_message = waproto::protobuf::MessageField::some(skdm);
+        proto
     });
     let session_ct = alice.encrypt(&bob_addr, &plaintext).await;
     let id = "STATUS_SKDM_ONLY";
-    let info = group_message_info(id, &status, &alice.jid, false);
+    let mut info = (*group_message_info(id, &status, &alice.jid, false)).clone();
+    info.is_status_stanza = true;
+    info.timestamp = wacore::time::now_utc()
+        .checked_sub(std::time::Duration::from_secs(if expired_sibling {
+            25 * 3600
+        } else {
+            0
+        }))
+        .unwrap();
+    let info = Arc::new(info);
 
     process_group_classified(
         &client,
         info,
         &alice.jid,
         enc_payload_from_ciphertext(&session_ct),
-        vec![],
+        if expired_sibling {
+            vec![skmsg_payload_from_bytes(vec![0])]
+        } else {
+            vec![]
+        },
     )
     .await;
 
@@ -8407,15 +12100,17 @@ async fn skdm_session_with_skmsg_sibling_acknowledged_once() {
 
     let group: Jid = "120363408782575444@g.us".parse().expect("group");
     let skdm = alice.create_group_skdm(&group).await;
-    let skdm_plaintext = MessageUtils::encode_and_pad(&wa::Message {
-        sender_key_distribution_message: buffa::MessageField::some(skdm),
-        ..Default::default()
+    let skdm_plaintext = MessageUtils::encode_and_pad(&{
+        let mut proto = wa::Message::default();
+        proto.sender_key_distribution_message = waproto::protobuf::MessageField::some(skdm);
+        proto
     });
     let session_ct = alice.encrypt(&bob_addr, &skdm_plaintext).await;
 
-    let content_plaintext = MessageUtils::encode_and_pad(&wa::Message {
-        conversation: Some("group content".to_string()),
-        ..Default::default()
+    let content_plaintext = MessageUtils::encode_and_pad(&{
+        let mut proto = wa::Message::default();
+        proto.conversation = Some("group content".to_string());
+        proto
     });
     let skmsg = alice
         .encrypt_group_message(&group, &content_plaintext)
@@ -8468,9 +12163,10 @@ async fn own_group_skdm_only_session_uses_transport_ack_once() {
 
     let group: Jid = "120363408782575445@g.us".parse().expect("group");
     let skdm = alice.create_group_skdm(&group).await;
-    let plaintext = MessageUtils::encode_and_pad(&wa::Message {
-        sender_key_distribution_message: buffa::MessageField::some(skdm),
-        ..Default::default()
+    let plaintext = MessageUtils::encode_and_pad(&{
+        let mut proto = wa::Message::default();
+        proto.sender_key_distribution_message = waproto::protobuf::MessageField::some(skdm);
+        proto
     });
     let session_ct = alice.encrypt(&bob_addr, &plaintext).await;
     let id = "OWN_GROUP_SKDM_ONLY";
@@ -8524,7 +12220,7 @@ async fn duplicate_message_is_acked_with_delivery_receipt() {
     // Establish the session, then mark Alice's prekey acked so her next message
     // is a plain SignalMessage. Re-submitting it is a clean duplicate.
     let establish = alice.encrypt_text(&bob_addr, "establish").await;
-    process_session_ct(&client, &alice.jid, "EST", &establish).await;
+    process_session_ct(&client, &alice, "EST", &establish).await;
     if let Some(record) = alice.sessions.0.get_mut(&bob_addr)
         && let Some(state) = record.session_state_mut()
     {
@@ -8532,13 +12228,14 @@ async fn duplicate_message_is_acked_with_delivery_receipt() {
     }
 
     // A real (padded) Message so the success path also emits its receipt.
-    let plaintext = MessageUtils::encode_and_pad(&wa::Message {
-        conversation: Some("hi".to_string()),
-        ..Default::default()
+    let plaintext = MessageUtils::encode_and_pad(&{
+        let mut proto = wa::Message::default();
+        proto.conversation = Some("hi".to_string());
+        proto
     });
     let msg = alice.encrypt(&bob_addr, &plaintext).await;
-    process_session_ct(&client, &alice.jid, "DUP", &msg).await; // success
-    process_session_ct(&client, &alice.jid, "DUP", &msg).await; // duplicate
+    process_session_ct(&client, &alice, "DUP", &msg).await; // success
+    process_session_ct(&client, &alice, "DUP", &msg).await; // duplicate
 
     let mut count = 0;
     for _ in 0..80 {
@@ -9222,9 +12919,9 @@ async fn known_enc_type_with_empty_content_is_transport_acked() {
     assert_eq!(to, "5511777776666@s.whatsapp.net");
 }
 
-/// status is covered by should_ack; the fallback must not double-ack it.
+/// The status pipeline owns the unsupported-payload fallback too.
 #[tokio::test]
-async fn unknown_only_enc_on_status_skips_fallback_ack() {
+async fn unknown_only_status_enc_has_one_owned_fallback_ack() {
     let (client, transport) = capturing_client("msmsg_status_skip").await;
     let node = NodeBuilder::new("message")
         .attr("from", "status@broadcast")
@@ -9237,20 +12934,12 @@ async fn unknown_only_enc_on_status_skips_fallback_ack() {
             .build()])
         .build();
     let owned = node_to_arc(node);
-    let classified = client.classify_incoming_message(&owned).await;
-    assert!(classified.is_none());
-
-    // Give any rogue spawned task time to land on the wire.
-    for _ in 0..16 {
-        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-        if find_message_ack(&transport.sent()).is_some() {
-            break;
-        }
-    }
-    assert!(
-        find_message_ack(&transport.sent()).is_none(),
-        "status@broadcast must not get a fallback transport ack from classify"
-    );
+    client.clone().process_node(owned).await;
+    assert_exactly_one_confirmation(&transport, "MSMSG_STATUS").await;
+    let frames = transport.sent();
+    assert_eq!(frames.len(), 1);
+    let (to, _) = find_message_ack(&frames).expect("classic fallback uses class=message");
+    assert_eq!(to, "status@broadcast");
 }
 
 /// One recognized enc + one unknown must still go through the normal path.
@@ -9281,70 +12970,128 @@ async fn mixed_recognized_and_unknown_enc_still_classifies() {
     assert!(classified.group_payloads.is_empty());
 }
 
-/// A custom handler owns its ack; the fallback must not double-ack.
+struct ControlledEncHandler {
+    entered: async_channel::Sender<()>,
+    release: async_channel::Receiver<()>,
+    finished: async_channel::Sender<()>,
+    fail: bool,
+}
+
+#[async_trait::async_trait]
+impl crate::types::enc_handler::EncHandler for ControlledEncHandler {
+    async fn handle(
+        &self,
+        _: Arc<Client>,
+        _: &wacore_binary::Node,
+        _: &MessageInfo,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let _finished = scopeguard::guard((), |()| {
+            let _ = self.finished.try_send(());
+        });
+        self.entered.send(()).await.map_err(|e| format!("{e}"))?;
+        self.release.recv().await.map_err(|e| format!("{e}"))?;
+        if self.fail {
+            return Err("synthetic custom handler failure".into());
+        }
+        Ok(())
+    }
+}
+
+fn custom_handler_stanza() -> Arc<OwnedNodeRef> {
+    node_to_arc(
+        NodeBuilder::new("message")
+            .attr("from", "5511777776666@s.whatsapp.net")
+            .attr("id", "CUSTOM1")
+            .attr("type", "text")
+            .children([NodeBuilder::new("enc")
+                .attr("type", "frskmsg")
+                .bytes(vec![0u8; 8])
+                .build()])
+            .build(),
+    )
+}
+
+/// Success and error both leave the custom-only envelope's response to its owner.
 #[tokio::test]
 async fn custom_handler_only_skips_fallback_ack() {
-    use crate::types::enc_handler::EncHandler;
-    use async_lock::Mutex as AsyncMutex;
-
-    #[derive(Default)]
-    struct NoopHandler {
-        calls: Arc<AsyncMutex<usize>>,
+    for fail in [false, true] {
+        let (entered_tx, entered) = async_channel::bounded(1);
+        let (release, release_rx) = async_channel::bounded(1);
+        let (finished_tx, finished) = async_channel::bounded(1);
+        let (client, transport) = capturing_client_configured("msmsg_custom", |builder| {
+            builder.with_enc_handler(
+                "frskmsg",
+                ControlledEncHandler {
+                    entered: entered_tx,
+                    release: release_rx,
+                    finished: finished_tx,
+                    fail,
+                },
+            )
+        })
+        .await;
+        client
+            .clone()
+            .handle_incoming_message(custom_handler_stanza())
+            .await;
+        tokio::time::timeout(std::time::Duration::from_secs(5), entered.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        release.send(()).await.unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(5), finished.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            transport.sent().is_empty(),
+            "custom handler completion must not synthesize ACK, NACK or retry, fail={fail}"
+        );
     }
-    #[async_trait::async_trait]
-    impl EncHandler for NoopHandler {
-        async fn handle(
-            &self,
-            _client: Arc<Client>,
-            _enc_node: &wacore_binary::Node,
-            _info: &MessageInfo,
-        ) -> anyhow::Result<()> {
-            *self.calls.lock().await += 1;
-            Ok(())
-        }
-    }
+}
 
-    let (client, transport) = capturing_client("msmsg_custom").await;
-    let calls = Arc::new(AsyncMutex::new(0usize));
-    let handler = Arc::new(NoopHandler {
-        calls: Arc::clone(&calls),
-    });
-    // custom_enc_handlers is set-once (immutable after build); capturing_client
-    // builds via Client::new and leaves it unset, so set it here.
-    let mut handlers = HashMap::new();
-    handlers.insert("frskmsg".to_string(), handler as Arc<dyn EncHandler>);
-    // set() returns Err(map) on the already-set path; the map isn't Debug, so
-    // assert via is_ok() rather than expect().
+#[tokio::test]
+async fn custom_handler_best_effort_is_not_joined_or_cancelled_by_shutdown() {
+    let (entered_tx, entered) = async_channel::bounded(1);
+    let (release, release_rx) = async_channel::bounded(1);
+    let (finished_tx, finished) = async_channel::bounded(1);
+    let (client, transport) = capturing_client_configured("custom_shutdown", |builder| {
+        builder.with_enc_handler(
+            "frskmsg",
+            ControlledEncHandler {
+                entered: entered_tx,
+                release: release_rx,
+                finished: finished_tx,
+                fail: false,
+            },
+        )
+    })
+    .await;
+    client
+        .clone()
+        .handle_incoming_message(custom_handler_stanza())
+        .await;
+    tokio::time::timeout(std::time::Duration::from_secs(5), entered.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    let report = tokio::time::timeout(std::time::Duration::from_secs(5), client.shutdown())
+        .await
+        .expect("SDK-owned drains do not join the custom handler");
+    assert!(matches!(
+        report.outbound,
+        crate::client::DrainOutcome::Completed
+    ));
     assert!(
-        client.custom_enc_handlers.set(handlers).is_ok(),
-        "custom_enc_handlers not yet set"
+        finished.try_recv().is_err(),
+        "the paused handler is neither completed nor cancelled"
     );
-
-    let node = NodeBuilder::new("message")
-        .attr("from", "5511777776666@s.whatsapp.net")
-        .attr("id", "CUSTOM1")
-        .attr("type", "text")
-        .children([NodeBuilder::new("enc")
-            .attr("type", "frskmsg")
-            .bytes(vec![0u8; 8])
-            .build()])
-        .build();
-    let owned = node_to_arc(node);
-    let classified = client.classify_incoming_message(&owned).await;
-    assert!(
-        classified.is_some(),
-        "custom-handled enc must not be short-circuited by the fallback guard"
-    );
-
-    // Let the detached handler + any rogue spawned task run.
-    for _ in 0..16 {
-        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-    }
-    assert!(
-        find_message_ack(&transport.sent()).is_none(),
-        "custom-handled enc must not get a fallback transport ack from classify"
-    );
-    assert_eq!(*calls.lock().await, 1, "custom handler must be invoked");
+    release.send(()).await.unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), finished.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(transport.sent().is_empty());
 }
 
 /// Security regression: a self-only `app_state_sync_key_share` protocol
@@ -9360,31 +13107,39 @@ async fn app_state_sync_key_share_honored_only_from_self() {
     ensure_bob_paired(&client).await;
 
     let key_id = vec![1u8, 2, 3, 4, 5, 6];
-    let share = wa::Message {
-        protocol_message: buffa::MessageField::some(wa::message::ProtocolMessage {
-            app_state_sync_key_share: buffa::MessageField::some(
-                wa::message::AppStateSyncKeyShare {
-                    keys: vec![wa::message::AppStateSyncKey {
-                        key_id: buffa::MessageField::some(wa::message::AppStateSyncKeyId {
-                            key_id: Some(key_id.clone()),
-                        }),
-                        key_data: buffa::MessageField::some(wa::message::AppStateSyncKeyData {
-                            key_data: Some(vec![7u8; 32]),
-                            fingerprint: buffa::MessageField::some(
-                                wa::message::AppStateSyncKeyFingerprint {
-                                    raw_id: Some(1),
-                                    current_index: Some(0),
-                                    device_indexes: vec![0],
-                                },
-                            ),
-                            timestamp: Some(123),
-                        }),
-                    }],
-                },
-            ),
-            ..Default::default()
-        }),
-        ..Default::default()
+    let share = {
+        let mut proto_ = wa::Message::default();
+        proto_.protocol_message = waproto::protobuf::MessageField::some({
+            let mut proto = wa::message::ProtocolMessage::default();
+            proto.app_state_sync_key_share = waproto::protobuf::MessageField::some({
+                let mut proto = wa::message::AppStateSyncKeyShare::default();
+                proto.keys = vec![{
+                    let mut proto = wa::message::AppStateSyncKey::default();
+                    proto.key_id = waproto::protobuf::MessageField::some({
+                        let mut proto = wa::message::AppStateSyncKeyId::default();
+                        proto.key_id = Some(key_id.clone());
+                        proto
+                    });
+                    proto.key_data = waproto::protobuf::MessageField::some({
+                        let mut proto = wa::message::AppStateSyncKeyData::default();
+                        proto.key_data = Some(vec![7u8; 32]);
+                        proto.fingerprint = waproto::protobuf::MessageField::some({
+                            let mut proto = wa::message::AppStateSyncKeyFingerprint::default();
+                            proto.raw_id = Some(1);
+                            proto.current_index = Some(0);
+                            proto.device_indexes = vec![0];
+                            proto
+                        });
+                        proto.timestamp = Some(123);
+                        proto
+                    });
+                    proto
+                }];
+                proto
+            });
+            proto
+        });
+        proto_
     };
     let padded = MessageUtils::encode_and_pad(&share);
     let backend = client.persistence_manager.backend();
@@ -9449,17 +13204,19 @@ async fn app_state_sync_key_share_honored_only_from_self() {
 
 #[tokio::test]
 async fn app_state_sync_key_request_preserves_known_and_orphan_ids() {
-    use buffa::Message as _;
+    use waproto::protobuf::Message as _;
 
     let client = crate::test_utils::create_test_client().await;
     let backend = client.persistence_manager.backend();
     let known_id = vec![1, 2, 3, 4, 5, 6];
     let orphan_id = vec![6, 5, 4, 3, 2, 1];
     let corrupt_id = vec![9, 8, 7, 6, 5, 4];
-    let fingerprint = wa::message::AppStateSyncKeyFingerprint {
-        raw_id: Some(7),
-        current_index: Some(3),
-        device_indexes: vec![0, 3],
+    let fingerprint = {
+        let mut proto = wa::message::AppStateSyncKeyFingerprint::default();
+        proto.raw_id = Some(7);
+        proto.current_index = Some(3);
+        proto.device_indexes = vec![0, 3];
+        proto
     };
     backend
         .set_sync_key(
@@ -9484,19 +13241,31 @@ async fn app_state_sync_key_request_preserves_known_and_orphan_ids() {
         .await
         .unwrap();
 
-    let request = wa::message::AppStateSyncKeyRequest {
-        key_ids: vec![
-            wa::message::AppStateSyncKeyId {
-                key_id: Some(known_id.clone()),
+    let request = {
+        let mut proto = wa::message::AppStateSyncKeyRequest::default();
+        proto.key_ids = vec![
+            {
+                let mut proto = wa::message::AppStateSyncKeyId::default();
+                proto.key_id = Some(known_id.clone());
+                proto
             },
-            wa::message::AppStateSyncKeyId {
-                key_id: Some(orphan_id.clone()),
+            {
+                let mut proto = wa::message::AppStateSyncKeyId::default();
+                proto.key_id = Some(orphan_id.clone());
+                proto
             },
-            wa::message::AppStateSyncKeyId {
-                key_id: Some(corrupt_id.clone()),
+            {
+                let mut proto = wa::message::AppStateSyncKeyId::default();
+                proto.key_id = Some(corrupt_id.clone());
+                proto
             },
-            wa::message::AppStateSyncKeyId { key_id: None },
-        ],
+            {
+                let mut proto = wa::message::AppStateSyncKeyId::default();
+                proto.key_id = None;
+                proto
+            },
+        ];
+        proto
     };
     let share = client
         .build_app_state_sync_key_share(&request)
@@ -9537,9 +13306,9 @@ async fn app_state_sync_key_request_preserves_known_and_orphan_ids() {
 
 #[tokio::test]
 async fn app_state_key_share_waits_outside_the_offline_message_lane() {
-    use buffa::Message as _;
     use std::sync::atomic::Ordering;
     use wacore::messages::MessageUtils;
+    use waproto::protobuf::Message as _;
 
     let (client, transport) = capturing_client("appstate_key_share_offline").await;
     let requester_str = "5511000000001:33@s.whatsapp.net";
@@ -9562,19 +13331,23 @@ async fn app_state_key_share_waits_outside_the_offline_message_lane() {
     client.swap_message_semaphore(1);
     assert!(client.inbound_commit_batch.is_active());
     let requested_key_id = vec![1, 2, 3, 4];
-    let request = wa::Message {
-        protocol_message: buffa::MessageField::some(wa::message::ProtocolMessage {
-            r#type: Some(wa::message::protocol_message::Type::AppStateSyncKeyRequest),
-            app_state_sync_key_request: buffa::MessageField::some(
-                wa::message::AppStateSyncKeyRequest {
-                    key_ids: vec![wa::message::AppStateSyncKeyId {
-                        key_id: Some(requested_key_id.clone()),
-                    }],
-                },
-            ),
-            ..Default::default()
-        }),
-        ..Default::default()
+    let request = {
+        let mut proto_ = wa::Message::default();
+        proto_.protocol_message = waproto::protobuf::MessageField::some({
+            let mut proto_ = wa::message::ProtocolMessage::default();
+            proto_.r#type = Some(wa::message::protocol_message::Type::AppStateSyncKeyRequest);
+            proto_.app_state_sync_key_request = waproto::protobuf::MessageField::some({
+                let mut proto = wa::message::AppStateSyncKeyRequest::default();
+                proto.key_ids = vec![{
+                    let mut proto = wa::message::AppStateSyncKeyId::default();
+                    proto.key_id = Some(requested_key_id.clone());
+                    proto
+                }];
+                proto
+            });
+            proto_
+        });
+        proto_
     };
     let mut info = create_test_message_info(requester_str, "AKR_OFFLINE", requester_str);
     info.source.is_from_me = true;
@@ -9644,10 +13417,12 @@ async fn app_state_key_share_waits_outside_the_offline_message_lane() {
         "a non-durable request must not put a key share on the wire"
     );
 
-    let fingerprint = wa::message::AppStateSyncKeyFingerprint {
-        raw_id: Some(42),
-        current_index: Some(1),
-        device_indexes: vec![0, 1],
+    let fingerprint = {
+        let mut proto = wa::message::AppStateSyncKeyFingerprint::default();
+        proto.raw_id = Some(42);
+        proto.current_index = Some(1);
+        proto.device_indexes = vec![0, 1];
+        proto
     };
     client
         .persistence_manager
@@ -9736,10 +13511,14 @@ async fn app_state_key_share_transport_retry_waits_for_reconnect() {
         .flush(&*client.runtime, std::time::Duration::from_secs(1))
         .await;
     let sent_before = transport.sent_count();
-    let request = wa::message::AppStateSyncKeyRequest {
-        key_ids: vec![wa::message::AppStateSyncKeyId {
-            key_id: Some(vec![4, 3, 2, 1]),
-        }],
+    let request = {
+        let mut proto = wa::message::AppStateSyncKeyRequest::default();
+        proto.key_ids = vec![{
+            let mut proto = wa::message::AppStateSyncKeyId::default();
+            proto.key_id = Some(vec![4, 3, 2, 1]);
+            proto
+        }];
+        proto
     };
 
     transport.fail_next_sends(1);
@@ -9762,7 +13541,7 @@ async fn app_state_key_share_transport_retry_waits_for_reconnect() {
     // A new connection generation is a new Noise session: production reruns the
     // handshake and installs fresh keys and counters. Swap the socket to match,
     // since the one the failed frame poisoned dies with the old connection.
-    client.connection_generation.fetch_add(1, Ordering::AcqRel);
+    client.advance_generation_for_test(1, Ordering::AcqRel);
     *client.noise_socket.lock().unwrap() = Some(Arc::new(crate::socket::NoiseSocket::new(
         Arc::new(crate::runtime_impl::TokioRuntime),
         transport.clone() as Arc<dyn crate::transport::Transport>,
@@ -9807,10 +13586,14 @@ async fn app_state_key_share_preparation_failure_is_retried() {
         .store(1, Ordering::Release);
     client.schedule_app_state_sync_key_share(
         requester,
-        wa::message::AppStateSyncKeyRequest {
-            key_ids: vec![wa::message::AppStateSyncKeyId {
-                key_id: Some(vec![4, 3, 2, 1]),
-            }],
+        {
+            let mut proto = wa::message::AppStateSyncKeyRequest::default();
+            proto.key_ids = vec![{
+                let mut proto = wa::message::AppStateSyncKeyId::default();
+                proto.key_id = Some(vec![4, 3, 2, 1]);
+                proto
+            }];
+            proto
         },
         None,
     );
@@ -9850,10 +13633,14 @@ async fn app_state_key_share_survives_a_closed_flush_scope() {
         .flush(&*client.runtime, std::time::Duration::from_secs(1))
         .await;
     let sent_before = transport.sent_count();
-    let request = wa::message::AppStateSyncKeyRequest {
-        key_ids: vec![wa::message::AppStateSyncKeyId {
-            key_id: Some(vec![4, 3, 2, 1]),
-        }],
+    let request = {
+        let mut proto = wa::message::AppStateSyncKeyRequest::default();
+        proto.key_ids = vec![{
+            let mut proto = wa::message::AppStateSyncKeyId::default();
+            proto.key_id = Some(vec![4, 3, 2, 1]);
+            proto
+        }];
+        proto
     };
 
     client.outbound_flush.close();
@@ -9868,7 +13655,7 @@ async fn app_state_key_share_survives_a_closed_flush_scope() {
     .expect("key-share job should observe the closed scope");
     assert_eq!(transport.sent_count(), sent_before);
 
-    client.connection_generation.fetch_add(1, Ordering::AcqRel);
+    client.advance_generation_for_test(1, Ordering::AcqRel);
     client.outbound_flush.reopen();
     client.offline_sync_notifier.notify(usize::MAX);
     tokio::time::timeout(std::time::Duration::from_secs(2), async {
@@ -9885,32 +13672,38 @@ async fn app_state_key_share_survives_a_closed_flush_scope() {
 /// LID-PN cache and flip the account to LID wire addressing.
 #[tokio::test]
 async fn lid_migration_mapping_sync_honored_only_from_self() {
-    use buffa::Message as _;
     use wacore::messages::MessageUtils;
+    use waproto::protobuf::Message as _;
 
     let client = crate::test_utils::create_test_client().await;
     ensure_bob_paired(&client).await;
 
     let peer_pn = "5510000123456";
     let peer_lid = "222000033334444";
-    let payload = wa::LIDMigrationMappingSyncPayload {
-        pn_to_lid_mappings: vec![wa::LIDMigrationMapping {
-            pn: peer_pn.parse().unwrap(),
-            assigned_lid: peer_lid.parse().unwrap(),
-            latest_lid: None,
-        }],
-        chat_db_migration_timestamp: None,
+    let payload = {
+        let mut proto = wa::LIDMigrationMappingSyncPayload::default();
+        proto.pn_to_lid_mappings = vec![{
+            let mut proto = wa::LIDMigrationMapping::default();
+            proto.pn = peer_pn.parse().unwrap();
+            proto.assigned_lid = peer_lid.parse().unwrap();
+            proto.latest_lid = None;
+            proto
+        }];
+        proto.chat_db_migration_timestamp = None;
+        proto
     };
-    let sync = wa::Message {
-        protocol_message: buffa::MessageField::some(wa::message::ProtocolMessage {
-            lid_migration_mapping_sync_message: buffa::MessageField::some(
-                wa::LIDMigrationMappingSyncMessage {
-                    encoded_mapping_payload: Some(payload.encode_to_vec()),
-                },
-            ),
-            ..Default::default()
-        }),
-        ..Default::default()
+    let sync = {
+        let mut proto_ = wa::Message::default();
+        proto_.protocol_message = waproto::protobuf::MessageField::some({
+            let mut proto = wa::message::ProtocolMessage::default();
+            proto.lid_migration_mapping_sync_message = waproto::protobuf::MessageField::some({
+                let mut proto = wa::LIDMigrationMappingSyncMessage::default();
+                proto.encoded_mapping_payload = Some(payload.encode_to_vec());
+                proto
+            });
+            proto
+        });
+        proto_
     };
     let padded = MessageUtils::encode_and_pad(&sync);
 
@@ -9981,11 +13774,13 @@ fn find_message_nack_error(frames: &[bytes::Bytes], id: &str) -> Option<u32> {
 }
 
 fn encode_message_secret_message(iv: &[u8], payload: &[u8]) -> Vec<u8> {
-    use buffa::Message as _;
-    let ms = wa::MessageSecretMessage {
-        version: Some(1),
-        enc_iv: Some(iv.to_vec()),
-        enc_payload: Some(payload.to_vec()),
+    use waproto::protobuf::Message as _;
+    let ms = {
+        let mut proto = wa::MessageSecretMessage::default();
+        proto.version = Some(1);
+        proto.enc_iv = Some(iv.to_vec());
+        proto.enc_payload = Some(payload.to_vec());
+        proto
     };
     let mut out = Vec::with_capacity(ms.encoded_len() as usize);
     ms.encode(&mut out);
@@ -10015,6 +13810,125 @@ where
     None
 }
 
+#[tokio::test]
+async fn plaintext_ownership_boundary_preserves_carrier_and_resend_dispatch() {
+    use wacore::messages::MessageUtils;
+
+    let client = crate::test_utils::create_test_client().await;
+    let collector = Arc::new(crate::test_utils::TestEventCollector::default());
+    let _subscription = client.subscribe_handler(collector.clone());
+    let info = Arc::new(MessageInfo {
+        id: "DELAYED_PLAINTEXT".into(),
+        source: wacore::types::message::MessageSource {
+            chat: "15550000101@s.whatsapp.net".parse().unwrap(),
+            sender: "15550000101@s.whatsapp.net".parse().unwrap(),
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    let mut message = wa::Message::default();
+    message
+        .sender_key_distribution_message
+        .get_or_insert_default();
+    let carrier = client
+        .handle_decrypted_plaintext(
+            "msg",
+            MessageUtils::encode_and_pad(&message),
+            2,
+            0,
+            Default::default(),
+            &info,
+        )
+        .await
+        .unwrap();
+    assert!(carrier.skdm_only);
+    assert!(!carrier.dispatched);
+    assert!(
+        collector
+            .events()
+            .iter()
+            .all(|event| !matches!(event.as_ref(), Event::Messages(_)))
+    );
+    assert!(!client.message_already_dispatched(&info).await);
+
+    // The same carrier with visible content must publish once, and its resend
+    // must still take the duplicate path rather than the SKDM-only exit.
+    message.conversation = Some("visible carrier".into());
+    for _ in 0..2 {
+        let outcome = client
+            .handle_decrypted_plaintext(
+                "msg",
+                MessageUtils::encode_and_pad(&message),
+                2,
+                0,
+                Default::default(),
+                &info,
+            )
+            .await
+            .unwrap();
+        assert!(outcome.dispatched);
+        assert!(!outcome.skdm_only);
+    }
+    let events = collector.events();
+    let messages: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event.as_ref() {
+            Event::Messages(batch) => Some(batch.messages.iter()),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    assert_eq!(messages.len(), 1);
+    assert_eq!(
+        messages[0].message.conversation.as_deref(),
+        Some("visible carrier")
+    );
+    assert!(messages[0].message.sender_key_distribution_message.is_set());
+    assert!(Arc::ptr_eq(&info, &messages[0].info));
+    assert_eq!(client.stats().messages_suppressed_duplicate, 1);
+}
+
+#[tokio::test]
+async fn shared_plaintext_dispatch_keeps_the_event_message_allocation() {
+    let client = crate::test_utils::create_test_client().await;
+    let collector = Arc::new(crate::test_utils::TestEventCollector::default());
+    let _subscription = client.subscribe_handler(collector.clone());
+    let info = Arc::new(MessageInfo {
+        id: "SHARED_PLAINTEXT".into(),
+        source: wacore::types::message::MessageSource {
+            chat: "15550000101@s.whatsapp.net".parse().unwrap(),
+            sender: "15550000101@s.whatsapp.net".parse().unwrap(),
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    let message = Arc::new({
+        let mut proto = wa::Message::default();
+        proto.conversation = Some("shared plaintext".into());
+        proto
+    });
+    assert!(matches!(
+        client
+            .dispatch_shared_message_with_decrypted(Arc::clone(&message), &info, false, None)
+            .await,
+        InboundCommitState::Durable
+    ));
+    let event = collect_event(
+        &client,
+        collector,
+        |event| matches!(event, Event::Messages(_)),
+        1000,
+    )
+    .await
+    .expect("plaintext event");
+    let Event::Messages(batch) = event.as_ref() else {
+        panic!("expected Messages");
+    };
+    assert_eq!(batch.messages.len(), 1);
+    assert!(Arc::ptr_eq(&message, &batch.messages[0].message));
+    assert!(Arc::ptr_eq(&info, &batch.messages[0].info));
+}
+
 fn legacy_edit_text(msg: &wa::Message) -> Option<&str> {
     msg.protocol_message
         .as_option()
@@ -10023,29 +13937,35 @@ fn legacy_edit_text(msg: &wa::Message) -> Option<&str> {
 }
 
 fn inner_message_edit(text: &str, next_secret: Option<Vec<u8>>) -> wa::Message {
-    wa::Message {
-        protocol_message: buffa::MessageField::some(wa::message::ProtocolMessage {
-            key: buffa::MessageField::some(wa::MessageKey {
-                remote_jid: Some("5511777776666@s.whatsapp.net".to_string()),
-                from_me: Some(false),
-                id: Some("PARENT_EDIT".to_string()),
-                participant: None,
-            }),
-            r#type: Some(wa::message::protocol_message::Type::MessageEdit),
-            edited_message: buffa::MessageField::some(wa::Message {
-                conversation: Some(text.to_string()),
-                ..Default::default()
-            }),
-            timestamp_ms: Some(1_770_000_000_000),
-            ..Default::default()
-        }),
-        message_context_info: next_secret
-            .map(|secret| wa::MessageContextInfo {
-                message_secret: Some(secret),
-                ..Default::default()
+    {
+        let mut proto_ = wa::Message::default();
+        proto_.protocol_message = waproto::protobuf::MessageField::some({
+            let mut proto_ = wa::message::ProtocolMessage::default();
+            proto_.key = waproto::protobuf::MessageField::some({
+                let mut proto = wa::MessageKey::default();
+                proto.remote_jid = Some("5511777776666@s.whatsapp.net".to_string());
+                proto.from_me = Some(false);
+                proto.id = Some("PARENT_EDIT".to_string());
+                proto.participant = None;
+                proto
+            });
+            proto_.r#type = Some(wa::message::protocol_message::Type::MessageEdit);
+            proto_.edited_message = waproto::protobuf::MessageField::some({
+                let mut proto = wa::Message::default();
+                proto.conversation = Some(text.to_string());
+                proto
+            });
+            proto_.timestamp_ms = Some(1_770_000_000_000);
+            proto_
+        });
+        proto_.message_context_info = next_secret
+            .map(|secret| {
+                let mut proto = wa::MessageContextInfo::default();
+                proto.message_secret = Some(secret);
+                proto
             })
-            .into(),
-        ..Default::default()
+            .into();
+        proto_
     }
 }
 
@@ -10070,17 +13990,19 @@ fn encrypted_message_edit(
     )
     .expect("test edit encryption");
 
-    wa::Message {
-        secret_encrypted_message: buffa::MessageField::some(wa::message::SecretEncryptedMessage {
-            target_message_key: buffa::MessageField::some(target_key),
-            enc_payload: Some(enc_payload),
-            enc_iv: Some(enc_iv.to_vec()),
-            secret_enc_type: Some(
-                wa::message::secret_encrypted_message::SecretEncType::MessageEdit,
-            ),
-            remote_key_id: None,
-        }),
-        ..Default::default()
+    {
+        let mut proto = wa::Message::default();
+        proto.secret_encrypted_message = waproto::protobuf::MessageField::some({
+            let mut proto = wa::message::SecretEncryptedMessage::default();
+            proto.target_message_key = waproto::protobuf::MessageField::some(target_key);
+            proto.enc_payload = Some(enc_payload);
+            proto.enc_iv = Some(enc_iv.to_vec());
+            proto.secret_enc_type =
+                Some(wa::message::secret_encrypted_message::SecretEncType::MessageEdit);
+            proto.remote_key_id = None;
+            proto
+        });
+        proto
     }
 }
 
@@ -10110,11 +14032,13 @@ async fn secret_encrypted_message_edit_dispatches_legacy_edit() {
         },
         ..Default::default()
     });
-    let target_key = wa::MessageKey {
-        remote_jid: Some(chat.to_string()),
-        from_me: Some(false),
-        id: Some(parent_id.to_string()),
-        participant: None,
+    let target_key = {
+        let mut proto = wa::MessageKey::default();
+        proto.remote_jid = Some(chat.to_string());
+        proto.from_me = Some(false);
+        proto.id = Some(parent_id.to_string());
+        proto.participant = None;
+        proto
     };
     let msg = encrypted_message_edit(target_key, chat, chat, parent_id, &secret, "edited", None);
 
@@ -10172,11 +14096,13 @@ async fn secret_encrypted_peer_edit_resolves_sender_from_envelope() {
         ..Default::default()
     });
     // Editor's frame: from_me = true, no participant, even in a group.
-    let target_key = wa::MessageKey {
-        remote_jid: Some(group.to_string()),
-        from_me: Some(true),
-        id: Some(parent_id.to_string()),
-        participant: None,
+    let target_key = {
+        let mut proto = wa::MessageKey::default();
+        proto.remote_jid = Some(group.to_string());
+        proto.from_me = Some(true);
+        proto.id = Some(parent_id.to_string());
+        proto.participant = None;
+        proto
     };
     // HKDF binds the real author (peer) as both original sender and editor.
     let msg = encrypted_message_edit(target_key, peer, peer, parent_id, &secret, "edited", None);
@@ -10231,8 +14157,7 @@ async fn run_secret_edit_with_window(test_id: &str, parent_ts: i64, edit_offset:
 
     let info = Arc::new(MessageInfo {
         id: edit_id.into(),
-        timestamp: chrono::DateTime::<chrono::Utc>::from_timestamp(parent_ts + edit_offset, 0)
-            .unwrap(),
+        timestamp: wacore::time::Timestamp::from_secs(parent_ts + edit_offset).unwrap(),
         source: crate::types::message::MessageSource {
             chat: chat.parse().unwrap(),
             sender: chat.parse().unwrap(),
@@ -10240,11 +14165,13 @@ async fn run_secret_edit_with_window(test_id: &str, parent_ts: i64, edit_offset:
         },
         ..Default::default()
     });
-    let target_key = wa::MessageKey {
-        remote_jid: Some(chat.to_string()),
-        from_me: Some(false),
-        id: Some(parent_id.to_string()),
-        participant: None,
+    let target_key = {
+        let mut proto = wa::MessageKey::default();
+        proto.remote_jid = Some(chat.to_string());
+        proto.from_me = Some(false);
+        proto.id = Some(parent_id.to_string());
+        proto.participant = None;
+        proto
     };
     let msg = encrypted_message_edit(target_key, chat, chat, parent_id, &secret, "edited", None);
     client.dispatch_parsed_message(msg, &info, false).await;
@@ -10365,8 +14292,7 @@ async fn run_secret_edit_via_resolver(
 
     let info = Arc::new(MessageInfo {
         id: edit_id.into(),
-        timestamp: chrono::DateTime::<chrono::Utc>::from_timestamp(parent_ts + edit_offset, 0)
-            .unwrap(),
+        timestamp: wacore::time::Timestamp::from_secs(parent_ts + edit_offset).unwrap(),
         source: crate::types::message::MessageSource {
             chat: chat.parse().unwrap(),
             sender: chat.parse().unwrap(),
@@ -10374,11 +14300,13 @@ async fn run_secret_edit_via_resolver(
         },
         ..Default::default()
     });
-    let target_key = wa::MessageKey {
-        remote_jid: Some(chat.to_string()),
-        from_me: Some(false),
-        id: Some(parent_id.to_string()),
-        participant: None,
+    let target_key = {
+        let mut proto = wa::MessageKey::default();
+        proto.remote_jid = Some(chat.to_string());
+        proto.from_me = Some(false);
+        proto.id = Some(parent_id.to_string());
+        proto.participant = None;
+        proto
     };
     let msg = encrypted_message_edit(target_key, chat, chat, parent_id, &secret, "edited", None);
     client.dispatch_parsed_message(msg, &info, false).await;
@@ -10502,11 +14430,13 @@ async fn store_hit_does_not_consult_the_resolver() {
         },
         ..Default::default()
     });
-    let target_key = wa::MessageKey {
-        remote_jid: Some(chat.to_string()),
-        from_me: Some(false),
-        id: Some(parent_id.to_string()),
-        participant: None,
+    let target_key = {
+        let mut proto = wa::MessageKey::default();
+        proto.remote_jid = Some(chat.to_string());
+        proto.from_me = Some(false);
+        proto.id = Some(parent_id.to_string());
+        proto.participant = None;
+        proto
     };
     let msg = encrypted_message_edit(target_key, chat, chat, parent_id, &secret, "edited", None);
     client.dispatch_parsed_message(msg, &info, false).await;
@@ -10603,11 +14533,13 @@ async fn secret_encrypted_edit_decrypts_via_resolver_when_store_empty() {
         },
         ..Default::default()
     });
-    let target_key = wa::MessageKey {
-        remote_jid: Some(chat.to_string()),
-        from_me: Some(false),
-        id: Some(parent_id.to_string()),
-        participant: None,
+    let target_key = {
+        let mut proto = wa::MessageKey::default();
+        proto.remote_jid = Some(chat.to_string());
+        proto.from_me = Some(false);
+        proto.id = Some(parent_id.to_string());
+        proto.participant = None;
+        proto
     };
     let msg = encrypted_message_edit(
         target_key,
@@ -10705,11 +14637,13 @@ async fn secret_encrypted_resend_resolves_parent_secret_once() {
         },
         ..Default::default()
     });
-    let target_key = wa::MessageKey {
-        remote_jid: Some(chat.to_string()),
-        from_me: Some(false),
-        id: Some(parent_id.to_string()),
-        participant: None,
+    let target_key = {
+        let mut proto = wa::MessageKey::default();
+        proto.remote_jid = Some(chat.to_string());
+        proto.from_me = Some(false);
+        proto.id = Some(parent_id.to_string());
+        proto.participant = None;
+        proto
     };
     let mut first_calls = 0;
     for (index, text) in ["first", "second"].iter().enumerate() {
@@ -10755,6 +14689,207 @@ async fn secret_encrypted_resend_resolves_parent_secret_once() {
 }
 
 #[tokio::test]
+async fn raw_pending_live_equal_parts_survive_prefix_cleanup_and_later_hook_failure() {
+    use crate::InboundDurabilityHook;
+    use std::sync::atomic::AtomicUsize;
+    use wacore::messages::MessageUtils;
+    use wacore::store::in_memory::InMemoryBackend;
+    use wacore::store::traits::ProtocolStore;
+    struct Hook {
+        calls: AtomicUsize,
+        fail_second: bool,
+    }
+    #[async_trait::async_trait]
+    impl InboundDurabilityHook for Hook {
+        async fn on_messages(
+            &self,
+            _: Arc<Client>,
+            _: &[wacore::types::events::InboundMessage],
+        ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+            if self.calls.fetch_add(1, Ordering::Relaxed) == 1 && self.fail_second {
+                return Err(anyhow::anyhow!("injected second-part hook failure").into());
+            }
+            Ok(())
+        }
+    }
+    for before_decrypt in [false, true] {
+        for cleanup_failure in [false, true] {
+            for hook_failure in [false, true] {
+                let backend = Arc::new(InMemoryBackend::new());
+                let client =
+                    crate::test_utils::create_test_client_with_backend(backend.clone()).await;
+                client.enter_live_mode_for_tests();
+                client
+                    .inbound_durability_hook
+                    .set(Arc::new(Hook {
+                        calls: AtomicUsize::new(0),
+                        fail_second: hook_failure,
+                    }))
+                    .ok()
+                    .unwrap();
+                let (handler, rx) = wacore::types::events::ChannelEventHandler::new();
+                client.core.event_bus.subscribe_handler(handler).detach();
+                let info = Arc::new(create_test_message_info(
+                    "100@g.us",
+                    "LIVE_EQUAL_PARTS",
+                    "200@s.whatsapp.net",
+                ));
+                let mut message = wa::Message::default();
+                message.conversation = Some("equal genuine parts".into());
+                let producer = raw_pending::StanzaOrigin::new();
+                let _admission = client
+                    .inbound_commit_batch
+                    .live_retention
+                    .reserve(producer, 1024, 2)
+                    .unwrap();
+                if cleanup_failure {
+                    backend.fail_one_pending_delete(0, false);
+                }
+                for index in 0..2 {
+                    client
+                        .handle_decrypted_plaintext_in_scope(
+                            "msg",
+                            MessageUtils::encode_and_pad(&message).into(),
+                            2,
+                            receive::PlaintextSlot {
+                                index,
+                                annotations: Default::default(),
+                                producer,
+                                receipt: None,
+                            },
+                            &info,
+                        )
+                        .await
+                        .unwrap();
+                }
+                assert_eq!(
+                    message_events_for_id(&rx, "LIVE_EQUAL_PARTS").0,
+                    if hook_failure { 1 } else { 2 },
+                    "completed claims must not suppress a fresh sibling slot"
+                );
+                if hook_failure {
+                    let redelivery = Arc::new((*info).clone());
+                    if before_decrypt {
+                        // Ordinary receive recovery must preserve the unclaimed
+                        // occurrence before decrypting the redelivered carrier.
+                        client
+                            .persist_live_retained_before_decrypt(&redelivery)
+                            .await
+                            .unwrap();
+                    } else {
+                        assert!(client.ack_or_replay_to_hook(&redelivery).await);
+                    }
+                    assert_eq!(
+                        message_events_for_id(&rx, "LIVE_EQUAL_PARTS").0,
+                        1,
+                        "recovery must publish only the still-unpublished equal part"
+                    );
+                }
+                assert!(
+                    backend
+                        .get_pending_inbound("100@g.us", "200@s.whatsapp.net", "LIVE_EQUAL_PARTS")
+                        .await
+                        .unwrap()
+                        .is_none()
+                );
+                assert!(rx.try_recv().is_err());
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn claimed_secret_resend_retains_resolved_projection_after_cleanup_failure() {
+    use crate::InboundDurabilityHook;
+    use wacore::messages::MessageUtils;
+    use wacore::store::in_memory::InMemoryBackend;
+    use wacore::store::traits::{MsgSecretStore, ProtocolStore};
+    struct Hook(std::sync::Mutex<Vec<Arc<wa::Message>>>);
+    #[async_trait::async_trait]
+    impl InboundDurabilityHook for Hook {
+        async fn on_messages(
+            &self,
+            _: Arc<Client>,
+            batch: &[wacore::types::events::InboundMessage],
+        ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+            self.0
+                .lock()
+                .unwrap()
+                .extend(batch.iter().map(|m| m.message.clone()));
+            Ok(())
+        }
+    }
+    let backend = Arc::new(InMemoryBackend::new());
+    let client = crate::test_utils::create_test_client_with_backend(backend.clone()).await;
+    seed_test_pn(&client).await;
+    client.enter_live_mode_for_tests();
+    let hook = Arc::new(Hook(std::sync::Mutex::new(Vec::new())));
+    client
+        .inbound_durability_hook
+        .set(hook.clone())
+        .ok()
+        .unwrap();
+    let (handler, rx) = wacore::types::events::ChannelEventHandler::new();
+    client.core.event_bus.subscribe_handler(handler).detach();
+    let chat = "5511777776666@s.whatsapp.net";
+    let secret = [0x42; 32];
+    backend
+        .put_msg_secret(chat, chat, "SECRET_PARENT", &secret)
+        .await
+        .unwrap();
+    let info = Arc::new(create_test_message_info(chat, "SECRET_RETRY", chat));
+    let mut target = wa::MessageKey::default();
+    target.remote_jid = Some(chat.into());
+    target.from_me = Some(false);
+    target.id = Some("SECRET_PARENT".into());
+    let msg = encrypted_message_edit(
+        target,
+        chat,
+        chat,
+        "SECRET_PARENT",
+        &secret,
+        "resolved edit",
+        None,
+    );
+    backend.set_fail_pending_delete(Some(false));
+    for _ in 0..2 {
+        let outcome = client
+            .handle_decrypted_plaintext(
+                "msg",
+                MessageUtils::encode_and_pad(&msg),
+                2,
+                0,
+                Default::default(),
+                &info,
+            )
+            .await
+            .unwrap();
+        assert!(!outcome.delivered);
+    }
+    let bytes = backend
+        .get_pending_inbound(chat, chat, "SECRET_RETRY")
+        .await
+        .unwrap()
+        .unwrap();
+    let journal = raw_pending::PendingJournal::decode(bytes.into()).unwrap();
+    for occurrence in journal.occurrences {
+        let projection = waproto::codec::message_decode(&occurrence.projection).unwrap();
+        assert!(projection.secret_encrypted_message.is_unset());
+        assert_eq!(legacy_edit_text(&projection), Some("resolved edit"));
+    }
+    assert_eq!(message_events_for_id(&rx, "SECRET_RETRY").0, 1);
+    backend.set_fail_pending_delete(None);
+    client.cleanup_connection_state().await;
+    client.enter_live_mode_for_tests();
+    assert!(client.ack_or_replay_to_hook(&info).await);
+    assert_eq!(message_events_for_id(&rx, "SECRET_RETRY").0, 0);
+    for projection in hook.0.lock().unwrap().iter() {
+        assert!(projection.secret_encrypted_message.is_unset());
+        assert_eq!(legacy_edit_text(projection), Some("resolved edit"));
+    }
+}
+
+#[tokio::test]
 async fn decrypted_message_edit_recaptures_secret_for_next_edit() {
     let (client, _transport) = capturing_client("secret_edit_chain").await;
     let collector = Arc::new(crate::test_utils::TestEventCollector::default());
@@ -10771,11 +14906,13 @@ async fn decrypted_message_edit_recaptures_secret_for_next_edit() {
         .await
         .unwrap();
 
-    let target_key = wa::MessageKey {
-        remote_jid: Some(chat.to_string()),
-        from_me: Some(false),
-        id: Some(parent_id.to_string()),
-        participant: None,
+    let target_key = {
+        let mut proto = wa::MessageKey::default();
+        proto.remote_jid = Some(chat.to_string());
+        proto.from_me = Some(false);
+        proto.id = Some(parent_id.to_string());
+        proto.participant = None;
+        proto
     };
     let first_info = Arc::new(MessageInfo {
         id: "EDIT_CHAIN_1".into(),
@@ -10889,11 +15026,13 @@ async fn secret_encrypted_message_edit_uses_lid_pn_fallback_in_group() {
         },
         ..Default::default()
     });
-    let target_key = wa::MessageKey {
-        remote_jid: Some(chat.to_string()),
-        from_me: Some(false),
-        id: Some(parent_id.to_string()),
-        participant: Some(sender_lid.to_string()),
+    let target_key = {
+        let mut proto = wa::MessageKey::default();
+        proto.remote_jid = Some(chat.to_string());
+        proto.from_me = Some(false);
+        proto.id = Some(parent_id.to_string());
+        proto.participant = Some(sender_lid.to_string());
+        proto
     };
     let msg = encrypted_message_edit(
         target_key,
@@ -10972,11 +15111,13 @@ async fn decrypted_message_edit_refreshes_alternate_secret_alias() {
         },
         ..Default::default()
     });
-    let first_target_key = wa::MessageKey {
-        remote_jid: Some(chat.to_string()),
-        from_me: Some(false),
-        id: Some(parent_id.to_string()),
-        participant: Some(sender_lid.to_string()),
+    let first_target_key = {
+        let mut proto = wa::MessageKey::default();
+        proto.remote_jid = Some(chat.to_string());
+        proto.from_me = Some(false);
+        proto.id = Some(parent_id.to_string());
+        proto.participant = Some(sender_lid.to_string());
+        proto
     };
     let first_msg = encrypted_message_edit(
         first_target_key,
@@ -11013,11 +15154,13 @@ async fn decrypted_message_edit_refreshes_alternate_secret_alias() {
         },
         ..Default::default()
     });
-    let second_target_key = wa::MessageKey {
-        remote_jid: Some(chat.to_string()),
-        from_me: Some(false),
-        id: Some(parent_id.to_string()),
-        participant: Some(sender_pn.to_string()),
+    let second_target_key = {
+        let mut proto = wa::MessageKey::default();
+        proto.remote_jid = Some(chat.to_string());
+        proto.from_me = Some(false);
+        proto.id = Some(parent_id.to_string());
+        proto.participant = Some(sender_pn.to_string());
+        proto
     };
     let second_msg = encrypted_message_edit(
         second_target_key,
@@ -11075,12 +15218,13 @@ async fn msmsg_decrypts_when_secret_is_stored() {
         .await
         .unwrap();
 
-    let plaintext_msg = wa::Message {
-        conversation: Some("hi from bot".to_string()),
-        ..Default::default()
+    let plaintext_msg = {
+        let mut proto = wa::Message::default();
+        proto.conversation = Some("hi from bot".to_string());
+        proto
     };
     let pt_bytes = {
-        use buffa::Message as _;
+        use waproto::protobuf::Message as _;
         let mut v = Vec::with_capacity(plaintext_msg.encoded_len() as usize);
         plaintext_msg.encode(&mut v);
         v
@@ -11114,7 +15258,7 @@ async fn msmsg_decrypts_when_secret_is_stored() {
 
     let got = collect_event(
         &client,
-        collector,
+        collector.clone(),
         |e| {
             e.messages().any(|m| {
                 let (msg, info) = (&m.message, &m.info);
@@ -11128,6 +15272,49 @@ async fn msmsg_decrypts_when_secret_is_stored() {
         got.is_some(),
         "msmsg decryption + dispatch must surface Event::Messages"
     );
+    assert!(
+        bot_placeholders(&collector).is_empty(),
+        "a decrypted bot reply must not also leave a placeholder"
+    );
+}
+
+/// The `UndecryptableMessage` events a failed bot reply left, as
+/// `(id, is_unavailable, type, mode)`.
+fn bot_placeholders(
+    collector: &crate::test_utils::TestEventCollector,
+) -> Vec<(
+    String,
+    bool,
+    crate::types::events::UnavailableType,
+    DecryptFailMode,
+)> {
+    collector
+        .events()
+        .iter()
+        .filter_map(|e| match &**e {
+            Event::UndecryptableMessage(u) => Some((
+                u.info.id.to_string(),
+                u.is_unavailable,
+                u.unavailable_type,
+                u.decrypt_fail_mode,
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Waits for the nack of `id` and returns its error code.
+async fn message_nack_code(
+    transport: &crate::transport::mock::CapturingMockTransport,
+    id: &str,
+) -> Option<u32> {
+    for _ in 0..80 {
+        if let Some(code) = find_message_nack_error(&transport.sent(), id) {
+            return Some(code);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    None
 }
 
 /// No secret stored for `target_id` → nack `error=495`, no Message event.
@@ -11181,6 +15368,127 @@ async fn msmsg_without_stored_secret_nacks_495() {
             .all(|e| !e.messages().any(|m| m.info.id == bot_reply_id)),
         "no Message event must be dispatched when decryption failed"
     );
+    // The reply is gone for good once nacked, so the chat must still learn
+    // that it exists (#1243 in ZapFast: replies vanished without a trace).
+    assert_eq!(
+        bot_placeholders(&collector),
+        [(
+            bot_reply_id.to_owned(),
+            false,
+            crate::types::events::UnavailableType::Bot,
+            DecryptFailMode::Show,
+        )],
+        "an unopenable bot reply must leave one Bot placeholder"
+    );
+}
+
+#[tokio::test]
+async fn failing_msmsg_with_custom_sibling_does_not_emit_bot_placeholder() {
+    let (entered_tx, entered) = async_channel::bounded(1);
+    let (release, release_rx) = async_channel::bounded(1);
+    let (finished_tx, finished) = async_channel::bounded(1);
+    let (client, transport) = capturing_client_configured("msmsg_custom_sibling", |builder| {
+        builder.with_enc_handler(
+            "frskmsg",
+            ControlledEncHandler {
+                entered: entered_tx,
+                release: release_rx,
+                finished: finished_tx,
+                fail: false,
+            },
+        )
+    })
+    .await;
+    let collector = Arc::new(crate::test_utils::TestEventCollector::default());
+    client.subscribe_handler(collector.clone()).detach();
+    let node = NodeBuilder::new("message")
+        .attr("from", "867051314767696@bot")
+        .attr("id", "BOT_CUSTOM")
+        .attr("type", "text")
+        .children([
+            NodeBuilder::new("meta")
+                .attr("target_id", "OUTBOUND")
+                .attr("target_sender_jid", "5511000000001@s.whatsapp.net")
+                .build(),
+            NodeBuilder::new("enc")
+                .attr("type", "frskmsg")
+                .bytes(vec![0; 8])
+                .build(),
+            NodeBuilder::new("enc")
+                .attr("type", "msmsg")
+                .attr("v", "2")
+                .bytes(encode_message_secret_message(&[0; 12], &[0; 32]))
+                .build(),
+        ])
+        .build();
+    client
+        .clone()
+        .handle_incoming_message(node_to_arc(node))
+        .await;
+    tokio::time::timeout(std::time::Duration::from_secs(5), entered.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    release.send(()).await.unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), finished.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    for _ in 0..80 {
+        if find_message_nack_error(&transport.sent(), "BOT_CUSTOM").is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    assert_eq!(
+        find_message_nack_error(&transport.sent(), "BOT_CUSTOM"),
+        Some(495)
+    );
+    assert!(bot_placeholders(&collector).is_empty());
+}
+
+/// A bot reply that cannot be opened keeps the hide its `<enc>` asked for.
+#[tokio::test]
+async fn msmsg_without_stored_secret_keeps_hide_mode() {
+    let (client, transport) = capturing_client("msmsg_nosecret_hide").await;
+    let collector = Arc::new(crate::test_utils::TestEventCollector::default());
+    client.subscribe_handler(collector.clone()).detach();
+
+    let bot_reply_id = "BOT_REPLY_NS_HIDE";
+    let our_pn = "5511000000001@s.whatsapp.net";
+    let ms_msg_proto = encode_message_secret_message(&[0u8; 12], &[0u8; 32]);
+    let node = NodeBuilder::new("message")
+        .attr("from", "867051314767696@bot")
+        .attr("id", bot_reply_id)
+        .attr("type", "text")
+        .children([
+            NodeBuilder::new("meta")
+                .attr("target_id", "OUTBOUND_NS_HIDE")
+                .attr("target_sender_jid", our_pn)
+                .build(),
+            NodeBuilder::new("enc")
+                .attr("type", "msmsg")
+                .attr("v", "2")
+                .attr("decrypt-fail", "hide")
+                .bytes(ms_msg_proto)
+                .build(),
+        ])
+        .build();
+    client
+        .clone()
+        .handle_incoming_message(node_to_arc(node))
+        .await;
+
+    assert_eq!(message_nack_code(&transport, bot_reply_id).await, Some(495));
+    assert_eq!(
+        bot_placeholders(&collector),
+        [(
+            bot_reply_id.to_owned(),
+            false,
+            crate::types::events::UnavailableType::Bot,
+            DecryptFailMode::Hide,
+        )]
+    );
 }
 
 /// Tampered ciphertext → GCM tag fails → nack 495.
@@ -11188,6 +15496,8 @@ async fn msmsg_without_stored_secret_nacks_495() {
 async fn msmsg_with_bad_tag_nacks_495() {
     use wacore::bot_message::{BotMessageContext, encrypt_bot_message};
     let (client, transport) = capturing_client("msmsg_bad_tag").await;
+    let collector = Arc::new(crate::test_utils::TestEventCollector::default());
+    client.subscribe_handler(collector.clone()).detach();
 
     let chat = "867051314767696@bot";
     let our_pn = "5511000000001@s.whatsapp.net";
@@ -11240,6 +15550,16 @@ async fn msmsg_with_bad_tag_nacks_495() {
         tokio::time::sleep(std::time::Duration::from_millis(25)).await;
     }
     assert_eq!(code, Some(495));
+    assert_eq!(
+        bot_placeholders(&collector),
+        [(
+            bot_reply_id.to_owned(),
+            false,
+            crate::types::events::UnavailableType::Bot,
+            DecryptFailMode::Show,
+        )],
+        "a bot reply that fails authentication must leave a Bot placeholder"
+    );
 }
 
 /// Bot edit chain: when `<bot edit="inner">` is set, the HKDF msg_id used
@@ -11268,12 +15588,13 @@ async fn msmsg_bot_edit_uses_edit_target_id_for_hkdf() {
         .unwrap();
 
     // Encrypt as if it's the ORIGINAL reply (msg_id = original_reply_id).
-    let plaintext_msg = wa::Message {
-        conversation: Some("edited content".to_string()),
-        ..Default::default()
+    let plaintext_msg = {
+        let mut proto = wa::Message::default();
+        proto.conversation = Some("edited content".to_string());
+        proto
     };
     let pt_bytes = {
-        use buffa::Message as _;
+        use waproto::protobuf::Message as _;
         let mut v = Vec::with_capacity(plaintext_msg.encoded_len() as usize);
         plaintext_msg.encode(&mut v);
         v
@@ -11416,12 +15737,13 @@ async fn msmsg_bot_edit_first_keeps_info_id() {
         .unwrap();
 
     // Encrypt with stanza_id; "first" edit must NOT swap.
-    let plaintext_msg = wa::Message {
-        conversation: Some("first reply".to_string()),
-        ..Default::default()
+    let plaintext_msg = {
+        let mut proto = wa::Message::default();
+        proto.conversation = Some("first reply".to_string());
+        proto
     };
     let pt_bytes = {
-        use buffa::Message as _;
+        use waproto::protobuf::Message as _;
         let mut v = Vec::with_capacity(plaintext_msg.encoded_len() as usize);
         plaintext_msg.encode(&mut v);
         v
@@ -11490,12 +15812,13 @@ async fn msmsg_falls_back_to_info_id_when_primary_uses_edit_target() {
 
     // Encrypt under `stanza_id` even though the stanza will declare
     // edit=inner with edit_target_id (forces a primary-attempt mismatch).
-    let plaintext_msg = wa::Message {
-        conversation: Some("fallback ok".to_string()),
-        ..Default::default()
+    let plaintext_msg = {
+        let mut proto = wa::Message::default();
+        proto.conversation = Some("fallback ok".to_string());
+        proto
     };
     let pt_bytes = {
-        use buffa::Message as _;
+        use waproto::protobuf::Message as _;
         let mut v = Vec::with_capacity(plaintext_msg.encoded_len() as usize);
         plaintext_msg.encode(&mut v);
         v
@@ -11574,12 +15897,13 @@ async fn msmsg_falls_back_to_edit_target_when_primary_uses_info_id() {
         .await
         .unwrap();
 
-    let plaintext_msg = wa::Message {
-        conversation: Some("inverse fallback".to_string()),
-        ..Default::default()
+    let plaintext_msg = {
+        let mut proto = wa::Message::default();
+        proto.conversation = Some("inverse fallback".to_string());
+        proto
     };
     let pt_bytes = {
-        use buffa::Message as _;
+        use waproto::protobuf::Message as _;
         let mut v = Vec::with_capacity(plaintext_msg.encoded_len() as usize);
         plaintext_msg.encode(&mut v);
         v
@@ -11725,13 +16049,15 @@ async fn maybe_capture_inbound_msg_secret_persists_for_bot_chats() {
         },
         ..Default::default()
     });
-    let msg = wa::Message {
-        conversation: Some("hi bot".into()),
-        message_context_info: buffa::MessageField::some(wa::MessageContextInfo {
-            message_secret: Some(vec![0xAB; 32]),
-            ..Default::default()
-        }),
-        ..Default::default()
+    let msg = {
+        let mut proto = wa::Message::default();
+        proto.conversation = Some("hi bot".into());
+        proto.message_context_info = waproto::protobuf::MessageField::some({
+            let mut proto = wa::MessageContextInfo::default();
+            proto.message_secret = Some(vec![0xAB; 32]);
+            proto
+        });
+        proto
     };
     client.maybe_capture_inbound_msg_secret(&msg, &info).await;
     client.msg_secret_buffer.wait_flushed().await;
@@ -11765,13 +16091,15 @@ async fn maybe_capture_inbound_msg_secret_persists_for_non_bot_chats() {
         },
         ..Default::default()
     });
-    let msg = wa::Message {
-        conversation: Some("hi".into()),
-        message_context_info: buffa::MessageField::some(wa::MessageContextInfo {
-            message_secret: Some(vec![0xCD; 32]),
-            ..Default::default()
-        }),
-        ..Default::default()
+    let msg = {
+        let mut proto = wa::Message::default();
+        proto.conversation = Some("hi".into());
+        proto.message_context_info = waproto::protobuf::MessageField::some({
+            let mut proto = wa::MessageContextInfo::default();
+            proto.message_secret = Some(vec![0xCD; 32]);
+            proto
+        });
+        proto
     };
     client.maybe_capture_inbound_msg_secret(&msg, &info).await;
     client.msg_secret_buffer.wait_flushed().await;
@@ -11815,20 +16143,24 @@ async fn maybe_capture_inbound_msg_secret_persists_for_group_with_bot_mention() 
         },
         ..Default::default()
     });
-    let msg = wa::Message {
-        extended_text_message: buffa::MessageField::some(wa::message::ExtendedTextMessage {
-            text: Some("hey @MetaAI tell me a joke".into()),
-            context_info: buffa::MessageField::some(wa::ContextInfo {
-                mentioned_jid: vec!["867051314767696@bot".into()],
-                ..Default::default()
-            }),
-            ..Default::default()
-        }),
-        message_context_info: buffa::MessageField::some(wa::MessageContextInfo {
-            message_secret: Some(vec![0xEE; 32]),
-            ..Default::default()
-        }),
-        ..Default::default()
+    let msg = {
+        let mut proto = wa::Message::default();
+        proto.extended_text_message = waproto::protobuf::MessageField::some({
+            let mut proto = wa::message::ExtendedTextMessage::default();
+            proto.text = Some("hey @MetaAI tell me a joke".into());
+            proto.context_info = waproto::protobuf::MessageField::some({
+                let mut proto = wa::ContextInfo::default();
+                proto.mentioned_jid = vec!["867051314767696@bot".into()];
+                proto
+            });
+            proto
+        });
+        proto.message_context_info = waproto::protobuf::MessageField::some({
+            let mut proto = wa::MessageContextInfo::default();
+            proto.message_secret = Some(vec![0xEE; 32]);
+            proto
+        });
+        proto
     };
     client.maybe_capture_inbound_msg_secret(&msg, &info).await;
     client.msg_secret_buffer.wait_flushed().await;
@@ -11873,20 +16205,24 @@ async fn maybe_capture_inbound_msg_secret_skips_forwarded() {
         },
         ..Default::default()
     });
-    let msg = wa::Message {
-        extended_text_message: buffa::MessageField::some(wa::message::ExtendedTextMessage {
-            text: Some("forwarded".into()),
-            context_info: buffa::MessageField::some(wa::ContextInfo {
-                is_forwarded: Some(true),
-                ..Default::default()
-            }),
-            ..Default::default()
-        }),
-        message_context_info: buffa::MessageField::some(wa::MessageContextInfo {
-            message_secret: Some(vec![0xFF; 32]),
-            ..Default::default()
-        }),
-        ..Default::default()
+    let msg = {
+        let mut proto = wa::Message::default();
+        proto.extended_text_message = waproto::protobuf::MessageField::some({
+            let mut proto = wa::message::ExtendedTextMessage::default();
+            proto.text = Some("forwarded".into());
+            proto.context_info = waproto::protobuf::MessageField::some({
+                let mut proto = wa::ContextInfo::default();
+                proto.is_forwarded = Some(true);
+                proto
+            });
+            proto
+        });
+        proto.message_context_info = waproto::protobuf::MessageField::some({
+            let mut proto = wa::MessageContextInfo::default();
+            proto.message_secret = Some(vec![0xFF; 32]);
+            proto
+        });
+        proto
     };
     client.maybe_capture_inbound_msg_secret(&msg, &info).await;
     client.msg_secret_buffer.wait_flushed().await;
@@ -11931,21 +16267,24 @@ async fn maybe_capture_inbound_msg_secret_via_bot_metadata_without_mention() {
         },
         ..Default::default()
     });
-    let msg = wa::Message {
-        extended_text_message: buffa::MessageField::some(wa::message::ExtendedTextMessage {
-            text: Some("continue".into()),
-            // No mention at all — just bot_metadata signals the invocation.
-            ..Default::default()
-        }),
-        message_context_info: buffa::MessageField::some(wa::MessageContextInfo {
-            message_secret: Some(vec![0x7B; 32]),
-            bot_metadata: buffa::MessageField::some(wa::BotMetadata {
-                persona_id: Some("867051314767696".into()),
-                ..Default::default()
-            }),
-            ..Default::default()
-        }),
-        ..Default::default()
+    let msg = {
+        let mut proto = wa::Message::default();
+        proto.extended_text_message = waproto::protobuf::MessageField::some({
+            let mut proto = wa::message::ExtendedTextMessage::default();
+            proto.text = Some("continue".into());
+            proto
+        });
+        proto.message_context_info = waproto::protobuf::MessageField::some({
+            let mut proto = wa::MessageContextInfo::default();
+            proto.message_secret = Some(vec![0x7B; 32]);
+            proto.bot_metadata = waproto::protobuf::MessageField::some({
+                let mut proto = wa::BotMetadata::default();
+                proto.persona_id = Some("867051314767696".into());
+                proto
+            });
+            proto
+        });
+        proto
     };
     client.maybe_capture_inbound_msg_secret(&msg, &info).await;
     client.msg_secret_buffer.wait_flushed().await;
@@ -11997,13 +16336,15 @@ async fn bot_only_captures_group_bot_prompt_skips_plain() {
         },
         ..Default::default()
     });
-    let plain_msg = wa::Message {
-        conversation: Some("hi".into()),
-        message_context_info: buffa::MessageField::some(wa::MessageContextInfo {
-            message_secret: Some(vec![0x01; 32]),
-            ..Default::default()
-        }),
-        ..Default::default()
+    let plain_msg = {
+        let mut proto = wa::Message::default();
+        proto.conversation = Some("hi".into());
+        proto.message_context_info = waproto::protobuf::MessageField::some({
+            let mut proto = wa::MessageContextInfo::default();
+            proto.message_secret = Some(vec![0x01; 32]);
+            proto
+        });
+        proto
     };
     client
         .maybe_capture_inbound_msg_secret(&plain_msg, &plain_info)
@@ -12032,20 +16373,24 @@ async fn bot_only_captures_group_bot_prompt_skips_plain() {
         },
         ..Default::default()
     });
-    let bot_msg = wa::Message {
-        extended_text_message: buffa::MessageField::some(wa::message::ExtendedTextMessage {
-            text: Some("continue".into()),
-            ..Default::default()
-        }),
-        message_context_info: buffa::MessageField::some(wa::MessageContextInfo {
-            message_secret: Some(vec![0x02; 32]),
-            bot_metadata: buffa::MessageField::some(wa::BotMetadata {
-                persona_id: Some("867051314767696".into()),
-                ..Default::default()
-            }),
-            ..Default::default()
-        }),
-        ..Default::default()
+    let bot_msg = {
+        let mut proto = wa::Message::default();
+        proto.extended_text_message = waproto::protobuf::MessageField::some({
+            let mut proto = wa::message::ExtendedTextMessage::default();
+            proto.text = Some("continue".into());
+            proto
+        });
+        proto.message_context_info = waproto::protobuf::MessageField::some({
+            let mut proto = wa::MessageContextInfo::default();
+            proto.message_secret = Some(vec![0x02; 32]);
+            proto.bot_metadata = waproto::protobuf::MessageField::some({
+                let mut proto = wa::BotMetadata::default();
+                proto.persona_id = Some("867051314767696".into());
+                proto
+            });
+            proto
+        });
+        proto
     };
     client
         .maybe_capture_inbound_msg_secret(&bot_msg, &bot_info)
@@ -12081,20 +16426,24 @@ async fn maybe_capture_inbound_msg_secret_keys_under_other_participant() {
         },
         ..Default::default()
     });
-    let msg = wa::Message {
-        extended_text_message: buffa::MessageField::some(wa::message::ExtendedTextMessage {
-            text: Some("@MetaAI question".into()),
-            context_info: buffa::MessageField::some(wa::ContextInfo {
-                mentioned_jid: vec!["867051314767696@bot".into()],
-                ..Default::default()
-            }),
-            ..Default::default()
-        }),
-        message_context_info: buffa::MessageField::some(wa::MessageContextInfo {
-            message_secret: Some(vec![0x5A; 32]),
-            ..Default::default()
-        }),
-        ..Default::default()
+    let msg = {
+        let mut proto = wa::Message::default();
+        proto.extended_text_message = waproto::protobuf::MessageField::some({
+            let mut proto = wa::message::ExtendedTextMessage::default();
+            proto.text = Some("@MetaAI question".into());
+            proto.context_info = waproto::protobuf::MessageField::some({
+                let mut proto = wa::ContextInfo::default();
+                proto.mentioned_jid = vec!["867051314767696@bot".into()];
+                proto
+            });
+            proto
+        });
+        proto.message_context_info = waproto::protobuf::MessageField::some({
+            let mut proto = wa::MessageContextInfo::default();
+            proto.message_secret = Some(vec![0x5A; 32]);
+            proto
+        });
+        proto
     };
     client.maybe_capture_inbound_msg_secret(&msg, &info).await;
     client.msg_secret_buffer.wait_flushed().await;
@@ -12199,9 +16548,10 @@ async fn maybe_capture_inbound_msg_secret_skips_when_secret_absent() {
         },
         ..Default::default()
     });
-    let msg = wa::Message {
-        conversation: Some("hi".into()),
-        ..Default::default()
+    let msg = {
+        let mut proto = wa::Message::default();
+        proto.conversation = Some("hi".into());
+        proto
     };
     client.maybe_capture_inbound_msg_secret(&msg, &info).await;
     client.msg_secret_buffer.wait_flushed().await;
@@ -12253,12 +16603,13 @@ async fn mixed_msmsg_and_unknown_enc_still_decrypts_msmsg() {
         .await
         .unwrap();
 
-    let plaintext_msg = wa::Message {
-        conversation: Some("mixed ok".into()),
-        ..Default::default()
+    let plaintext_msg = {
+        let mut proto = wa::Message::default();
+        proto.conversation = Some("mixed ok".into());
+        proto
     };
     let pt_bytes = {
-        use buffa::Message as _;
+        use waproto::protobuf::Message as _;
         let mut v = Vec::with_capacity(plaintext_msg.encoded_len() as usize);
         plaintext_msg.encode(&mut v);
         v
@@ -12358,12 +16709,13 @@ async fn msmsg_alternate_lookup_resolves_lid_to_stored_pn() {
         .unwrap();
 
     // Bot reply encrypts with target = our LID (what <meta> declares).
-    let plaintext_msg = wa::Message {
-        conversation: Some("alt ok".into()),
-        ..Default::default()
+    let plaintext_msg = {
+        let mut proto = wa::Message::default();
+        proto.conversation = Some("alt ok".into());
+        proto
     };
     let pt_bytes = {
-        use buffa::Message as _;
+        use waproto::protobuf::Message as _;
         let mut v = Vec::with_capacity(plaintext_msg.encoded_len() as usize);
         plaintext_msg.encode(&mut v);
         v
@@ -12450,13 +16802,15 @@ async fn fanout_capture_lets_subsequent_msmsg_decrypt() {
         },
         ..Default::default()
     });
-    let fanout_msg = wa::Message {
-        conversation: Some("hi bot".into()),
-        message_context_info: buffa::MessageField::some(wa::MessageContextInfo {
-            message_secret: Some(secret.to_vec()),
-            ..Default::default()
-        }),
-        ..Default::default()
+    let fanout_msg = {
+        let mut proto = wa::Message::default();
+        proto.conversation = Some("hi bot".into());
+        proto.message_context_info = waproto::protobuf::MessageField::some({
+            let mut proto = wa::MessageContextInfo::default();
+            proto.message_secret = Some(secret.to_vec());
+            proto
+        });
+        proto
     };
     client
         .maybe_capture_inbound_msg_secret(&fanout_msg, &fanout_info)
@@ -12480,12 +16834,13 @@ async fn fanout_capture_lets_subsequent_msmsg_decrypt() {
     // Step 2: the bot reply arrives as <enc type="msmsg"> referencing
     // outbound_id via <meta target_id>. With the secret captured above,
     // it must decrypt cleanly.
-    let plaintext_msg = wa::Message {
-        conversation: Some("bot reply".into()),
-        ..Default::default()
+    let plaintext_msg = {
+        let mut proto = wa::Message::default();
+        proto.conversation = Some("bot reply".into());
+        proto
     };
     let pt_bytes = {
-        use buffa::Message as _;
+        use waproto::protobuf::Message as _;
         let mut v = Vec::with_capacity(plaintext_msg.encoded_len() as usize);
         plaintext_msg.encode(&mut v);
         v
@@ -12578,12 +16933,13 @@ async fn msmsg_outbound_put_and_inbound_get_match_for_lid_bot() {
 
     // Inbound msmsg payload encrypted under the same (msg_id, target, bot)
     // tuple the meta will declare on the wire.
-    let plaintext_msg = wa::Message {
-        conversation: Some("lid coherent".to_string()),
-        ..Default::default()
+    let plaintext_msg = {
+        let mut proto = wa::Message::default();
+        proto.conversation = Some("lid coherent".to_string());
+        proto
     };
     let pt_bytes = {
-        use buffa::Message as _;
+        use waproto::protobuf::Message as _;
         let mut v = Vec::with_capacity(plaintext_msg.encoded_len() as usize);
         plaintext_msg.encode(&mut v);
         v
@@ -12677,12 +17033,13 @@ async fn a_bot_payload_is_forwarded_like_any_other_plaintext() {
         )
         .await;
 
-    let plaintext_msg = wa::Message {
-        conversation: Some("from the bot".to_string()),
-        ..Default::default()
+    let plaintext_msg = {
+        let mut proto = wa::Message::default();
+        proto.conversation = Some("from the bot".to_string());
+        proto
     };
     let pt_bytes = {
-        use buffa::Message as _;
+        use waproto::protobuf::Message as _;
         let mut v = Vec::with_capacity(plaintext_msg.encoded_len() as usize);
         plaintext_msg.encode(&mut v);
         v
@@ -12761,12 +17118,13 @@ async fn msmsg_with_bot_device_suffix_round_trips() {
         .await
         .unwrap();
 
-    let plaintext_msg = wa::Message {
-        conversation: Some("with device".to_string()),
-        ..Default::default()
+    let plaintext_msg = {
+        let mut proto = wa::Message::default();
+        proto.conversation = Some("with device".to_string());
+        proto
     };
     let pt_bytes = {
-        use buffa::Message as _;
+        use waproto::protobuf::Message as _;
         let mut v = Vec::with_capacity(plaintext_msg.encoded_len() as usize);
         plaintext_msg.encode(&mut v);
         v
@@ -12886,19 +17244,24 @@ async fn enc_reaction_inbound_decrypts_to_plaintext_shape() {
     )
     .expect("encrypt");
 
-    let target_key = wa::MessageKey {
-        remote_jid: Some(group.to_string()),
-        from_me: Some(false),
-        id: Some(PARENT_ID.to_string()),
-        participant: Some(author.to_string()),
+    let target_key = {
+        let mut proto = wa::MessageKey::default();
+        proto.remote_jid = Some(group.to_string());
+        proto.from_me = Some(false);
+        proto.id = Some(PARENT_ID.to_string());
+        proto.participant = Some(author.to_string());
+        proto
     };
-    let msg = wa::Message {
-        enc_reaction_message: buffa::MessageField::some(wa::message::EncReactionMessage {
-            target_message_key: buffa::MessageField::some(target_key.clone()),
-            enc_payload: Some(payload),
-            enc_iv: Some(iv.to_vec()),
-        }),
-        ..Default::default()
+    let msg = {
+        let mut proto = wa::Message::default();
+        proto.enc_reaction_message = waproto::protobuf::MessageField::some({
+            let mut proto = wa::message::EncReactionMessage::default();
+            proto.target_message_key = waproto::protobuf::MessageField::some(target_key.clone());
+            proto.enc_payload = Some(payload);
+            proto.enc_iv = Some(iv.to_vec());
+            proto
+        });
+        proto
     };
     let info = Arc::new(MessageInfo {
         id: "REACT1".into(),
@@ -12968,15 +17331,17 @@ async fn enc_comment_inbound_dispatches_body_with_parent_link() {
         .await
         .expect("persist parent secret");
 
-    let body = wa::Message {
-        extended_text_message: buffa::MessageField::some(wa::message::ExtendedTextMessage {
-            text: Some("great post".to_string()),
-            ..Default::default()
-        }),
-        // Present but secret-less: the outer secret must merge in, not be
+    let body = {
+        let mut proto = wa::Message::default();
+        proto.extended_text_message = waproto::protobuf::MessageField::some({
+            let mut proto = wa::message::ExtendedTextMessage::default();
+            proto.text = Some("great post".to_string());
+            proto
+        }); // Present but secret-less: the outer secret must merge in, not be
         // dropped because a context already exists.
-        message_context_info: buffa::MessageField::some(Default::default()),
-        ..Default::default()
+
+        proto.message_context_info = waproto::protobuf::MessageField::some(Default::default());
+        proto
     };
     let (payload, iv) = wacore::comment::encrypt_comment_with_secret(
         &body,
@@ -12987,24 +17352,30 @@ async fn enc_comment_inbound_dispatches_body_with_parent_link() {
     )
     .expect("encrypt");
 
-    let msg = wa::Message {
-        enc_comment_message: buffa::MessageField::some(wa::message::EncCommentMessage {
-            target_message_key: buffa::MessageField::some(wa::MessageKey {
-                remote_jid: Some(group.to_string()),
-                from_me: Some(false),
-                id: Some(PARENT_ID.to_string()),
-                participant: Some(author.to_string()),
-            }),
-            enc_payload: Some(payload),
-            enc_iv: Some(iv.to_vec()),
-        }),
-        // WA Web ships the comment's own secret on the OUTER envelope (the
+    let msg = {
+        let mut proto = wa::Message::default();
+        proto.enc_comment_message = waproto::protobuf::MessageField::some({
+            let mut proto = wa::message::EncCommentMessage::default();
+            proto.target_message_key = waproto::protobuf::MessageField::some({
+                let mut proto = wa::MessageKey::default();
+                proto.remote_jid = Some(group.to_string());
+                proto.from_me = Some(false);
+                proto.id = Some(PARENT_ID.to_string());
+                proto.participant = Some(author.to_string());
+                proto
+            });
+            proto.enc_payload = Some(payload);
+            proto.enc_iv = Some(iv.to_vec());
+            proto
+        }); // WA Web ships the comment's own secret on the OUTER envelope (the
         // comment msgData), not inside the encrypted body.
-        message_context_info: buffa::MessageField::some(wa::MessageContextInfo {
-            message_secret: Some(comment_secret.to_vec()),
-            ..Default::default()
-        }),
-        ..Default::default()
+
+        proto.message_context_info = waproto::protobuf::MessageField::some({
+            let mut proto = wa::MessageContextInfo::default();
+            proto.message_secret = Some(comment_secret.to_vec());
+            proto
+        });
+        proto
     };
     let info = Arc::new(MessageInfo {
         id: COMMENT_ID.into(),
@@ -13104,13 +17475,15 @@ async fn addon_decrypts_right_after_capture_without_flush() {
     let parent_id = "PARENT_L1";
     let secret = [0x33u8; 32];
 
-    let parent_msg = wa::Message {
-        conversation: Some("hello".to_string()),
-        message_context_info: buffa::MessageField::some(wa::MessageContextInfo {
-            message_secret: Some(secret.to_vec()),
-            ..Default::default()
-        }),
-        ..Default::default()
+    let parent_msg = {
+        let mut proto = wa::Message::default();
+        proto.conversation = Some("hello".to_string());
+        proto.message_context_info = waproto::protobuf::MessageField::some({
+            let mut proto = wa::MessageContextInfo::default();
+            proto.message_secret = Some(secret.to_vec());
+            proto
+        });
+        proto
     };
     let mk_info = |id: &str| {
         Arc::new(MessageInfo {
@@ -13130,11 +17503,13 @@ async fn addon_decrypts_right_after_capture_without_flush() {
 
     // Deliberately NO wait_flushed here: the next message in the lane reads
     // through the buffer.
-    let target_key = wa::MessageKey {
-        remote_jid: Some(chat.to_string()),
-        from_me: Some(false),
-        id: Some(parent_id.to_string()),
-        participant: None,
+    let target_key = {
+        let mut proto = wa::MessageKey::default();
+        proto.remote_jid = Some(chat.to_string());
+        proto.from_me = Some(false);
+        proto.id = Some(parent_id.to_string());
+        proto.participant = None;
+        proto
     };
     let edit_msg =
         encrypted_message_edit(target_key, chat, chat, parent_id, &secret, "edited", None);
@@ -13299,7 +17674,24 @@ async fn bench_session_decrypt_throughput() {
 /// classification in `group_decrypt_retry_reason`.
 #[test]
 fn test_group_decrypt_retry_reason_classification() {
+    use wacore::libsignal::crypto::CryptoProviderError;
     use wacore::libsignal::protocol::CiphertextMessageType;
+
+    assert_eq!(
+        group_decrypt_retry_reason(&SignalProtocolError::Crypto(
+            CryptoProviderError::BackendFailed
+        )),
+        Some(RetryReason::UnknownError)
+    );
+    for error in [
+        CryptoProviderError::BadInput,
+        CryptoProviderError::AuthFailed,
+    ] {
+        assert_eq!(
+            group_decrypt_retry_reason(&SignalProtocolError::Crypto(error)),
+            None
+        );
+    }
 
     // Recoverable sender-key errors -> retry receipt.
     assert_eq!(
@@ -13335,6 +17727,151 @@ fn test_group_decrypt_retry_reason_classification() {
         group_decrypt_retry_reason(&SignalProtocolError::InvalidProtobufEncoding),
         None
     );
+}
+
+#[tokio::test]
+async fn local_provider_failures_retry_both_receive_paths_and_allow_the_same_ciphertext() {
+    use crate::test_utils::crypto::CountingCrypto;
+    use wacore::libsignal::protocol::{SenderKeyStore as _, SessionStore as _};
+    use wacore::runtime::CryptoRuntime;
+    for group in [false, true] {
+        for cbc in [false, true] {
+            let provider = Arc::new(CountingCrypto::default());
+            let runtime = Arc::new(CryptoRuntime::new(
+                Arc::new(crate::TokioRuntime),
+                provider.clone(),
+            ));
+            let (client, transport) =
+                capturing_client_configured("provider_receive_retry", |builder| {
+                    builder.with_runtime_arc(runtime)
+                })
+                .await;
+            let (handler, events) = wacore::types::events::ChannelEventHandler::new();
+            client.core.event_bus.subscribe_handler(handler).detach();
+            let mut alice = AlicePeer::new("100000000000072@lid").await;
+            let chat: Jid = if group {
+                "120363000000000072@g.us".parse().unwrap()
+            } else {
+                alice.jid.clone()
+            };
+            let session;
+            let ciphertext;
+            if group {
+                let skdm = alice.create_group_skdm(&chat).await;
+                client
+                    .handle_sender_key_distribution_message(
+                        &chat,
+                        &alice.jid,
+                        "PROVIDER_SKDM",
+                        &skdm.axolotl_sender_key_distribution_message.unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                ciphertext =
+                    encrypt_group_text(&mut alice, &chat, "recovered provider plaintext").await;
+                session = None;
+            } else {
+                let (bundle, bob) = bobs_prekey_bundle(&client).await;
+                let address = bob.to_protocol_address();
+                alice.install_bob_session(&address, &bundle).await;
+                session = Some(
+                    alice
+                        .encrypt_text(&address, "recovered provider plaintext")
+                        .await,
+                );
+                ciphertext = Vec::new();
+            }
+            let info = Arc::new(create_test_message_info(
+                &chat.to_string(),
+                "PROVIDER_RETRY",
+                &alice.jid.to_string(),
+            ));
+            let name = make_sender_key_name(&chat, &alice.jid.to_protocol_address());
+            let before = if group {
+                client
+                    .signal_adapter()
+                    .sender_key_store
+                    .load_sender_key(&name)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .serialize()
+                    .unwrap()
+            } else {
+                Vec::new()
+            };
+            for failing in [true, false] {
+                provider.fail_mac.store(failing && !cbc, Ordering::Relaxed);
+                provider
+                    .fail_decrypt
+                    .store(failing && cbc, Ordering::Relaxed);
+                let session_payloads = session
+                    .as_ref()
+                    .map(enc_payload_from_ciphertext)
+                    .into_iter()
+                    .collect();
+                let group_payloads = if group {
+                    vec![skmsg_payload_from_bytes(ciphertext.clone())]
+                } else {
+                    vec![]
+                };
+                process_group_classified_with_sessions(
+                    &client,
+                    info.clone(),
+                    &alice.jid,
+                    session_payloads,
+                    group_payloads,
+                )
+                .await;
+                if failing {
+                    if group {
+                        assert_eq!(
+                            client
+                                .signal_adapter()
+                                .sender_key_store
+                                .load_sender_key(&name)
+                                .await
+                                .unwrap()
+                                .unwrap()
+                                .serialize()
+                                .unwrap(),
+                            before
+                        );
+                    } else {
+                        assert!(
+                            client
+                                .signal_adapter()
+                                .session_store
+                                .load_session(&alice.jid.to_protocol_address())
+                                .await
+                                .unwrap()
+                                .is_none_or(|record| record.session_state().is_none())
+                        );
+                    }
+                    await_retry_receipt(&client, &info, 1, RetryReason::UnknownError).await;
+                    crate::test_utils::wait_for_outbound_tasks(&client).await;
+                    let frames = transport.sent();
+                    for (index, frame) in frames.iter().enumerate() {
+                        let Some(bytes) = decode_frame(index, frame) else {
+                            continue;
+                        };
+                        let node = wacore_binary::marshal::unmarshal_packed_ref(&bytes).unwrap();
+                        assert!(
+                            !(node.tag.as_ref() == "ack"
+                                && node
+                                    .get_attr("id")
+                                    .is_some_and(|v| v.as_str() == info.id.as_str())
+                                && node.get_attr("error").is_some()),
+                            "a local provider outage must not send a terminal NACK"
+                        );
+                    }
+                } else {
+                    assert_eq!(message_events_for_id(&events, &info.id).0, 1);
+                }
+            }
+            client.signal_shutdown_sync();
+        }
+    }
 }
 
 /// F4: a PreKeySignalMessage naming a signed prekey we've rotated past
@@ -13416,14 +17953,9 @@ async fn extra_frame_appears(
     .is_ok()
 }
 
-/// Production regression: the server delivers E2EE status updates as a
-/// top-level `<status>` stanza (WA Web `handleMessagingStanza` rewrites the tag
-/// to `message` under the `status_e2ee_recv_over_status_stanza` abprop). With
-/// the tag unhandled the client never acks, so the server redelivers the same
-/// id on every reconnect and then closes the stream with
-/// `<stream:error><ack class="status"/></stream:error>`.
+/// An unknown encrypted-payload type is rejected by the status parser.
 #[tokio::test]
-async fn status_stanza_gets_transport_ack() {
+async fn unrecognized_status_enc_gets_status_class_nack() {
     let (client, transport) = capturing_client("status_stanza_ack").await;
 
     let status = NodeBuilder::new("status")
@@ -13434,7 +17966,7 @@ async fn status_stanza_gets_transport_ack() {
         .attr("t", wacore::time::now_secs().to_string())
         .children([NodeBuilder::new("enc")
             .attr("v", "2")
-            .attr("type", "skmsg")
+            .attr("type", "unknown")
             .bytes(vec![1, 2, 3])
             .build()])
         .build();
@@ -13458,6 +17990,7 @@ async fn status_stanza_gets_transport_ack() {
     let ack =
         wacore_binary::marshal::unmarshal_packed_ref(&bytes).expect("ack frame should decode");
     assert_eq!(ack.tag.as_ref(), "ack");
+    assert_eq!(ack.attrs().optional_string("error").as_deref(), Some("487"));
     assert!(
         ack.get_attr("class")
             .is_some_and(|v| v.as_str() == "status"),
@@ -13540,6 +18073,148 @@ async fn status_stanza_is_routed_to_the_message_pipeline() {
         "the message must keep its status@broadcast routing"
     );
     assert_eq!(undecryptable.info.id, "ACSTATUSSTANZA2");
+}
+
+/// Missing payload and malformed ciphertext are processing failures, not an
+/// opaque payload that can be accepted by an unconditional transport ACK.
+#[tokio::test]
+async fn non_broadcast_status_failures_are_processed_and_nacked() {
+    use wacore::iq::abprops::web::STATUS_E2EE_RECV_OVER_STATUS_STANZA;
+
+    for (from, offline, encrypted, flag) in [
+        ("15550000002@s.whatsapp.net", false, false, false),
+        ("100000000000002@lid", true, false, true),
+        ("15550000002@s.whatsapp.net", true, true, false),
+        ("100000000000002@lid", false, true, true),
+        ("120363000000000001@g.us", true, true, true),
+    ] {
+        let (client, transport) = capturing_client("contact_status_plain_ack").await;
+        client
+            .ab_props()
+            .watch(STATUS_E2EE_RECV_OVER_STATUS_STANZA)
+            .await;
+        client
+            .ab_props()
+            .apply_props(
+                false,
+                [(
+                    STATUS_E2EE_RECV_OVER_STATUS_STANZA.code,
+                    if flag { "1" } else { "0" }.into(),
+                )]
+                .into_iter(),
+            )
+            .await;
+        // Inspect the explicitly watched fixture's applied snapshot, rather
+        // than making this test assertion look like a production cache gate.
+        assert_eq!(
+            client
+                .ab_props()
+                .snapshot()
+                .await
+                .get_bool(STATUS_E2EE_RECV_OVER_STATUS_STANZA),
+            Some(flag)
+        );
+        let recorder = Arc::new(EventRecorder::default());
+        client
+            .core
+            .event_bus
+            .subscribe_handler(recorder.clone())
+            .detach();
+        let mut status = NodeBuilder::new("status")
+            .attr("from", from)
+            .attr("id", "CONTACT-STATUS-1")
+            .attr("type", "media")
+            .attr("t", wacore::time::now_secs().to_string());
+        if offline {
+            status = status.attr("offline", "true");
+        }
+        if from.ends_with("@g.us") {
+            status = status.attr("participant", "100000000000002@lid");
+        }
+        if encrypted {
+            status = status.children([NodeBuilder::new("enc")
+                .attr("v", "2")
+                .attr("type", "msg")
+                .bytes(vec![1, 2, 3])
+                .build()]);
+        }
+        client
+            .process_node(crate::test_utils::node_to_owned_ref(&status.build()))
+            .await;
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while transport.sent_count() == 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("status processing must produce a response");
+        crate::test_utils::wait_for_outbound_tasks(&client).await;
+        let frames = transport.sent();
+        assert_eq!(frames.len(), 1, "exactly one acknowledgement");
+        let frame = &frames[0];
+        let bytes = decode_frame(0, frame).expect("ack frame should decrypt");
+        let ack = wacore_binary::marshal::unmarshal_packed_ref(&bytes).unwrap();
+        assert_eq!(ack.tag.as_ref(), "ack");
+        assert_eq!(
+            ack.attrs().optional_string("class").as_deref(),
+            Some("status")
+        );
+        assert_eq!(
+            ack.attrs().optional_string("id").as_deref(),
+            Some("CONTACT-STATUS-1")
+        );
+        assert_eq!(ack.attrs().optional_string("to").as_deref(), Some(from));
+        assert_eq!(
+            ack.attrs().optional_string("type").as_deref(),
+            Some("media")
+        );
+        assert_eq!(
+            ack.attrs().optional_string("participant").as_deref(),
+            from.ends_with("@g.us").then_some("100000000000002@lid")
+        );
+        assert_eq!(ack.attrs().optional_string("error").as_deref(), Some("487"));
+        assert!(client.chat_lanes.entry_count() > 0);
+        assert!(
+            recorder
+                .events
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|event| !matches!(&**event, Event::Messages(_)))
+        );
+        assert_eq!(
+            recorder
+                .events
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|event| matches!(&**event, Event::UndecryptableMessage(_))),
+            encrypted
+        );
+    }
+}
+
+#[tokio::test]
+async fn status_stanza_without_addressing_is_not_acked() {
+    let (client, transport) = capturing_client("status_missing_address").await;
+    for node in [
+        NodeBuilder::new("status")
+            .attr("from", "15550000002@s.whatsapp.net")
+            .build(),
+        NodeBuilder::new("status")
+            .attr("id", "STATUS-MISSING-FROM")
+            .build(),
+    ] {
+        client
+            .process_node(crate::test_utils::node_to_owned_ref(&node))
+            .await;
+    }
+    crate::test_utils::wait_for_outbound_tasks(&client).await;
+    assert_eq!(
+        transport.sent_count(),
+        0,
+        "status ACKs need both id and from"
+    );
 }
 
 /// WA Web nacks every stanza it does not recognize
@@ -13706,9 +18381,10 @@ async fn decrypted_payloads_are_not_forwarded_without_a_lease() {
         "DP-1",
         "5510000@s.whatsapp.net",
     ));
-    let padded = MessageUtils::encode_and_pad(&wa::Message {
-        conversation: Some("hello".to_string()),
-        ..Default::default()
+    let padded = MessageUtils::encode_and_pad(&{
+        let mut proto = wa::Message::default();
+        proto.conversation = Some("hello".to_string());
+        proto
     });
     client
         .handle_decrypted_plaintext("msg", padded, 2, 0, Default::default(), &info)
@@ -13731,9 +18407,10 @@ async fn a_lease_forwards_the_payload_before_it_is_decoded() {
         .detach();
     let _lease = client.acquire_decrypted_payload_forwarding();
 
-    let message = wa::Message {
-        conversation: Some("hello".to_string()),
-        ..Default::default()
+    let message = {
+        let mut proto = wa::Message::default();
+        proto.conversation = Some("hello".to_string());
+        proto
     };
     let unpadded = waproto::codec::message_to_vec(&message);
     let info = Arc::new(create_test_message_info(
@@ -13820,9 +18497,10 @@ async fn forwarding_stops_when_the_last_lease_drops() {
         "5510000@s.whatsapp.net",
     ));
     let payload = || {
-        MessageUtils::encode_and_pad(&wa::Message {
-            conversation: Some("x".to_string()),
-            ..Default::default()
+        MessageUtils::encode_and_pad(&{
+            let mut proto = wa::Message::default();
+            proto.conversation = Some("x".to_string());
+            proto
         })
     };
 
@@ -14307,13 +18985,16 @@ async fn a_group_enc_without_a_sender_key_reports_no_sender_key() {
         .clone()
         .process_classified_message(
             ClassifiedMessage {
+                device_identity: None,
                 info,
                 sender_encryption_jid: group,
                 session_payloads: vec![],
                 group_payloads: vec![enc_payload_at("skmsg", skmsg, 5)],
                 bot_payloads: vec![],
+                had_custom_handler: false,
                 max_sender_retry_count: 0,
                 decrypt_fail_mode: DecryptFailMode::Show,
+                ack_recipient: None,
             },
             client.connection_generation.load(Ordering::Acquire),
         )
@@ -14355,13 +19036,16 @@ async fn a_skmsg_skipped_after_a_session_failure_reports_not_attempted() {
         .clone()
         .process_classified_message(
             ClassifiedMessage {
+                device_identity: None,
                 info,
                 sender_encryption_jid: participant,
                 session_payloads: vec![enc_payload_at("pkmsg", UNPARSEABLE_ENVELOPE.to_vec(), 0)],
                 group_payloads: vec![enc_payload_at("skmsg", vec![0u8; 71], 1)],
                 bot_payloads: vec![],
+                had_custom_handler: false,
                 max_sender_retry_count: 0,
                 decrypt_fail_mode: DecryptFailMode::Show,
+                ack_recipient: None,
             },
             client.connection_generation.load(Ordering::Acquire),
         )
@@ -14411,13 +19095,16 @@ async fn session_encs_from_a_group_sender_report_not_attempted() {
         .clone()
         .process_classified_message(
             ClassifiedMessage {
+                device_identity: None,
                 info,
                 sender_encryption_jid: group,
                 session_payloads: vec![enc_payload_at("msg", vec![0xFF, 0x00, 0x03], 0)],
                 group_payloads: vec![],
                 bot_payloads: vec![],
+                had_custom_handler: false,
                 max_sender_retry_count: 0,
                 decrypt_fail_mode: DecryptFailMode::Show,
+                ack_recipient: None,
             },
             client.connection_generation.load(Ordering::Acquire),
         )
@@ -14693,6 +19380,7 @@ async fn a_group_envelope_that_does_not_parse_reports_malformed_ciphertext() {
         .clone()
         .process_classified_message(
             ClassifiedMessage {
+                device_identity: None,
                 info,
                 sender_encryption_jid: group,
                 session_payloads: vec![],
@@ -14701,8 +19389,10 @@ async fn a_group_envelope_that_does_not_parse_reports_malformed_ciphertext() {
                 // ever looked up.
                 group_payloads: vec![enc_payload_at("skmsg", vec![0x33, 0x01], 0)],
                 bot_payloads: vec![],
+                had_custom_handler: false,
                 max_sender_retry_count: 0,
                 decrypt_fail_mode: DecryptFailMode::Show,
+                ack_recipient: None,
             },
             client.connection_generation.load(Ordering::Acquire),
         )
@@ -14842,19 +19532,22 @@ async fn a_stanza_abandoned_by_a_teardown_reports_what_it_never_tried() {
 
     // The generation this stanza was classified under, before teardown bumps it.
     let stale_generation = client.connection_generation.load(Ordering::Acquire);
-    client.connection_generation.fetch_add(1, Ordering::AcqRel);
+    client.advance_generation_for_test(1, Ordering::AcqRel);
 
     client
         .clone()
         .process_classified_message(
             ClassifiedMessage {
+                device_identity: None,
                 info,
                 sender_encryption_jid: sender.clone(),
                 session_payloads: vec![enc_payload_at("msg", vec![1u8; 40], 1)],
                 group_payloads: vec![enc_payload_at("skmsg", vec![2u8; 40], 2)],
                 bot_payloads: vec![],
+                had_custom_handler: false,
                 max_sender_retry_count: 0,
                 decrypt_fail_mode: DecryptFailMode::Show,
+                ack_recipient: None,
             },
             stale_generation,
         )
@@ -14948,6 +19641,7 @@ async fn a_skmsg_skipped_beside_a_duplicate_is_still_reported() {
         .clone()
         .process_classified_message(
             ClassifiedMessage {
+                device_identity: None,
                 info: redelivered,
                 sender_encryption_jid: alice.jid.clone(),
                 session_payloads: vec![
@@ -14956,8 +19650,10 @@ async fn a_skmsg_skipped_beside_a_duplicate_is_still_reported() {
                 ],
                 group_payloads: vec![enc_payload_at("skmsg", vec![0u8; 71], 2)],
                 bot_payloads: vec![],
+                had_custom_handler: false,
                 max_sender_retry_count: 0,
                 decrypt_fail_mode: DecryptFailMode::Show,
+                ack_recipient: None,
             },
             client.connection_generation.load(Ordering::Acquire),
         )
@@ -15021,14 +19717,14 @@ fn a_backend_error_is_storage_not_a_signal_failure() {
     );
     assert_eq!(
         signal_error_reason(&SignalProtocolError::InvalidSessionStructure(
-            "cannot decrypt without remote identity key"
+            "cannot decrypt without remote identity key".into()
         )),
         EncDecryptFailureReason::StorageFailure,
         "a session record that decoded without usable state is our row too",
     );
     assert_eq!(
         signal_error_reason(&SignalProtocolError::InvalidSessionStructure(
-            "receiver chain is closed"
+            "receiver chain is closed".into()
         )),
         EncDecryptFailureReason::SignalError,
         "but a chain we closed is a fact about the message — libsignal's \
@@ -15052,18 +19748,19 @@ async fn a_corrupt_stored_prekey_is_not_blamed_on_the_peer() {
     use wacore::libsignal::store::PreKeyStore as WacorePreKeyStore;
 
     let client = crate::test_utils::create_test_client_with_name("enc_fail_corrupt_row").await;
-    let device = client.persistence_manager.get_device_arc().await;
+    let device = client.persistence_manager.get_device_snapshot();
 
     // A stored structure with no key material: what a truncated or partially
     // written row deserializes into.
-    let corrupt = waproto::whatsapp::PreKeyRecordStructure {
-        id: Some(7),
-        public_key: None,
-        private_key: None,
+    let corrupt = {
+        let mut proto_ = waproto::whatsapp::PreKeyRecordStructure::default();
+        proto_.id = Some(7);
+        proto_.public_key = None;
+        proto_.private_key = None;
+        proto_
     };
     {
-        let guard = device.read().await;
-        WacorePreKeyStore::store_prekey(&*guard, 7, corrupt, false)
+        WacorePreKeyStore::store_prekey(&*device, 7, corrupt, false)
             .await
             .expect("stored");
     }
@@ -15132,7 +19829,7 @@ fn a_migrated_session_reports_the_retry_failure_not_the_one_that_opened_it() {
     let address: Jid = "12025550101@s.whatsapp.net".parse().unwrap();
     assert_eq!(
         session_error_reason(&SignalProtocolError::SessionNotFound(
-            address.to_protocol_address()
+            address.to_protocol_address().into()
         )),
         EncDecryptFailureReason::NoSession,
         "and the error that opened the migration still maps to itself",
@@ -15213,6 +19910,12 @@ fn a_local_key_agreement_failure_is_not_the_peers() {
             CryptoProviderError::BackendFailed
         )),
         EncDecryptFailureReason::LocalCryptoFailure,
+    );
+    assert_eq!(
+        local_crypto_retry_reason(&SignalProtocolError::KeyAgreementFailed(
+            CryptoProviderError::BackendFailed
+        )),
+        Some(RetryReason::UnknownError)
     );
 }
 
@@ -15330,9 +20033,9 @@ async fn a_namespace_switch_mid_flight_is_seen_as_a_second_message() {
 
 mod pdo_alias_tests {
     use super::*;
-    use buffa::Message as _;
     use wacore::types::events::ChannelEventHandler;
     use wacore::types::message::MessageSource;
+    use waproto::protobuf::Message as _;
 
     const ID: &str = "SYNTHETIC_PDO_ALIAS";
     const PN: &str = "15550001001@s.whatsapp.net";
@@ -15340,10 +20043,34 @@ mod pdo_alias_tests {
     const OWN: &str = "15550001002@s.whatsapp.net";
 
     #[test]
+    fn pdo_alias_fingerprint_avoids_geometric_growth_for_quoted_replies() {
+        let mut message = wa::Message::default();
+        let mut quoted = wa::Message::default();
+        quoted.conversation = Some("q".repeat(2500));
+        let mut context = wa::ContextInfo::default();
+        context.quoted_message = waproto::protobuf::MessageField::some(quoted);
+        let mut text = wa::message::ExtendedTextMessage::default();
+        text.text = Some("r".repeat(2000));
+        text.context_info = waproto::protobuf::MessageField::some(context);
+        message.extended_text_message = waproto::protobuf::MessageField::some(text);
+        let encoded = waproto::codec::message_to_vec(&message);
+        let expected = MessageDispatch::fingerprint_encoded(&encoded, false);
+        let max = crate::test_alloc::min_max_block(6000, || {
+            let mut scratch = Vec::new();
+            assert_eq!(
+                MessageDispatch::fingerprint_into(&message, &mut scratch),
+                expected
+            );
+        });
+        assert!(max <= 6000, "fingerprinting requested a {max}-byte block");
+    }
+
+    #[test]
     fn pdo_alias_fingerprint_reuses_scratch_without_message_sized_blocks() {
-        let message = wa::Message {
-            conversation: Some("x".repeat(8192)),
-            ..Default::default()
+        let message = {
+            let mut proto = wa::Message::default();
+            proto.conversation = Some("x".repeat(8192));
+            proto
         };
         let mut scratch = Vec::with_capacity(65536);
         let max = crate::test_alloc::min_max_block(1024, || {
@@ -15362,21 +20089,22 @@ mod pdo_alias_tests {
     /// directly, which is why this is pinned rather than left to drift. The
     /// slot it rides in is pinned beside the cache, in
     /// `dispatch_gate_slot_stays_below_the_spelled_out_identity`.
-    /// Budget: rebaseline per [layout asserts](../../agent_docs/layout_asserts.md).
+    /// Budget: rebaseline per [layout asserts](../../agent_docs/testing.md).
     #[test]
     fn pdo_alias_claim_stays_small() {
         let size = size_of::<DispatchClaim>();
         assert!(
-            size <= 56,
+            size <= 48,
             "a dispatch claim grew to {size} bytes; the gate retains one per message identity"
         );
     }
 
     #[test]
     fn pdo_alias_fingerprint_reuses_thread_scratch_without_message_sized_blocks() {
-        let message = wa::Message {
-            conversation: Some("x".repeat(8192)),
-            ..Default::default()
+        let message = {
+            let mut proto = wa::Message::default();
+            proto.conversation = Some("x".repeat(8192));
+            proto
         };
         let _ = MessageDispatch::fingerprint(&message);
         let max = crate::test_alloc::min_max_block(1024, || MessageDispatch::fingerprint(&message));
@@ -15388,9 +20116,10 @@ mod pdo_alias_tests {
 
     #[test]
     fn pdo_alias_fingerprint_thread_scratch_does_not_retain_huge_buffers() {
-        let big = wa::Message {
-            conversation: Some("x".repeat(200_000)),
-            ..Default::default()
+        let big = {
+            let mut proto = wa::Message::default();
+            proto.conversation = Some("x".repeat(200_000));
+            proto
         };
         let _ = MessageDispatch::fingerprint(&big);
         let capacity = FINGERPRINT_SCRATCH.with(|scratch| scratch.borrow().capacity());
@@ -15398,9 +20127,10 @@ mod pdo_alias_tests {
             capacity <= 64 * 1024,
             "thread scratch retained {capacity} bytes after a huge message"
         );
-        let small = wa::Message {
-            conversation: Some("ok".into()),
-            ..Default::default()
+        let small = {
+            let mut proto = wa::Message::default();
+            proto.conversation = Some("ok".into());
+            proto
         };
         let _ = MessageDispatch::fingerprint(&small);
     }
@@ -15408,19 +20138,18 @@ mod pdo_alias_tests {
     #[test]
     fn pdo_alias_fingerprint_matches_wire_encoding() {
         use sha2::{Digest, Sha256};
-        for message in [
-            wa::Message::default(),
-            wa::Message {
-                conversation: Some("synthetic nested message".into()),
-                location_message: buffa::MessageField::some(wa::message::LocationMessage {
-                    degrees_latitude: Some(1.5),
-                    degrees_longitude: Some(-2.25),
-                    jpeg_thumbnail: Some(vec![0x5A; 8192]),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            },
-        ] {
+        for message in [wa::Message::default(), {
+            let mut proto = wa::Message::default();
+            proto.conversation = Some("synthetic nested message".into());
+            proto.location_message = waproto::protobuf::MessageField::some({
+                let mut proto = wa::message::LocationMessage::default();
+                proto.degrees_latitude = Some(1.5);
+                proto.degrees_longitude = Some(-2.25);
+                proto.jpeg_thumbnail = Some(vec![0x5A; 8192]);
+                proto
+            });
+            proto
+        }] {
             let wire = waproto::codec::message_to_vec(&message);
             let expected: [u8; 32] = Sha256::digest(&wire).into();
             let expected = MessageDispatch::truncate(expected);
@@ -15433,6 +20162,113 @@ mod pdo_alias_tests {
             assert_eq!(
                 MessageDispatch::fingerprint_into(&message, &mut scratch),
                 expected
+            );
+        }
+    }
+
+    #[test]
+    fn pdo_alias_fingerprint_excludes_only_top_level_processed_skdm() {
+        use sha2::{Digest, Sha256};
+        let base = {
+            let mut proto = wa::Message::default();
+            proto.conversation = Some("synthetic body".into());
+            proto
+        };
+        let skdm = {
+            let mut proto = wa::message::SenderKeyDistributionMessage::default();
+            proto.group_id = Some("120363000000000073@g.us".into());
+            proto.axolotl_sender_key_distribution_message = Some(vec![0xAB; 64]);
+            proto
+        };
+        let mut carrier = base.clone();
+        carrier.sender_key_distribution_message =
+            waproto::protobuf::MessageField::some(skdm.clone());
+        let expected = MessageDispatch::fingerprint(&base);
+        assert_eq!(MessageDispatch::fingerprint(&carrier), expected);
+        carrier
+            .sender_key_distribution_message
+            .as_option_mut()
+            .unwrap()
+            .axolotl_sender_key_distribution_message = Some(vec![0xCD; 64]);
+        assert_eq!(
+            MessageDispatch::fingerprint(&carrier),
+            expected,
+            "a changed distribution is still not new user content"
+        );
+        let wire = waproto::codec::message_to_vec(&carrier);
+        assert_ne!(
+            MessageDispatch::truncate(Sha256::digest(&wire).into()),
+            expected
+        );
+        assert!(
+            carrier.sender_key_distribution_message.is_set(),
+            "fingerprinting must not mutate the event"
+        );
+
+        carrier.fast_ratchet_key_sender_key_distribution_message =
+            waproto::protobuf::MessageField::some(skdm.clone());
+        assert_ne!(
+            MessageDispatch::fingerprint(&carrier),
+            expected,
+            "legacy fast-ratchet equivalence is unproven"
+        );
+        let mut inner_without_skdm = carrier.clone();
+        inner_without_skdm.sender_key_distribution_message.take();
+        let nested_without_skdm = {
+            let mut proto = wa::Message::default();
+            proto.ephemeral_message = waproto::protobuf::MessageField::some({
+                let mut proto = wa::message::FutureProofMessage::default();
+                proto.message = waproto::protobuf::MessageField::some(inner_without_skdm);
+                proto
+            });
+            proto
+        };
+        let nested = {
+            let mut proto = wa::Message::default();
+            proto.ephemeral_message = waproto::protobuf::MessageField::some({
+                let mut proto = wa::message::FutureProofMessage::default();
+                proto.message = waproto::protobuf::MessageField::some(carrier);
+                proto
+            });
+            proto
+        };
+        assert_ne!(
+            MessageDispatch::fingerprint(&nested),
+            MessageDispatch::fingerprint(&nested_without_skdm),
+            "otherwise identical wrappers must retain the inner SKDM difference"
+        );
+
+        // Unknown fields and a field-2 value with the wrong wire type remain
+        // part of the payload; only the known length-delimited SKDM is omitted.
+        let mut wire = waproto::codec::message_to_vec(&base);
+        wire.extend_from_slice(&[0xC0, 0x3E, 0x01]);
+        // Test the encoded projection directly: the existing Message decoder
+        // discards unknown fields, so a decode/re-encode is not this oracle.
+        let unknown_expected = MessageDispatch::truncate(Sha256::digest(&wire).into());
+        assert_ne!(unknown_expected, expected);
+        let mut carrier = base;
+        carrier.sender_key_distribution_message = waproto::protobuf::MessageField::some(skdm);
+        let mut encoded = waproto::codec::message_to_vec(&carrier);
+        encoded.extend_from_slice(&[0xC0, 0x3E, 0x01]);
+        assert_eq!(
+            MessageDispatch::fingerprint_encoded(&encoded, true),
+            unknown_expected
+        );
+        encoded.extend_from_slice(&[0x10, 0x01]);
+        wire.extend_from_slice(&[0x10, 0x01]);
+        assert_eq!(
+            MessageDispatch::fingerprint_encoded(&encoded, true),
+            MessageDispatch::truncate(Sha256::digest(&wire).into())
+        );
+    }
+
+    #[test]
+    fn pdo_alias_fingerprint_malformed_encoding_keeps_every_byte() {
+        use sha2::{Digest, Sha256};
+        for bytes in [&[0x12, 0xFF][..], &[0x0A, 0x04, 0x01], &[0x00]] {
+            assert_eq!(
+                MessageDispatch::fingerprint_encoded(bytes, true),
+                MessageDispatch::truncate(Sha256::digest(bytes).into())
             );
         }
     }
@@ -15516,54 +20352,57 @@ mod pdo_alias_tests {
     }
 
     fn response(info: &MessageInfo) -> wa::message::PeerDataOperationRequestResponseMessage {
-        response_with_message(
-            info,
-            wa::Message {
-                conversation: Some("alias payload".into()),
-                ..Default::default()
-            },
-        )
+        response_with_message(info, {
+            let mut proto = wa::Message::default();
+            proto.conversation = Some("alias payload".into());
+            proto
+        })
     }
 
     fn response_with_message(
         info: &MessageInfo,
         message: wa::Message,
     ) -> wa::message::PeerDataOperationRequestResponseMessage {
-        let web = wa::WebMessageInfo {
-            key: buffa::MessageField::some(wa::MessageKey {
-                id: Some(info.id.to_string()),
-                remote_jid: Some(if info.source.is_group {
+        let web = {
+            let mut proto = wa::WebMessageInfo::default();
+            proto.key = waproto::protobuf::MessageField::some({
+                let mut proto = wa::MessageKey::default();
+                proto.id = Some(info.id.to_string());
+                proto.remote_jid = Some(if info.source.is_group {
                     info.source.chat.to_string()
                 } else {
                     PN.into()
-                }),
-                participant: info.source.is_group.then(|| PN.into()),
-                from_me: Some(info.source.is_from_me),
-            }),
-            message: buffa::MessageField::some(message),
-            ..Default::default()
+                });
+                proto.participant = info.source.is_group.then(|| PN.into());
+                proto.from_me = Some(info.source.is_from_me);
+                proto
+            });
+            proto.message = waproto::protobuf::MessageField::some(message);
+            proto
         };
-        wa::message::PeerDataOperationRequestResponseMessage {
-            peer_data_operation_result: vec![wa::message::peer_data_operation_request_response_message::PeerDataOperationResult {
-                placeholder_message_resend_response: buffa::MessageField::some(
-                    wa::message::peer_data_operation_request_response_message::peer_data_operation_result::PlaceholderMessageResendResponse {
-                        web_message_info_bytes: Some(web.encode_to_vec()),
-                    }),
-                ..Default::default()
-            }],
-            ..Default::default()
+        {
+            let mut proto = wa::message::PeerDataOperationRequestResponseMessage::default();
+            proto.peer_data_operation_result = vec![{
+                let mut proto = wa::message::peer_data_operation_request_response_message::PeerDataOperationResult::default();
+                proto.placeholder_message_resend_response = waproto::protobuf::MessageField::some(
+                    {
+                        let mut proto = wa::message::peer_data_operation_request_response_message::peer_data_operation_result::PlaceholderMessageResendResponse::default();
+                        proto.web_message_info_bytes = Some(web.encode_to_vec());
+                        proto
+                    },
+                );
+                proto
+            }];
+            proto
         }
     }
 
     async fn retry(client: &Arc<Client>, info: &Arc<MessageInfo>) {
-        retry_message(
-            client,
-            info,
-            &wa::Message {
-                conversation: Some("alias payload".into()),
-                ..Default::default()
-            },
-        )
+        retry_message(client, info, &{
+            let mut proto = wa::Message::default();
+            proto.conversation = Some("alias payload".into());
+            proto
+        })
         .await;
     }
 
@@ -15595,6 +20434,69 @@ mod pdo_alias_tests {
     }
 
     #[tokio::test]
+    async fn complete_publication_releases_owner_across_lookup_paths() {
+        for (admit_pdo, complete_pdo) in [(false, false), (true, false), (false, true)] {
+            let (client, _) = client().await;
+            let ordinary = info(Shape::Incoming);
+            let mut recovery = ordinary.clone();
+            let source = &mut Arc::make_mut(&mut recovery).source;
+            source.chat = PN.parse().unwrap();
+            source.sender = source.chat.clone();
+            source.sender_alt = None;
+            let admitted = if admit_pdo { &recovery } else { &ordinary };
+            let completed = if complete_pdo { &recovery } else { &ordinary };
+            let fingerprint = [0x46; 16];
+            let mut publication = PublicationGuard::default();
+            assert!(!client.admit_message_dispatch(
+                admitted,
+                admit_pdo,
+                Some(fingerprint),
+                true,
+                &mut publication,
+            ));
+            let owner = Arc::downgrade(&publication.owner());
+            let admitted_key = Client::dispatch_key(admitted);
+            let completed_key = Client::dispatch_key(completed);
+            assert_eq!(admitted_key == completed_key, !admit_pdo && !complete_pdo);
+            client.dispatched_messages.with_metadata(|cache| {
+                if admitted_key != completed_key {
+                    assert!(cache.get_mut(&completed_key).is_none());
+                }
+                let claim = cache.get_mut(&admitted_key).unwrap();
+                if complete_pdo {
+                    assert_eq!(claim.alias, Some(completed_key));
+                } else if admit_pdo {
+                    assert_eq!(
+                        completed.source.sender_alt.as_ref(),
+                        Some(&admitted.source.chat)
+                    );
+                }
+            });
+            assert!(owner.upgrade().is_some());
+            client.complete_dispatch_publication(publication, [completed], complete_pdo);
+            assert!(owner.upgrade().is_none());
+            client.dispatched_messages.with_metadata(|cache| {
+                let claim = cache.get_mut(&admitted_key).unwrap();
+                assert_eq!(claim.payloads.len(), 1);
+                assert!(matches!(
+                    claim.payloads[0].publication,
+                    CachedPublication::Complete
+                ));
+                assert!(claim.payloads[0].hook_committed);
+            });
+            let mut replay = PublicationGuard::default();
+            assert!(client.admit_message_dispatch(
+                admitted,
+                true,
+                Some(fingerprint),
+                true,
+                &mut replay,
+            ));
+            assert!(replay.owner.is_none());
+        }
+    }
+
+    #[tokio::test]
     async fn pdo_publication_committed_ordinary_part_keeps_distinct_recovery() {
         for alias in [false, true] {
             let (client, events) = client().await;
@@ -15606,13 +20508,11 @@ mod pdo_alias_tests {
                 source.sender_alt = None;
             }
             retry(&client, &info).await;
-            let response = response_with_message(
-                &info,
-                wa::Message {
-                    conversation: Some("distinct PDO part".into()),
-                    ..Default::default()
-                },
-            );
+            let response = response_with_message(&info, {
+                let mut proto = wa::Message::default();
+                proto.conversation = Some("distinct PDO part".into());
+                proto
+            });
             client
                 .handle_pdo_response(&response, &MessageInfo::default())
                 .await;
@@ -15633,14 +20533,11 @@ mod pdo_alias_tests {
         client
             .handle_pdo_response(&response(&info), &MessageInfo::default())
             .await;
-        retry_message(
-            &client,
-            &info,
-            &wa::Message {
-                enc_reaction_message: buffa::MessageField::some(Default::default()),
-                ..Default::default()
-            },
-        )
+        retry_message(&client, &info, &{
+            let mut proto = wa::Message::default();
+            proto.enc_reaction_message = waproto::protobuf::MessageField::some(Default::default());
+            proto
+        })
         .await;
         assert_eq!(
             message_events_for_id(&events, ID),
@@ -15658,7 +20555,7 @@ mod pdo_alias_tests {
                 &self,
                 _: Arc<Client>,
                 _: &[wacore::types::events::InboundMessage],
-            ) -> anyhow::Result<()> {
+            ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 self.0.fetch_add(1, Ordering::Relaxed);
                 Ok(())
             }
@@ -15677,9 +20574,10 @@ mod pdo_alias_tests {
             client
                 .handle_pdo_response(&response(&info), &MessageInfo::default())
                 .await;
-            let part = wa::Message {
-                conversation: Some("ordinary part B".into()),
-                ..Default::default()
+            let part = {
+                let mut proto = wa::Message::default();
+                proto.conversation = Some("ordinary part B".into());
+                proto
             };
             retry_message(&client, &info, &part).await;
             retry_message(&client, &Arc::new((*info).clone()), &part).await;
@@ -15750,13 +20648,15 @@ mod pdo_alias_tests {
     async fn pdo_publication_rollback_preserves_other_and_newer_owners() {
         let (client, _) = client().await;
         let info = info(Shape::Incoming);
-        let a = MessageDispatch::fingerprint(&wa::Message {
-            conversation: Some("A".into()),
-            ..Default::default()
+        let a = MessageDispatch::fingerprint(&{
+            let mut proto = wa::Message::default();
+            proto.conversation = Some("A".into());
+            proto
         });
-        let b = MessageDispatch::fingerprint(&wa::Message {
-            conversation: Some("B".into()),
-            ..Default::default()
+        let b = MessageDispatch::fingerprint(&{
+            let mut proto = wa::Message::default();
+            proto.conversation = Some("B".into());
+            proto
         });
         let mut interrupted = PublicationGuard::default();
         assert!(!client.admit_message_dispatch(&info, false, Some(a), false, &mut interrupted));
@@ -15784,11 +20684,11 @@ mod pdo_alias_tests {
         let fingerprint = [0xA5; size_of::<DispatchFingerprint>()];
         let mut claim = DispatchClaim::default();
         let mut interrupted = PublicationGuard::default();
-        assert!(!claim.admit(fingerprint, true, false, &mut interrupted));
+        assert!(!claim.admit(fingerprint, true, false, None, &mut interrupted));
         drop(interrupted);
         let mut live = PublicationGuard::default();
         assert!(
-            !claim.admit(fingerprint, true, false, &mut live),
+            !claim.admit(fingerprint, true, false, None, &mut live),
             "an interrupted PDO admission must not suppress redelivery"
         );
         live.complete();
@@ -15799,11 +20699,11 @@ mod pdo_alias_tests {
 
         let mut claim = DispatchClaim::default();
         let mut interrupted = PublicationGuard::default();
-        assert!(!claim.admit(fingerprint, true, false, &mut interrupted));
+        assert!(!claim.admit(fingerprint, true, false, None, &mut interrupted));
         drop(interrupted);
         let mut live = PublicationGuard::default();
         assert!(
-            !claim.admit(fingerprint, false, false, &mut live),
+            !claim.admit(fingerprint, false, false, None, &mut live),
             "an interrupted recovery must not suppress the ordinary retry"
         );
         live.complete();
@@ -15813,9 +20713,10 @@ mod pdo_alias_tests {
     async fn pdo_publication_pruned_empty_claim_still_resolves_alias() {
         let (client, _) = client().await;
         let lid = info(Shape::Incoming);
-        let payload = wa::Message {
-            conversation: Some("alias payload".into()),
-            ..Default::default()
+        let payload = {
+            let mut proto = wa::Message::default();
+            proto.conversation = Some("alias payload".into());
+            proto
         };
         let fingerprint = MessageDispatch::fingerprint(&payload);
         let mut interrupted = PublicationGuard::default();
@@ -15855,37 +20756,37 @@ mod pdo_alias_tests {
         let fingerprint = [0x3C; size_of::<DispatchFingerprint>()];
         let mut claim = DispatchClaim::default();
         let mut first = PublicationGuard::default();
-        assert!(!claim.admit(fingerprint, true, false, &mut first));
+        assert!(!claim.admit(fingerprint, true, false, None, &mut first));
         let mut concurrent = PublicationGuard::default();
         assert!(
-            claim.admit(fingerprint, true, false, &mut concurrent),
+            claim.admit(fingerprint, true, false, None, &mut concurrent),
             "a live recovery suppresses the concurrent redelivery"
         );
         drop(first);
         let mut after_rollback = PublicationGuard::default();
         assert!(
-            !claim.admit(fingerprint, true, false, &mut after_rollback),
+            !claim.admit(fingerprint, true, false, None, &mut after_rollback),
             "a rolled-back recovery must not suppress the next redelivery"
         );
         after_rollback.complete();
         let mut late = PublicationGuard::default();
         assert!(
-            claim.admit(fingerprint, true, false, &mut late),
+            claim.admit(fingerprint, true, false, None, &mut late),
             "a completed recovery suppresses the late redelivery"
         );
 
         let mut claim = DispatchClaim::default();
         let mut recovery = PublicationGuard::default();
-        assert!(!claim.admit(fingerprint, true, false, &mut recovery));
+        assert!(!claim.admit(fingerprint, true, false, None, &mut recovery));
         let mut retry = PublicationGuard::default();
         assert!(
-            claim.admit(fingerprint, false, false, &mut retry),
+            claim.admit(fingerprint, false, false, None, &mut retry),
             "a live recovery suppresses the concurrent retry"
         );
         drop(recovery);
         let mut after_rollback = PublicationGuard::default();
         assert!(
-            !claim.admit(fingerprint, false, false, &mut after_rollback),
+            !claim.admit(fingerprint, false, false, None, &mut after_rollback),
             "a rolled-back recovery must not suppress the next retry"
         );
     }
@@ -15897,9 +20798,10 @@ mod pdo_alias_tests {
         assert_eq!(empty.entries, 0);
         assert_eq!(empty.bytes, 0);
         let info = info(Shape::Incoming);
-        let part = |text: &str| wa::Message {
-            conversation: Some(text.into()),
-            ..Default::default()
+        let part = |text: &str| {
+            let mut proto = wa::Message::default();
+            proto.conversation = Some(text.into());
+            proto
         };
         let mut first = PublicationGuard::default();
         assert!(!client.admit_message_dispatch(
@@ -15933,9 +20835,10 @@ mod pdo_alias_tests {
     async fn pdo_publication_payload_capacity_fails_open() {
         let (client, events) = client().await;
         let info = info(Shape::Incoming);
-        let part = |index| wa::Message {
-            conversation: Some(format!("part {index}")),
-            ..Default::default()
+        let part = |index| {
+            let mut proto = wa::Message::default();
+            proto.conversation = Some(format!("part {index}"));
+            proto
         };
         for index in 0..=MAX_DISPATCH_PAYLOADS {
             retry_message(&client, &info, &part(index)).await;
@@ -15987,10 +20890,14 @@ mod pdo_alias_tests {
                                 },
                                 ID.into(),
                             ),
-                            crate::pdo::PendingPdoRequest {
-                                message_info: info.clone(),
-                                requested_at: wacore::time::Instant::now(),
-                            },
+                            crate::pdo::test_pending(
+                                crate::pdo::PendingPdoRequest {
+                                    message_info: info.clone(),
+                                    requested_at: wacore::time::Instant::now(),
+                                },
+                                "SYNTHETIC_PDO_REQUEST",
+                                false,
+                            ),
                         )
                         .await;
                 }
@@ -16034,6 +20941,41 @@ mod pdo_alias_tests {
     #[tokio::test]
     async fn pdo_alias_recovery_first() {
         arrival_order(true, false).await;
+    }
+
+    #[tokio::test]
+    async fn self_sync_recipient_alias_deduplicates_pdo_in_both_orders() {
+        for recovery_first in [false, true] {
+            let (client, events) = client().await;
+            let node = NodeBuilder::new("message")
+                .attr("id", ID)
+                .attr("from", OWN)
+                .attr("recipient", LID)
+                .attr("peer_recipient_pn", PN)
+                .attr("t", "1700000000")
+                .build();
+            let info = Arc::new(
+                wacore::messages::parse_message_info(
+                    &node.as_node_ref(),
+                    &OWN.parse().unwrap(),
+                    None,
+                )
+                .unwrap(),
+            );
+            let response = response(&info);
+            if recovery_first {
+                client
+                    .handle_pdo_response(&response, &MessageInfo::default())
+                    .await;
+            }
+            retry(&client, &info).await;
+            if !recovery_first {
+                client
+                    .handle_pdo_response(&response, &MessageInfo::default())
+                    .await;
+            }
+            assert_eq!(message_events_for_id(&events, ID), (1, 1));
+        }
     }
     #[tokio::test]
     async fn pdo_alias_queued_late_filter() {
@@ -16226,10 +21168,14 @@ mod pdo_alias_tests {
             .pdo_pending_requests
             .insert(
                 wacore::types::message::ChatMessageId::new(info.source.chat.clone(), ID.into()),
-                crate::pdo::PendingPdoRequest {
-                    message_info: info.clone(),
-                    requested_at: wacore::time::Instant::now(),
-                },
+                crate::pdo::test_pending(
+                    crate::pdo::PendingPdoRequest {
+                        message_info: info.clone(),
+                        requested_at: wacore::time::Instant::now(),
+                    },
+                    "SYNTHETIC_PDO_REQUEST",
+                    false,
+                ),
             )
             .await;
         retry(&client, &info).await;
@@ -16248,7 +21194,7 @@ mod pdo_alias_tests {
                 &self,
                 _: Arc<Client>,
                 _: &[wacore::types::events::InboundMessage],
-            ) -> anyhow::Result<()> {
+            ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 self.0.fetch_add(1, Ordering::Relaxed);
                 Ok(())
             }
@@ -16289,17 +21235,26 @@ struct PdoRetryFixture {
     phone_response: Arc<OwnedNodeRef>,
     response: wa::message::PeerDataOperationRequestResponseMessage,
     phone_info: MessageInfo,
+    phone: AlicePeer,
+    receiver: Jid,
 }
 
 impl PdoRetryFixture {
     const ID: &'static str = "SYNTHETIC_SELF_PING";
 
     async fn new() -> Self {
-        use buffa::Message as _;
+        Self::configured(|builder| builder).await
+    }
+
+    async fn configured(
+        configure: impl FnOnce(crate::ClientBuilder) -> crate::ClientBuilder,
+    ) -> Self {
         use wacore::messages::{MessageUtils, wrap_device_sent};
         use wacore::types::events::ChannelEventHandler;
+        use waproto::protobuf::Message as _;
 
-        let (client, transport) = capturing_client("pdo_pairwise_retry").await;
+        let (client, transport) =
+            capturing_client_configured("pdo_pairwise_retry", configure).await;
         client
             .persistence_manager
             .process_command(crate::store::commands::DeviceCommand::SetLid(Some(
@@ -16315,7 +21270,7 @@ impl PdoRetryFixture {
         let establish = device
             .encrypt_text(&receiver.to_protocol_address(), "establish device")
             .await;
-        process_session_ct(&client, &device.jid, "SYNTHETIC_DEVICE_SETUP", &establish).await;
+        process_session_ct(&client, &device, "SYNTHETIC_DEVICE_SETUP", &establish).await;
         device
             .sessions
             .0
@@ -16324,9 +21279,10 @@ impl PdoRetryFixture {
             .session_state_mut()
             .unwrap()
             .clear_unacknowledged_pre_key_message();
-        let message = wa::Message {
-            conversation: Some("\u{1f980}ping".into()),
-            ..Default::default()
+        let message = {
+            let mut proto = wa::Message::default();
+            proto.conversation = Some("\u{1f980}ping".into());
+            proto
         };
         device.create_group_skdm(&group).await;
         let failed_group = group_skmsg_stanza(
@@ -16370,33 +21326,44 @@ impl PdoRetryFixture {
             .pdo_pending_requests
             .insert(
                 wacore::types::message::ChatMessageId::new(group.clone(), Self::ID.into()),
-                crate::pdo::PendingPdoRequest {
-                    message_info: info,
-                    requested_at: wacore::time::Instant::now(),
-                },
+                crate::pdo::test_pending(
+                    crate::pdo::PendingPdoRequest {
+                        message_info: info,
+                        requested_at: wacore::time::Instant::now(),
+                    },
+                    "SYNTHETIC_PDO_REQUEST",
+                    false,
+                ),
             )
             .await;
-        let recovered = wa::WebMessageInfo {
-            key: buffa::MessageField::some(wa::MessageKey {
-                remote_jid: Some(group.to_string()),
-                from_me: Some(true),
-                id: Some(Self::ID.into()),
-                participant: Some(device.jid.to_non_ad().to_string()),
-            }),
-            message: buffa::MessageField::some(message),
-            ..Default::default()
+        let recovered = {
+            let mut proto = wa::WebMessageInfo::default();
+            proto.key = waproto::protobuf::MessageField::some({
+                let mut proto = wa::MessageKey::default();
+                proto.remote_jid = Some(group.to_string());
+                proto.from_me = Some(true);
+                proto.id = Some(Self::ID.into());
+                proto.participant = Some(device.jid.to_non_ad().to_string());
+                proto
+            });
+            proto.message = waproto::protobuf::MessageField::some(message);
+            proto
         };
-        let response = wa::message::PeerDataOperationRequestResponseMessage {
-            stanza_id: Some("SYNTHETIC_PDO_REQUEST".into()),
-            peer_data_operation_result: vec![wa::message::peer_data_operation_request_response_message::PeerDataOperationResult {
-                placeholder_message_resend_response: buffa::MessageField::some(
-                    wa::message::peer_data_operation_request_response_message::peer_data_operation_result::PlaceholderMessageResendResponse {
-                        web_message_info_bytes: Some(recovered.encode_to_vec()),
+        let response = {
+            let mut proto = wa::message::PeerDataOperationRequestResponseMessage::default();
+            proto.stanza_id = Some("SYNTHETIC_PDO_REQUEST".into());
+            proto.peer_data_operation_result = vec![{
+                let mut proto = wa::message::peer_data_operation_request_response_message::PeerDataOperationResult::default();
+                proto.placeholder_message_resend_response = waproto::protobuf::MessageField::some(
+                    {
+                        let mut proto = wa::message::peer_data_operation_request_response_message::peer_data_operation_result::PlaceholderMessageResendResponse::default();
+                        proto.web_message_info_bytes = Some(recovered.encode_to_vec());
+                        proto
                     },
-                ),
-                ..Default::default()
-            }],
-            ..Default::default()
+                );
+                proto
+            }];
+            proto
         };
         client.flush_signal_cache().await.unwrap();
         let mut phone = AlicePeer::new("777000000000001@lid").await;
@@ -16407,7 +21374,7 @@ impl PdoRetryFixture {
         let establish = phone
             .encrypt_text(&receiver.to_protocol_address(), "establish phone")
             .await;
-        process_session_ct(&client, &phone.jid, "SYNTHETIC_PHONE_SETUP", &establish).await;
+        process_session_ct(&client, &phone, "SYNTHETIC_PHONE_SETUP", &establish).await;
         phone
             .sessions
             .0
@@ -16416,29 +21383,7 @@ impl PdoRetryFixture {
             .session_state_mut()
             .unwrap()
             .clear_unacknowledged_pre_key_message();
-        let ciphertext = phone.encrypt(&receiver.to_protocol_address(), &MessageUtils::encode_and_pad(&wa::Message {
-            protocol_message: buffa::MessageField::some(wa::message::ProtocolMessage {
-                r#type: Some(wa::message::protocol_message::Type::PEER_DATA_OPERATION_REQUEST_RESPONSE_MESSAGE),
-                peer_data_operation_request_response_message: buffa::MessageField::some(response.clone()),
-                ..Default::default()
-            }),
-            ..Default::default()
-        })).await;
-        let payload = enc_payload_from_ciphertext(&ciphertext);
-        let phone_response = node_to_arc(
-            NodeBuilder::new("message")
-                .attr("from", phone.jid)
-                .attr("id", "SYNTHETIC_PDO_RESPONSE")
-                .attr("type", "text")
-                .attr("category", "peer")
-                .attr("t", wacore::time::now_secs().to_string())
-                .children([NodeBuilder::new("enc")
-                    .attr("type", payload.enc_type.as_wire_str())
-                    .attr("v", "2")
-                    .bytes(payload.ciphertext.to_vec())
-                    .build()])
-                .build(),
-        );
+        let phone_response = Self::encode_phone_response(&mut phone, &receiver, &response).await;
         let phone_info = client
             .parse_message_info(phone_response.get())
             .await
@@ -16455,7 +21400,32 @@ impl PdoRetryFixture {
             phone_response,
             response,
             phone_info,
+            phone,
+            receiver,
         }
+    }
+
+    async fn encode_phone_response(
+        phone: &mut AlicePeer,
+        receiver: &Jid,
+        response: &wa::message::PeerDataOperationRequestResponseMessage,
+    ) -> Arc<OwnedNodeRef> {
+        let ciphertext = phone.encrypt(&receiver.to_protocol_address(), &MessageUtils::encode_and_pad(&{ let mut proto_ = wa::Message::default(); proto_.protocol_message = waproto::protobuf::MessageField::some({ let mut proto_ = wa::message::ProtocolMessage::default(); proto_.r#type = Some(wa::message::protocol_message::Type::PEER_DATA_OPERATION_REQUEST_RESPONSE_MESSAGE); proto_.peer_data_operation_request_response_message = waproto::protobuf::MessageField::some(response.clone()); proto_ }); proto_ })).await;
+        let payload = enc_payload_from_ciphertext(&ciphertext);
+        node_to_arc(
+            NodeBuilder::new("message")
+                .attr("from", phone.jid.clone())
+                .attr("id", "SYNTHETIC_PDO_RESPONSE")
+                .attr("type", "text")
+                .attr("category", "peer")
+                .attr("t", wacore::time::now_secs().to_string())
+                .children([NodeBuilder::new("enc")
+                    .attr("type", payload.enc_type.as_wire_str())
+                    .attr("v", "2")
+                    .bytes(payload.ciphertext.to_vec())
+                    .build()])
+                .build(),
+        )
     }
 
     async fn recover(&self) {
@@ -16494,6 +21464,461 @@ impl PdoRetryFixture {
             Some("\u{1f980}ping")
         );
         decrypted
+    }
+}
+
+// Synthetic, not the reporter's P/R1/R2: real Signal decrypt, PDO response and
+// event publication isolate SKDM from outer reporting and functional context.
+#[tokio::test]
+async fn pdo_retry_skdm_equivalence_preserves_distinct_user_payloads() {
+    use wacore::types::events::ChannelEventHandler;
+    use waproto::protobuf::Message as _;
+
+    #[derive(Default)]
+    struct Hook {
+        calls: std::sync::atomic::AtomicUsize,
+        skdm: std::sync::atomic::AtomicUsize,
+    }
+    #[async_trait::async_trait]
+    impl crate::types::durability_hook::InboundDurabilityHook for Hook {
+        async fn on_messages(
+            &self,
+            _: Arc<Client>,
+            messages: &[wacore::types::events::InboundMessage],
+        ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+            for message in messages
+                .iter()
+                .filter(|m| m.info.id == "COUNTERFACTUAL_MESSAGE")
+            {
+                self.calls.fetch_add(1, Ordering::Relaxed);
+                if message.message.sender_key_distribution_message.is_set() {
+                    self.skdm.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+            Ok(())
+        }
+    }
+
+    for case in 0..56 {
+        let with_hook = case % 14 >= 7;
+        let offline = case % 28 >= 14;
+        let with_pdo = case < 28;
+        let variant = case % 7;
+        for order in [[0, 1, 2], [1, 0, 2], [1, 2, 0]] {
+            let (client, transport) = capturing_client("issue1634_counterfactual").await;
+            client
+                .persistence_manager
+                .process_command(crate::store::commands::DeviceCommand::SetLid(Some(
+                    "777000000000001:1@lid".parse().unwrap(),
+                )))
+                .await;
+            let mut phone = AlicePeer::new("777000000000001@lid").await;
+            let (phone_bundle, receiver) = bobs_prekey_bundle(&client).await;
+            phone
+                .install_bob_session(&receiver.to_protocol_address(), &phone_bundle)
+                .await;
+            let establish = phone
+                .encrypt_text(&receiver.to_protocol_address(), "phone setup")
+                .await;
+            process_session_ct(&client, &phone, "COUNTERFACTUAL_PHONE_SETUP", &establish).await;
+            phone
+                .sessions
+                .0
+                .get_mut(&receiver.to_protocol_address())
+                .unwrap()
+                .session_state_mut()
+                .unwrap()
+                .clear_unacknowledged_pre_key_message();
+            // Retire the phone's consumed test prekey before the helper reuses
+            // that ID for the independent sender session.
+            client.flush_signal_cache().await.unwrap();
+
+            let hook = Arc::new(Hook::default());
+            if with_hook {
+                client
+                    .inbound_durability_hook
+                    .set(hook.clone())
+                    .ok()
+                    .unwrap();
+            }
+            let group: Jid = "120363000000000073@g.us".parse().unwrap();
+            let mut sender = AlicePeer::new("777000000000003:2@lid").await;
+            crate::test_utils::seed_adv_primary(&client, &sender.jid).await;
+            let (bundle, _) = bobs_prekey_bundle(&client).await;
+            sender
+                .install_bob_session(&receiver.to_protocol_address(), &bundle)
+                .await;
+            let p = {
+                let mut proto = wa::Message::default();
+                proto.conversation = Some("synthetic ping".into());
+                proto
+            };
+            let skdm = sender.create_group_skdm(&group).await;
+            let failed_ciphertext = sender
+                .encrypt_group_message(&group, &MessageUtils::encode_and_pad(&p))
+                .await;
+            let failed = group_skmsg_stanza(
+                &group,
+                &sender.jid,
+                "COUNTERFACTUAL_MESSAGE",
+                failed_ciphertext,
+            );
+            let mut r1 = p.clone();
+            if variant != 0 {
+                r1.sender_key_distribution_message = waproto::protobuf::MessageField::some(skdm);
+            }
+            let mut r2 = r1.clone();
+            let mut rotated_chain_id = None;
+            match variant {
+                1 => {
+                    // Same-ID distributions deliberately do not reset a known
+                    // chain. Rotate to a new valid chain instead: its followup
+                    // can only decrypt if the suppressed retry2 processed it.
+                    let name =
+                        make_sender_key_name(&group, &sender.jid.to_non_ad().to_protocol_address());
+                    let old = sender.sender_keys.0.remove(&name).unwrap();
+                    let old_id = old.sender_key_state().unwrap().chain_id();
+                    let newer = loop {
+                        let distribution = sender.create_group_skdm(&group).await;
+                        let new_id = sender
+                            .sender_keys
+                            .0
+                            .get(&name)
+                            .unwrap()
+                            .sender_key_state()
+                            .unwrap()
+                            .chain_id();
+                        if new_id != old_id {
+                            rotated_chain_id = Some(new_id);
+                            break distribution;
+                        }
+                        sender.sender_keys.0.remove(&name);
+                    };
+                    assert_ne!(
+                        r1.sender_key_distribution_message
+                            .as_option()
+                            .unwrap()
+                            .axolotl_sender_key_distribution_message,
+                        newer.axolotl_sender_key_distribution_message
+                    );
+                    r2.sender_key_distribution_message =
+                        waproto::protobuf::MessageField::some(newer);
+                }
+                2 => {
+                    r2.message_context_info = waproto::protobuf::MessageField::some({
+                        let mut proto = wa::MessageContextInfo::default();
+                        proto.reporting_token_version = Some(2);
+                        proto
+                    })
+                }
+                3 => r2.conversation = Some("distinct multipart body".into()),
+                4 => {
+                    r2.conversation = None;
+                    r2.reaction_message = waproto::protobuf::MessageField::some({
+                        let mut proto = wa::message::ReactionMessage::default();
+                        proto.key = waproto::protobuf::MessageField::some({
+                            let mut proto = wa::MessageKey::default();
+                            proto.remote_jid = Some(group.to_string());
+                            proto.id = Some("REACTION_PARENT".into());
+                            proto
+                        });
+                        proto.text = Some("❤️".into());
+                        proto
+                    });
+                }
+                5 => {
+                    r2.conversation = None;
+                    r2.protocol_message = waproto::protobuf::MessageField::some({
+                        let mut proto_ = wa::message::ProtocolMessage::default();
+                        proto_.r#type = Some(wa::message::protocol_message::Type::MESSAGE_EDIT);
+                        proto_.key = waproto::protobuf::MessageField::some({
+                            let mut proto = wa::MessageKey::default();
+                            proto.remote_jid = Some(group.to_string());
+                            proto.id = Some("EDIT_PARENT".into());
+                            proto
+                        });
+                        proto_.edited_message = waproto::protobuf::MessageField::some({
+                            let mut proto = wa::Message::default();
+                            proto.conversation = Some("edited body".into());
+                            proto
+                        });
+                        proto_
+                    });
+                }
+                6 => {
+                    r2.message_context_info = waproto::protobuf::MessageField::some({
+                        let mut proto = wa::MessageContextInfo::default();
+                        proto.message_secret = Some(vec![0xCD; 32]);
+                        proto
+                    })
+                }
+                _ => {}
+            }
+            assert_eq!(
+                MessageDispatch::fingerprint(&p),
+                MessageDispatch::fingerprint(&r1)
+            );
+            assert_eq!(
+                MessageDispatch::fingerprint(&r1) == MessageDispatch::fingerprint(&r2),
+                variant < 2
+            );
+            let mut retries = Vec::new();
+            for (index, message) in [r1, r2].iter().enumerate() {
+                let ct = sender
+                    .encrypt(
+                        &receiver.to_protocol_address(),
+                        &MessageUtils::encode_and_pad(message),
+                    )
+                    .await;
+                let payload = enc_payload_from_ciphertext(&ct);
+                assert_eq!(payload.enc_type, EncType::PreKeyMessage);
+                let mut children = vec![
+                    NodeBuilder::new("device-identity")
+                        .bytes(sender.adv_certificate())
+                        .build(),
+                    NodeBuilder::new("enc")
+                        .attr("type", payload.enc_type.as_wire_str())
+                        .attr("v", "2")
+                        .attr("count", "1")
+                        .bytes(payload.ciphertext.to_vec())
+                        .build(),
+                ];
+                if index == 1 {
+                    children.push(
+                        NodeBuilder::new("reporting")
+                            .children([NodeBuilder::new("reporting_token")
+                                .attr("v", "2")
+                                .bytes(vec![0xAB; 32])
+                                .build()])
+                            .build(),
+                    );
+                }
+                retries.push(node_to_arc(
+                    NodeBuilder::new("message")
+                        .attr("from", group.clone())
+                        .attr("participant", sender.jid.clone())
+                        .attr("id", "COUNTERFACTUAL_MESSAGE")
+                        .attr("t", wacore::time::now_secs().to_string())
+                        .attr("type", "text")
+                        .attr("addressing_mode", "lid")
+                        .children(children)
+                        .build(),
+                ));
+            }
+            let (handler, events) = ChannelEventHandler::new();
+            client.core.event_bus.subscribe_handler(handler).detach();
+            let _payloads = client.acquire_decrypted_payload_forwarding();
+            client.clone().handle_incoming_message(failed).await;
+            crate::test_utils::wait_for_outbound_tasks(&client).await;
+            let pending_key = wacore::types::message::ChatMessageId::new(
+                group.clone(),
+                "COUNTERFACTUAL_MESSAGE".into(),
+            );
+            let request_id = client
+                .pdo_pending_requests
+                .get(&pending_key)
+                .await
+                .unwrap()
+                .1
+                .request_id
+                .clone();
+            assert_eq!(
+                retry_receipt_key_bundles_for(&transport.sent(), "COUNTERFACTUAL_MESSAGE").len(),
+                1
+            );
+            let recovered = {
+                let mut proto = wa::WebMessageInfo::default();
+                proto.key = waproto::protobuf::MessageField::some({
+                    let mut proto = wa::MessageKey::default();
+                    proto.remote_jid = Some(group.to_string());
+                    proto.from_me = Some(false);
+                    proto.id = Some("COUNTERFACTUAL_MESSAGE".into());
+                    proto.participant = Some(sender.jid.to_non_ad().to_string());
+                    proto
+                });
+                proto.message = waproto::protobuf::MessageField::some(p);
+                proto
+            };
+            let response = {
+                let mut proto = wa::message::PeerDataOperationRequestResponseMessage::default();
+                proto.stanza_id = Some(request_id);
+                proto.peer_data_operation_result = vec![{
+                    let mut proto = wa::message::peer_data_operation_request_response_message::PeerDataOperationResult::default();
+                    proto.placeholder_message_resend_response =
+                        waproto::protobuf::MessageField::some({
+                            let mut proto = wa::message::peer_data_operation_request_response_message::peer_data_operation_result::PlaceholderMessageResendResponse::default();
+                            proto.web_message_info_bytes = Some(recovered.encode_to_vec());
+                            proto
+                        });
+                    proto
+                }];
+                proto
+            };
+            let pdo =
+                PdoRetryFixture::encode_phone_response(&mut phone, &receiver, &response).await;
+            if offline {
+                // Drain commits and receive processing share one permit in
+                // production. Keeping the live fixture's 64 permits lets the
+                // timer commit overlap a retry's duplicate probe and hook.
+                client
+                    .offline_sync_completed
+                    .store(false, Ordering::Release);
+                client.swap_message_semaphore(1);
+                client.inbound_commit_batch.reset();
+            }
+            for leg in order {
+                if leg == 0 && !with_pdo {
+                    continue;
+                }
+                let node = if leg == 0 {
+                    pdo.clone()
+                } else {
+                    retries[leg - 1].clone()
+                };
+                client.clone().handle_incoming_message(node).await;
+            }
+            if let Some(expected_chain_id) = rotated_chain_id {
+                let snapshot = client.persistence_manager.get_device_snapshot();
+                let name = make_sender_key_name(&group, &sender.jid.to_protocol_address());
+                let record = client
+                    .signal_cache
+                    .get_sender_key(&name, &*snapshot.backend)
+                    .await
+                    .unwrap()
+                    .expect("rotated retry SKDM installed");
+                assert_eq!(
+                    record.sender_key_state().unwrap().chain_id(),
+                    expected_chain_id,
+                    "retry2 must apply its rotated distribution before event suppression"
+                );
+            }
+            if variant != 0 {
+                // Even a suppressed retry must install its SKDM: a subsequent
+                // sender-key message must decrypt without another recovery.
+                let followup = sender
+                    .encrypt_group_message(
+                        &group,
+                        &MessageUtils::encode_and_pad(&{
+                            let mut proto = wa::Message::default();
+                            proto.conversation = Some("after key recovery".into());
+                            proto
+                        }),
+                    )
+                    .await;
+                client
+                    .clone()
+                    .handle_incoming_message(group_skmsg_stanza(
+                        &group,
+                        &sender.jid,
+                        "COUNTERFACTUAL_FOLLOWUP",
+                        followup,
+                    ))
+                    .await;
+            }
+            if offline {
+                assert!(
+                    client
+                        .flush_inbound_commits_under_permit(true, None, None)
+                        .await
+                );
+            }
+            crate::test_utils::wait_for_outbound_tasks(&client).await;
+            let mut delivered = Vec::new();
+            let mut followups = 0;
+            let mut decrypted = 0;
+            let mut failures = Vec::new();
+            while let Ok(event) = events.try_recv() {
+                for message in event.messages() {
+                    if message.info.id == "COUNTERFACTUAL_MESSAGE" {
+                        delivered.push(message.message.clone());
+                    } else if message.info.id == "COUNTERFACTUAL_FOLLOWUP" {
+                        followups += 1;
+                    }
+                }
+                match event.as_ref() {
+                    Event::DecryptedPayload(payload)
+                        if payload.info.id == "COUNTERFACTUAL_MESSAGE" =>
+                    {
+                        assert_eq!(payload.enc_type, "pkmsg");
+                        decrypted += 1;
+                    }
+                    Event::EncDecryptFailed(failure)
+                        if failure.info.id == "COUNTERFACTUAL_MESSAGE" =>
+                    {
+                        failures.push(failure.reason);
+                    }
+                    _ => {}
+                }
+            }
+            assert_eq!(
+                decrypted, 2,
+                "both retries must actually decrypt: variant={variant}, order={order:?}, failures={failures:?}"
+            );
+            assert_eq!(
+                followups,
+                usize::from(variant != 0),
+                "SKDM processing must survive suppression"
+            );
+            assert_eq!(
+                delivered.len(),
+                if variant < 2 { 1 } else { 2 },
+                "variant={variant}, order={order:?}"
+            );
+            assert!(
+                delivered
+                    .iter()
+                    .any(|m| m.conversation.as_deref() == Some("synthetic ping"))
+            );
+            if with_hook {
+                assert_eq!(
+                    hook.calls.load(Ordering::Relaxed),
+                    if variant < 2 { 1 } else { 2 },
+                    "hook calls: variant={variant}, offline={offline}, with_pdo={with_pdo}, order={order:?}"
+                );
+                assert_eq!(
+                    hook.skdm.load(Ordering::Relaxed) != 0,
+                    variant != 0,
+                    "the hook must receive the unmodified SKDM carrier"
+                );
+            }
+            match variant {
+                2 => assert!(delivered.iter().any(|m| {
+                    m.message_context_info
+                        .as_option()
+                        .is_some_and(|ctx| ctx.reporting_token_version == Some(2))
+                })),
+                3 => assert!(
+                    delivered
+                        .iter()
+                        .any(|m| m.conversation.as_deref() == Some("distinct multipart body"))
+                ),
+                4 => assert!(delivered.iter().any(|m| {
+                    m.reaction_message
+                        .as_option()
+                        .is_some_and(|reaction| reaction.text.as_deref() == Some("❤️"))
+                })),
+                5 => assert!(
+                    delivered
+                        .iter()
+                        .any(|m| m.protocol_message.as_option().is_some_and(|edit| edit
+                            .edited_message
+                            .as_option()
+                            .is_some_and(
+                                |body| body.conversation.as_deref() == Some("edited body")
+                            )))
+                ),
+                6 => assert!(delivered.iter().any(|m| {
+                    m.message_context_info.as_option().is_some_and(|ctx| {
+                        ctx.message_secret.as_deref() == Some([0xCD; 32].as_slice())
+                    })
+                })),
+                _ => {}
+            }
+            println!(
+                "synthetic counterfactual: variant={variant}, with_hook={with_hook}, offline={offline}, with_pdo={with_pdo}, order={order:?}, decrypted={decrypted}, events={}",
+                delivered.len()
+            );
+        }
     }
 }
 
@@ -16560,7 +21985,11 @@ async fn pdo_retry_overlaps_durability_commit() {
 
     #[async_trait::async_trait]
     impl InboundDurabilityHook for PausedHook {
-        async fn on_messages(&self, _: Arc<Client>, _: &[InboundMessage]) -> anyhow::Result<()> {
+        async fn on_messages(
+            &self,
+            _: Arc<Client>,
+            _: &[InboundMessage],
+        ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             self.entered.send(()).await.unwrap();
             self.release.recv().await.unwrap();
             Ok(())
@@ -16606,7 +22035,7 @@ async fn pdo_retry_overlaps_durability_commit() {
 
 #[tokio::test]
 async fn pdo_retry_missing_group_key_recovers_on_phone_and_group_lanes() {
-    let fixture = PdoRetryFixture::new().await;
+    let mut fixture = PdoRetryFixture::new().await;
     let group = fixture
         .client
         .parse_message_info(fixture.retry.get())
@@ -16640,6 +22069,24 @@ async fn pdo_retry_missing_group_key_recovers_on_phone_and_group_lanes() {
         1,
         "decrypt failure must send one retry receipt alongside PDO"
     );
+
+    fixture.response.stanza_id = Some(
+        fixture
+            .client
+            .pdo_pending_requests
+            .get(&pending_key)
+            .await
+            .unwrap()
+            .1
+            .request_id
+            .clone(),
+    );
+    fixture.phone_response = PdoRetryFixture::encode_phone_response(
+        &mut fixture.phone,
+        &fixture.receiver,
+        &fixture.response,
+    )
+    .await;
 
     for node in [&fixture.phone_response, &fixture.retry] {
         let from = node.attrs().optional_jid("from").unwrap().to_non_ad();
@@ -16695,7 +22142,7 @@ async fn pdo_retry_failed_commit_does_not_claim_recovery() {
 
 #[tokio::test]
 async fn pdo_retry_missing_recovered_content_does_not_claim() {
-    use buffa::Message as _;
+    use waproto::protobuf::Message as _;
     let fixture = PdoRetryFixture::new().await;
     let mut response = fixture.response.clone();
     let recovered = response.peer_data_operation_result[0]
@@ -16744,9 +22191,10 @@ async fn pdo_retry_batch_keeps_unrelated_messages() {
                 .client
                 .handle_decrypted_plaintext(
                     "msg",
-                    MessageUtils::encode_and_pad(&wa::Message {
-                        conversation: Some(id.into()),
-                        ..Default::default()
+                    MessageUtils::encode_and_pad(&{
+                        let mut proto = wa::Message::default();
+                        proto.conversation = Some(id.into());
+                        proto
                     }),
                     2,
                     0,
@@ -16792,9 +22240,10 @@ async fn pdo_retry_distinct_payloads(recover_first: bool) {
             .client
             .handle_decrypted_plaintext(
                 "msg",
-                MessageUtils::encode_and_pad(&wa::Message {
-                    conversation: Some(text.into()),
-                    ..Default::default()
+                MessageUtils::encode_and_pad(&{
+                    let mut proto = wa::Message::default();
+                    proto.conversation = Some(text.into());
+                    proto
                 }),
                 2,
                 0,
@@ -16881,9 +22330,10 @@ async fn pdo_retry_callback_progress(recovery: bool) {
         }
         client
             .dispatch_parsed_message(
-                wa::Message {
-                    conversation: Some("blocked".into()),
-                    ..Default::default()
+                {
+                    let mut proto = wa::Message::default();
+                    proto.conversation = Some("blocked".into());
+                    proto
                 },
                 &Arc::new(info),
                 false,
@@ -16932,11 +22382,13 @@ impl crate::types::durability_hook::InboundDurabilityHook for PdoRetryDurability
         &self,
         _: Arc<Client>,
         messages: &[wacore::types::events::InboundMessage],
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         assert_eq!(messages.len(), 1);
         assert_eq!(messages[0].info.id, PdoRetryFixture::ID);
         self.calls.fetch_add(1, Ordering::Relaxed);
-        anyhow::ensure!(!self.fail.load(Ordering::Relaxed), "synthetic hook failure");
+        if self.fail.load(Ordering::Relaxed) {
+            return Err("synthetic hook failure".into());
+        }
         Ok(())
     }
 }
@@ -16975,7 +22427,7 @@ async fn pdo_retry_durability_after_recovery(fail_first: bool) {
     let pending = || {
         backend.get_pending_inbound(
             "120363000000000071@g.us",
-            "777000000000001:2@lid",
+            "777000000000001@lid",
             PdoRetryFixture::ID,
         )
     };
@@ -17009,9 +22461,10 @@ async fn pdo_retry_durability_after_recovery(fail_first: bool) {
         .client
         .handle_decrypted_plaintext(
             "msg",
-            MessageUtils::encode_and_pad(&wa::Message {
-                conversation: Some("\u{1f980}ping".into()),
-                ..Default::default()
+            MessageUtils::encode_and_pad(&{
+                let mut proto = wa::Message::default();
+                proto.conversation = Some("\u{1f980}ping".into());
+                proto
             }),
             2,
             0,
@@ -17139,9 +22592,10 @@ async fn pdo_retry_synchronous_durable_publication(teardown: bool) {
         .client
         .handle_decrypted_plaintext(
             "msg",
-            MessageUtils::encode_and_pad(&wa::Message {
-                conversation: Some("later message".into()),
-                ..Default::default()
+            MessageUtils::encode_and_pad(&{
+                let mut proto = wa::Message::default();
+                proto.conversation = Some("later message".into());
+                proto
             }),
             2,
             0,
@@ -17190,6 +22644,8 @@ async fn pdo_retry_publication_holds_new_skdm_receipt(teardown: bool) {
     );
 
     let mut peer = AlicePeer::new("777000000000003:2@lid").await;
+    let certificate = peer.adv_certificate();
+    crate::test_utils::seed_adv_primary(&fixture.client, &peer.jid).await;
     let group: Jid = "120363000000000071@g.us".parse().unwrap();
     let (bundle, receiver) = bobs_prekey_bundle(&fixture.client).await;
     peer.install_bob_session(&receiver.to_protocol_address(), &bundle)
@@ -17198,9 +22654,10 @@ async fn pdo_retry_publication_holds_new_skdm_receipt(teardown: bool) {
     let ciphertext = peer
         .encrypt(
             &receiver.to_protocol_address(),
-            &MessageUtils::encode_and_pad(&wa::Message {
-                sender_key_distribution_message: buffa::MessageField::some(skdm),
-                ..Default::default()
+            &MessageUtils::encode_and_pad(&{
+                let mut proto = wa::Message::default();
+                proto.sender_key_distribution_message = waproto::protobuf::MessageField::some(skdm);
+                proto
             }),
         )
         .await;
@@ -17217,11 +22674,16 @@ async fn pdo_retry_publication_holds_new_skdm_receipt(teardown: bool) {
                 .attr("offline", "1")
                 .attr("type", "text")
                 .attr("t", wacore::time::now_secs().to_string())
-                .children([NodeBuilder::new("enc")
-                    .attr("type", enc.enc_type.as_wire_str())
-                    .attr("v", "2")
-                    .bytes(enc.ciphertext.to_vec())
-                    .build()])
+                .children([
+                    NodeBuilder::new("enc")
+                        .attr("type", enc.enc_type.as_wire_str())
+                        .attr("v", "2")
+                        .bytes(enc.ciphertext.to_vec())
+                        .build(),
+                    NodeBuilder::new("device-identity")
+                        .bytes(certificate)
+                        .build(),
+                ])
                 .build(),
         ))
         .await;
@@ -17242,9 +22704,10 @@ async fn pdo_retry_publication_holds_new_skdm_receipt(teardown: bool) {
             .client
             .handle_decrypted_plaintext(
                 "msg",
-                MessageUtils::encode_and_pad(&wa::Message {
-                    conversation: Some("new content".into()),
-                    ..Default::default()
+                MessageUtils::encode_and_pad(&{
+                    let mut proto = wa::Message::default();
+                    proto.conversation = Some("new content".into());
+                    proto
                 }),
                 2,
                 0,
@@ -17311,7 +22774,7 @@ async fn pdo_retry_teardown_cannot_release_new_skdm_receipt() {
 
 #[tokio::test]
 async fn pdo_retry_unresolved_hook_copy_must_materialize_before_promotion() {
-    use buffa::Message as _;
+    use waproto::protobuf::Message as _;
     struct RecordingHook(std::sync::Mutex<Vec<Arc<wa::Message>>>);
     #[async_trait::async_trait]
     impl crate::types::durability_hook::InboundDurabilityHook for RecordingHook {
@@ -17319,7 +22782,7 @@ async fn pdo_retry_unresolved_hook_copy_must_materialize_before_promotion() {
             &self,
             _: Arc<Client>,
             batch: &[wacore::types::events::InboundMessage],
-        ) -> anyhow::Result<()> {
+        ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             self.0
                 .lock()
                 .unwrap()
@@ -17348,19 +22811,24 @@ async fn pdo_retry_unresolved_hook_copy_must_materialize_before_promotion() {
         &info.source.sender.to_non_ad_string(),
     )
     .unwrap();
-    let target = wa::MessageKey {
-        remote_jid: Some(info.source.chat.to_string()),
-        from_me: Some(false),
-        id: Some(parent_id.into()),
-        participant: Some(parent_author.to_string()),
+    let target = {
+        let mut proto = wa::MessageKey::default();
+        proto.remote_jid = Some(info.source.chat.to_string());
+        proto.from_me = Some(false);
+        proto.id = Some(parent_id.into());
+        proto.participant = Some(parent_author.to_string());
+        proto
     };
-    let envelope = wa::Message {
-        enc_reaction_message: buffa::MessageField::some(wa::message::EncReactionMessage {
-            target_message_key: buffa::MessageField::some(target.clone()),
-            enc_payload: Some(payload),
-            enc_iv: Some(iv.to_vec()),
-        }),
-        ..Default::default()
+    let envelope = {
+        let mut proto = wa::Message::default();
+        proto.enc_reaction_message = waproto::protobuf::MessageField::some({
+            let mut proto = wa::message::EncReactionMessage::default();
+            proto.target_message_key = waproto::protobuf::MessageField::some(target.clone());
+            proto.enc_payload = Some(payload);
+            proto.enc_iv = Some(iv.to_vec());
+            proto
+        });
+        proto
     };
     let mut response = fixture.response.clone();
     let recovered = response.peer_data_operation_result[0]
@@ -17370,14 +22838,16 @@ async fn pdo_retry_unresolved_hook_copy_must_materialize_before_promotion() {
     let mut web =
         waproto::codec::web_message_info_decode(recovered.web_message_info_bytes.as_ref().unwrap())
             .unwrap();
-    web.message = buffa::MessageField::some(wa::Message {
-        reaction_message: buffa::MessageField::some(wa::message::ReactionMessage {
-            key: buffa::MessageField::some(target),
-            text: Some(text.into()),
-            sender_timestamp_ms: Some(1_700_000_000_000),
-            ..Default::default()
-        }),
-        ..Default::default()
+    web.message = waproto::protobuf::MessageField::some({
+        let mut proto = wa::Message::default();
+        proto.reaction_message = waproto::protobuf::MessageField::some({
+            let mut proto = wa::message::ReactionMessage::default();
+            proto.key = waproto::protobuf::MessageField::some(target);
+            proto.text = Some(text.into());
+            proto.sender_timestamp_ms = Some(1_700_000_000_000);
+            proto
+        });
+        proto
     });
     recovered.web_message_info_bytes = Some(web.encode_to_vec());
     let hook = Arc::new(RecordingHook(std::sync::Mutex::new(Vec::new())));
@@ -17560,8 +23030,27 @@ async fn joined_group_sender(client: &Arc<Client>, jid_str: &str, group: &Jid) -
         .expect("skdm bytes");
     client
         .handle_sender_key_distribution_message(group, &peer.jid, "SKDM_INSTALL", &axolotl)
-        .await;
+        .await
+        .unwrap();
     peer
+}
+
+// Spelling-replay fixtures authorize both wire addresses explicitly. Their
+// durability assertions must not depend on two devices sharing a storage key.
+async fn seed_bare_group_spelling(client: &Arc<Client>, peer: &mut AlicePeer, group: &Jid) {
+    let distribution = peer.create_group_skdm(group).await;
+    client
+        .handle_sender_key_distribution_message(
+            group,
+            &peer.jid.to_non_ad(),
+            "BARE_SPELLING_SKDM",
+            distribution
+                .axolotl_sender_key_distribution_message
+                .as_deref()
+                .unwrap(),
+        )
+        .await
+        .unwrap();
 }
 
 fn group_skmsg_stanza(
@@ -17594,9 +23083,10 @@ fn group_skmsg_stanza(
 async fn encrypt_group_text(peer: &mut AlicePeer, group: &Jid, text: &str) -> Vec<u8> {
     use wacore::messages::MessageUtils;
 
-    let plaintext = MessageUtils::encode_and_pad(&wa::Message {
-        conversation: Some(text.to_string()),
-        ..Default::default()
+    let plaintext = MessageUtils::encode_and_pad(&{
+        let mut proto = wa::Message::default();
+        proto.conversation = Some(text.to_string());
+        proto
     });
     peer.encrypt_group_message(group, &plaintext).await
 }
@@ -17849,7 +23339,8 @@ async fn resend_after_our_own_decrypt_failure_dispatches() {
                 .axolotl_sender_key_distribution_message
                 .expect("skdm bytes"),
         )
-        .await;
+        .await
+        .unwrap();
 
     let resent = encrypt_group_text(&mut alice, &group, "ping").await;
     client
@@ -17893,14 +23384,16 @@ async fn suppressed_resend_still_installs_the_sender_key_it_carries() {
     let (bundle, bob_jid) = bobs_prekey_bundle(&client).await;
     let bob_addr = bob_jid.to_protocol_address();
     let mut rotated = AlicePeer::new(sender_jid).await;
+    crate::test_utils::seed_adv_primary(&client, &rotated.jid).await;
     rotated.install_bob_session(&bob_addr, &bundle).await;
     let skdm = rotated.create_group_skdm(&group).await;
     let session_ct = rotated
         .encrypt(
             &bob_addr,
-            &MessageUtils::encode_and_pad(&wa::Message {
-                sender_key_distribution_message: buffa::MessageField::some(skdm),
-                ..Default::default()
+            &MessageUtils::encode_and_pad(&{
+                let mut proto = wa::Message::default();
+                proto.sender_key_distribution_message = waproto::protobuf::MessageField::some(skdm);
+                proto
             }),
         )
         .await;
@@ -17921,6 +23414,9 @@ async fn suppressed_resend_still_installs_the_sender_key_it_carries() {
                 crate::types::message::AddressingMode::Lid.as_str(),
             )
             .children(vec![
+                NodeBuilder::new("device-identity")
+                    .bytes(rotated.adv_certificate())
+                    .build(),
                 NodeBuilder::new("enc")
                     .attr("type", "pkmsg")
                     .attr("v", "2")
@@ -18065,19 +23561,23 @@ async fn suppressed_key_request_resend_still_schedules_the_share() {
     assert!(decrypted && session_present, "precondition: peer session");
     client.flush_signal_cache().await.expect("flush session");
 
-    let request = wa::Message {
-        protocol_message: buffa::MessageField::some(wa::message::ProtocolMessage {
-            r#type: Some(wa::message::protocol_message::Type::AppStateSyncKeyRequest),
-            app_state_sync_key_request: buffa::MessageField::some(
-                wa::message::AppStateSyncKeyRequest {
-                    key_ids: vec![wa::message::AppStateSyncKeyId {
-                        key_id: Some(vec![1, 2, 3, 4]),
-                    }],
-                },
-            ),
-            ..Default::default()
-        }),
-        ..Default::default()
+    let request = {
+        let mut proto_ = wa::Message::default();
+        proto_.protocol_message = waproto::protobuf::MessageField::some({
+            let mut proto_ = wa::message::ProtocolMessage::default();
+            proto_.r#type = Some(wa::message::protocol_message::Type::AppStateSyncKeyRequest);
+            proto_.app_state_sync_key_request = waproto::protobuf::MessageField::some({
+                let mut proto = wa::message::AppStateSyncKeyRequest::default();
+                proto.key_ids = vec![{
+                    let mut proto = wa::message::AppStateSyncKeyId::default();
+                    proto.key_id = Some(vec![1, 2, 3, 4]);
+                    proto
+                }];
+                proto
+            });
+            proto_
+        });
+        proto_
     };
     let mut info = create_test_message_info(requester_str, "AKR_RESEND", requester_str);
     info.source.is_from_me = true;
@@ -18128,7 +23628,7 @@ async fn a_collapsed_batch_clears_every_arrived_pending_row() {
             &self,
             _client: Arc<Client>,
             _batch: &[InboundMessage],
-        ) -> anyhow::Result<()> {
+        ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             Ok(())
         }
     }
@@ -18151,9 +23651,10 @@ async fn a_collapsed_batch_clears_every_arrived_pending_row() {
         info.source.chat = chat.clone();
         info.source.sender = sender.clone();
         InboundMessage::builder()
-            .message(Arc::new(wa::Message {
-                conversation: Some("ping".to_string()),
-                ..Default::default()
+            .message(Arc::new({
+                let mut proto = wa::Message::default();
+                proto.conversation = Some("ping".to_string());
+                proto
             }))
             .info(Arc::new(info))
             .build()
@@ -18167,9 +23668,10 @@ async fn a_collapsed_batch_clears_every_arrived_pending_row() {
                 chat: &chat.to_string(),
                 sender: &sender.to_string(),
                 id,
-                message: &waproto::codec::message_to_vec(&wa::Message {
-                    conversation: Some("ping".to_string()),
-                    ..Default::default()
+                message: &waproto::codec::message_to_vec(&{
+                    let mut proto = wa::Message::default();
+                    proto.conversation = Some("ping".to_string());
+                    proto
                 }),
             }])
             .await
@@ -18217,18 +23719,22 @@ async fn an_unresolved_secret_envelope_is_not_claimed() {
 
     // A reaction whose secret we do not hold: the envelope cannot be opened, so
     // what reaches the consumer is the envelope itself.
-    let envelope = wa::Message {
-        enc_reaction_message: buffa::MessageField::some(wa::message::EncReactionMessage {
-            target_message_key: buffa::MessageField::some(wa::MessageKey {
-                id: Some("TARGET".into()),
-                remote_jid: Some(peer.to_string()),
-                from_me: Some(false),
-                ..Default::default()
-            }),
-            enc_payload: Some(vec![9; 16]),
-            enc_iv: Some(vec![7; 12]),
-        }),
-        ..Default::default()
+    let envelope = {
+        let mut proto = wa::Message::default();
+        proto.enc_reaction_message = waproto::protobuf::MessageField::some({
+            let mut proto = wa::message::EncReactionMessage::default();
+            proto.target_message_key = waproto::protobuf::MessageField::some({
+                let mut proto = wa::MessageKey::default();
+                proto.id = Some("TARGET".into());
+                proto.remote_jid = Some(peer.to_string());
+                proto.from_me = Some(false);
+                proto
+            });
+            proto.enc_payload = Some(vec![9; 16]);
+            proto.enc_iv = Some(vec![7; 12]);
+            proto
+        });
+        proto
     };
 
     for _ in 0..2 {
@@ -18270,7 +23776,7 @@ async fn a_replay_that_fails_to_commit_counts_as_a_suppression() {
             &self,
             _client: Arc<Client>,
             _batch: &[InboundMessage],
-        ) -> anyhow::Result<()> {
+        ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             Ok(())
         }
     }
@@ -18285,9 +23791,10 @@ async fn a_replay_that_fails_to_commit_counts_as_a_suppression() {
     let peer = "5511000000002:11@s.whatsapp.net";
     let id = "REPLAY_THAT_FAILS";
     let info = Arc::new(create_test_message_info(peer, id, peer));
-    let msg = wa::Message {
-        conversation: Some("the copy still buffered".into()),
-        ..Default::default()
+    let msg = {
+        let mut proto = wa::Message::default();
+        proto.conversation = Some("the copy still buffered".into());
+        proto
     };
 
     // The state the resend arrives into: the id was claimed by a delivery that
@@ -18352,18 +23859,22 @@ async fn a_malformed_secret_envelope_is_not_claimed() {
 
     // Tagged as an encrypted reaction, but the IV is not 12 bytes, so
     // extraction rejects it while the consumer still gets only the envelope.
-    let malformed = wa::Message {
-        enc_reaction_message: buffa::MessageField::some(wa::message::EncReactionMessage {
-            target_message_key: buffa::MessageField::some(wa::MessageKey {
-                id: Some("TARGET".into()),
-                remote_jid: Some(peer.to_string()),
-                from_me: Some(false),
-                ..Default::default()
-            }),
-            enc_payload: Some(vec![9; 16]),
-            enc_iv: Some(vec![7; 5]),
-        }),
-        ..Default::default()
+    let malformed = {
+        let mut proto = wa::Message::default();
+        proto.enc_reaction_message = waproto::protobuf::MessageField::some({
+            let mut proto = wa::message::EncReactionMessage::default();
+            proto.target_message_key = waproto::protobuf::MessageField::some({
+                let mut proto = wa::MessageKey::default();
+                proto.id = Some("TARGET".into());
+                proto.remote_jid = Some(peer.to_string());
+                proto.from_me = Some(false);
+                proto
+            });
+            proto.enc_payload = Some(vec![9; 16]);
+            proto.enc_iv = Some(vec![7; 5]);
+            proto
+        });
+        proto
     };
 
     for _ in 0..2 {
@@ -18407,9 +23918,10 @@ async fn two_identical_msmsg_parts_under_one_id_both_reach_the_consumer() {
     for _ in 0..2 {
         client
             .dispatch_parsed_message(
-                wa::Message {
-                    conversation: Some("the same bot reply twice".into()),
-                    ..Default::default()
+                {
+                    let mut proto = wa::Message::default();
+                    proto.conversation = Some("the same bot reply twice".into());
+                    proto
                 },
                 &info,
                 false,
@@ -18458,9 +23970,10 @@ async fn an_id_reused_past_the_bound_stops_being_collapsed() {
     for text in payloads {
         client
             .dispatch_parsed_message(
-                wa::Message {
-                    conversation: Some(text),
-                    ..Default::default()
+                {
+                    let mut proto = wa::Message::default();
+                    proto.conversation = Some(text);
+                    proto
                 },
                 &Arc::new(create_test_message_info(peer, id, peer)),
                 false,
@@ -18506,9 +24019,10 @@ async fn two_msmsg_parts_under_one_id_both_reach_the_consumer() {
     ] {
         client
             .dispatch_parsed_message(
-                wa::Message {
-                    conversation: Some(part.into()),
-                    ..Default::default()
+                {
+                    let mut proto = wa::Message::default();
+                    proto.conversation = Some(part.into());
+                    proto
                 },
                 &info,
                 false,
@@ -18543,20 +24057,24 @@ async fn a_suppressed_resend_still_captures_the_message_secret() {
     let id = "SECRET_PARENT";
     let info = Arc::new(create_test_message_info(peer, id, peer));
 
-    let with_secret = |forwarded: bool| wa::Message {
-        extended_text_message: buffa::MessageField::some(wa::message::ExtendedTextMessage {
-            text: Some("parent of a later reaction".into()),
-            context_info: buffa::MessageField::some(wa::ContextInfo {
-                is_forwarded: Some(forwarded),
-                ..Default::default()
-            }),
-            ..Default::default()
-        }),
-        message_context_info: buffa::MessageField::some(wa::MessageContextInfo {
-            message_secret: Some(vec![4; 32]),
-            ..Default::default()
-        }),
-        ..Default::default()
+    let with_secret = |forwarded: bool| {
+        let mut proto = wa::Message::default();
+        proto.extended_text_message = waproto::protobuf::MessageField::some({
+            let mut proto = wa::message::ExtendedTextMessage::default();
+            proto.text = Some("parent of a later reaction".into());
+            proto.context_info = waproto::protobuf::MessageField::some({
+                let mut proto = wa::ContextInfo::default();
+                proto.is_forwarded = Some(forwarded);
+                proto
+            });
+            proto
+        });
+        proto.message_context_info = waproto::protobuf::MessageField::some({
+            let mut proto = wa::MessageContextInfo::default();
+            proto.message_secret = Some(vec![4; 32]);
+            proto
+        });
+        proto
     };
 
     // The first delivery dispatches and claims the id but stores no secret.
@@ -18614,24 +24132,29 @@ async fn a_batch_keeps_the_resolved_copy_of_an_unresolved_envelope() {
     let id = "ENC_THEN_PLAIN";
     let info = Arc::new(create_test_message_info(peer, id, peer));
 
-    let envelope = wa::Message {
-        enc_reaction_message: buffa::MessageField::some(wa::message::EncReactionMessage {
-            target_message_key: buffa::MessageField::some(wa::MessageKey {
-                id: Some("TARGET".into()),
-                remote_jid: Some(peer.to_string()),
-                from_me: Some(false),
-                ..Default::default()
-            }),
-            enc_payload: Some(vec![9; 16]),
-            enc_iv: Some(vec![7; 12]),
-        }),
-        ..Default::default()
+    let envelope = {
+        let mut proto = wa::Message::default();
+        proto.enc_reaction_message = waproto::protobuf::MessageField::some({
+            let mut proto = wa::message::EncReactionMessage::default();
+            proto.target_message_key = waproto::protobuf::MessageField::some({
+                let mut proto = wa::MessageKey::default();
+                proto.id = Some("TARGET".into());
+                proto.remote_jid = Some(peer.to_string());
+                proto.from_me = Some(false);
+                proto
+            });
+            proto.enc_payload = Some(vec![9; 16]);
+            proto.enc_iv = Some(vec![7; 12]);
+            proto
+        });
+        proto
     };
     // What the retry looks like once the secret is known: the inner message,
     // under the same id the envelope carried.
-    let resolved = wa::Message {
-        conversation: Some("the reaction we could finally read".into()),
-        ..Default::default()
+    let resolved = {
+        let mut proto = wa::Message::default();
+        proto.conversation = Some("the reaction we could finally read".into());
+        proto
     };
 
     client.inbound_commit_batch.reset();
@@ -18761,9 +24284,9 @@ async fn suppressed_resend_replays_to_a_durability_hook() {
             &self,
             _client: Arc<Client>,
             _batch: &[InboundMessage],
-        ) -> anyhow::Result<()> {
+        ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
-                return Err(anyhow::anyhow!("commit failed"));
+                return Err("commit failed".into());
             }
             Ok(())
         }
@@ -18793,6 +24316,43 @@ async fn suppressed_resend_replays_to_a_durability_hook() {
             .await;
     }
 
+    let pending = client
+        .persistence_manager
+        .backend()
+        .get_pending_inbound(&group.to_string(), &alice.jid.to_non_ad_string(), id)
+        .await
+        .unwrap();
+    if let Some(pending) = &pending {
+        let journal = raw_pending::PendingJournal::decode(pending.clone().into()).unwrap();
+        println!(
+            "pending retry diagnostic: calls={}, entries={}, positions={:?}, producers={:?}, equal_projection={}",
+            hook.calls.load(Ordering::SeqCst),
+            journal.occurrences.len(),
+            journal
+                .occurrences
+                .iter()
+                .map(|entry| entry.index)
+                .collect::<Vec<_>>(),
+            journal
+                .occurrences
+                .iter()
+                .map(|entry| entry.producer.is_some())
+                .collect::<Vec<_>>(),
+            journal
+                .occurrences
+                .windows(2)
+                .all(|pair| pair[0].projection == pair[1].projection)
+        );
+    }
+    assert_eq!(
+        hook.calls.load(Ordering::SeqCst),
+        2,
+        "both attempts must reach the durability hook"
+    );
+    assert!(
+        pending.is_none(),
+        "a successful equivalent retry must clear the retained physical row"
+    );
     crate::test_utils::poll_until("the replayed commit's receipt", || {
         delivery_receipts_for(&transport.sent(), id) == 1
     })
@@ -18807,4 +24367,3488 @@ async fn suppressed_resend_replays_to_a_durability_hook() {
         1,
         "the replay is what delivers the message the failed commit owed the consumer"
     );
+}
+
+#[tokio::test]
+async fn raw_pending_legacy_alias_replay_keeps_failed_arrival_receipt_scope() {
+    use crate::types::durability_hook::InboundDurabilityHook;
+    use wacore::types::events::InboundMessage;
+    struct Hook;
+    #[async_trait::async_trait]
+    impl InboundDurabilityHook for Hook {
+        async fn on_messages(
+            &self,
+            _: Arc<Client>,
+            _: &[InboundMessage],
+        ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+            Ok(())
+        }
+    }
+    let (client, transport) = capturing_client("alias_failed_scope").await;
+    client
+        .inbound_durability_hook
+        .set(Arc::new(Hook))
+        .ok()
+        .unwrap();
+    let group: Jid = "120363000000000085@g.us".parse().unwrap();
+    let bare: Jid = "100000000000085@lid".parse().unwrap();
+    let physical = "100000000000085:75@lid";
+    let mut info =
+        create_test_message_info(&group.to_string(), "ALIAS_FAILED_SCOPE", &bare.to_string());
+    info.source.chat = group.clone();
+    info.source.sender = bare;
+    let info = Arc::new(info);
+    let mut message = wa::Message::default();
+    message.conversation = Some("legacy scoped predecessor".into());
+    let backend = client.persistence_manager.backend();
+    backend
+        .store_pending_inbound(
+            &group.to_string(),
+            physical,
+            &info.id,
+            &waproto::codec::message_to_vec(&message),
+        )
+        .await
+        .unwrap();
+    client.inbound_commit_batch.reset();
+    let producer = client
+        .inbound_commit_batch
+        .live_retention
+        .begin_receipts(&info)
+        .unwrap();
+    assert!(client.ack_or_replay_to_hook(&info).await);
+    // A sibling failed after the predecessor entered the drain batch.
+    client
+        .inbound_commit_batch
+        .live_retention
+        .fail_receipt(&info);
+    assert!(!producer.finish());
+    assert!(
+        client
+            .flush_inbound_commits_under_permit(true, None, None)
+            .await
+    );
+    crate::test_utils::wait_for_outbound_tasks(&client).await;
+    assert_eq!(delivery_receipts_for(&transport.sent(), &info.id), 0);
+    assert!(
+        backend
+            .get_pending_inbound(&group.to_string(), physical, &info.id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn raw_pending_real_stanza_failure_cannot_ack_successful_predecessor() {
+    use crate::types::durability_hook::InboundDurabilityHook;
+    use std::sync::atomic::AtomicUsize;
+    use wacore::types::events::InboundMessage;
+    struct Hook(AtomicUsize);
+    #[async_trait::async_trait]
+    impl InboundDurabilityHook for Hook {
+        async fn on_messages(
+            &self,
+            _: Arc<Client>,
+            items: &[InboundMessage],
+        ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+            self.0.fetch_add(items.len(), Ordering::SeqCst);
+            Ok(())
+        }
+    }
+    let (client, transport) = capturing_client("raw_stanza_failure").await;
+    let hook = Arc::new(Hook(AtomicUsize::new(0)));
+    client
+        .inbound_durability_hook
+        .set(hook.clone())
+        .ok()
+        .unwrap();
+    let mut alice = AlicePeer::new("1111111111131@s.whatsapp.net").await;
+    let (bundle, receiver) = bobs_prekey_bundle(&client).await;
+    let receiver_address = receiver.to_protocol_address();
+    alice.install_bob_session(&receiver_address, &bundle).await;
+    let good = alice
+        .encrypt_text(&receiver_address, "retained predecessor")
+        .await;
+    let mut first = enc_payload_from_ciphertext(&good);
+    first.enc_index = 0;
+    let info = dm_info("RAW_COMPLETE_STANZA", &alice.jid);
+    client
+        .clone()
+        .process_classified_message(
+            ClassifiedMessage {
+                device_identity: None,
+                info: info.clone(),
+                sender_encryption_jid: alice.jid.clone(),
+                session_payloads: vec![
+                    first,
+                    enc_payload_at("msg", UNPARSEABLE_ENVELOPE.to_vec(), 1),
+                ],
+                group_payloads: vec![],
+                bot_payloads: vec![],
+                had_custom_handler: false,
+                max_sender_retry_count: 0,
+                decrypt_fail_mode: DecryptFailMode::Show,
+                ack_recipient: None,
+            },
+            client.connection_generation.load(Ordering::Acquire),
+        )
+        .await;
+    // A predecessor may stream to the hook before its successor finishes.
+    // The stanza-level positive receipt must still wait for every slot.
+    assert_eq!(hook.0.load(Ordering::SeqCst), 1);
+    crate::test_utils::wait_for_outbound_tasks(&client).await;
+    assert_eq!(
+        delivery_receipts_for(&transport.sent(), &info.id),
+        0,
+        "a failed successor cannot acknowledge the whole stanza"
+    );
+}
+
+#[tokio::test]
+async fn raw_pending_identical_ciphertext_after_live_storage_failure() {
+    live_storage_failure_retry(false).await;
+}
+#[tokio::test]
+async fn raw_pending_live_storage_failure_survives_reset_and_signal_flush() {
+    live_storage_failure_retry(true).await;
+}
+async fn live_storage_failure_retry(reset_and_flush: bool) {
+    use crate::types::durability_hook::InboundDurabilityHook;
+    use std::sync::atomic::AtomicUsize;
+    use wacore::types::events::InboundMessage;
+    struct Hook(AtomicUsize);
+    #[async_trait::async_trait]
+    impl InboundDurabilityHook for Hook {
+        async fn on_messages(
+            &self,
+            _: Arc<Client>,
+            items: &[InboundMessage],
+        ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+            self.0.fetch_add(items.len(), Ordering::SeqCst);
+            Ok(())
+        }
+    }
+    let (client, _transport) = capturing_client("live_storage_ciphertext_retry").await;
+    let hook = Arc::new(Hook(AtomicUsize::new(0)));
+    client
+        .inbound_durability_hook
+        .set(hook.clone())
+        .ok()
+        .unwrap();
+    let group: Jid = "120363000000000008@g.us".parse().unwrap();
+    let mut alice = joined_group_sender(&client, "100000000000001:75@lid", &group).await;
+    let ciphertext = encrypt_group_text(&mut alice, &group, "retained after storage failure").await;
+    client
+        .inbound_commit_batch
+        .fail_commits
+        .store(true, Ordering::Release);
+    client
+        .clone()
+        .handle_incoming_message(group_skmsg_stanza(
+            &group,
+            &alice.jid,
+            "LIVE_STORAGE_RETRY",
+            ciphertext.clone(),
+        ))
+        .await;
+    assert_eq!(hook.0.load(Ordering::SeqCst), 0);
+    if reset_and_flush {
+        client.flush_signal_cache().await.unwrap();
+        client.inbound_commit_batch.reset();
+        client.enter_live_mode_for_tests();
+    }
+    client
+        .inbound_commit_batch
+        .fail_commits
+        .store(false, Ordering::Release);
+    client
+        .clone()
+        .handle_incoming_message(group_skmsg_stanza(
+            &group,
+            &alice.jid,
+            "LIVE_STORAGE_RETRY",
+            ciphertext,
+        ))
+        .await;
+    assert_eq!(
+        hook.0.load(Ordering::SeqCst),
+        1,
+        "duplicate ciphertext must recover plaintext lost by the failed write before ACK"
+    );
+}
+
+#[tokio::test]
+async fn raw_pending_sibling_bypass_keeps_default_duplicate_suppression() {
+    use wacore::messages::MessageUtils;
+    let (client, _) = capturing_client("default_sibling_suppression").await;
+    client
+        .inbound_commit_batch
+        .live_retention
+        .forbid_access
+        .store(true, Ordering::Relaxed);
+    let (handler, rx) = wacore::types::events::ChannelEventHandler::new();
+    client.core.event_bus.subscribe_handler(handler).detach();
+    let info = Arc::new(create_test_message_info(
+        "100@g.us",
+        "DEFAULT_EQUAL_PARTS",
+        "200@s.whatsapp.net",
+    ));
+    let mut message = wa::Message::default();
+    message.conversation = Some("identical default delivery".into());
+    let producer = raw_pending::StanzaOrigin::new();
+    for index in 0..2 {
+        client
+            .handle_decrypted_plaintext_in_scope(
+                "msg",
+                MessageUtils::encode_and_pad(&message).into(),
+                2,
+                receive::PlaintextSlot {
+                    index,
+                    annotations: Default::default(),
+                    producer,
+                    receipt: None,
+                },
+                &info,
+            )
+            .await
+            .unwrap();
+    }
+    assert_eq!(message_events_for_id(&rx, &info.id), (1, 1));
+}
+
+#[tokio::test]
+async fn raw_pending_protocol_only_replay_allows_progress_without_publication() {
+    use wacore::messages::MessageUtils;
+    struct NoDelivery;
+    #[async_trait::async_trait]
+    impl crate::InboundDurabilityHook for NoDelivery {
+        async fn on_messages(
+            &self,
+            _: Arc<Client>,
+            _: &[wacore::types::events::InboundMessage],
+        ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+            panic!("protocol-only recovery must not enter the consumer hook")
+        }
+    }
+    let (client, transport) = capturing_client("raw_protocol_only_replay").await;
+    client
+        .inbound_durability_hook
+        .set(Arc::new(NoDelivery))
+        .ok()
+        .unwrap();
+    let (handler, rx) = wacore::types::events::ChannelEventHandler::new();
+    client.core.event_bus.subscribe_handler(handler).detach();
+    let group: Jid = "120363000000000084@g.us".parse().unwrap();
+    let mut alice = AlicePeer::new("100000000000002@lid").await;
+    let mut message = wa::Message::default();
+    message.sender_key_distribution_message =
+        waproto::protobuf::MessageField::some(alice.create_group_skdm(&group).await);
+    let info = group_message_info("RAW_PROTOCOL_ONLY", &group, &alice.jid, false);
+    let producer = raw_pending::StanzaOrigin::new();
+    let retention = &client.inbound_commit_batch.live_retention;
+    let admission = retention.reserve(producer, 1024, 1).unwrap();
+    retention.stage(
+        &info,
+        producer,
+        (0, "msg", 2),
+        &MessageUtils::encode_and_pad(&message),
+    );
+    drop(admission);
+    assert!(retention.has_raw_for_message(&info));
+    assert!(
+        client.ack_or_replay_to_hook(&info).await,
+        "successful protocol-only recovery must unblock the current carrier"
+    );
+    assert!(!retention.has_raw_for_message(&info));
+    assert_eq!(message_events_for_id(&rx, &info.id), (0, 0));
+    assert_eq!(message_acks_for(&transport.sent(), &info.id), 0);
+    assert_eq!(delivery_receipts_for(&transport.sent(), &info.id), 0);
+}
+
+#[tokio::test]
+async fn raw_pending_protocol_only_backend_failure_keeps_replay_owned() {
+    use wacore::messages::MessageUtils;
+    use wacore::store::in_memory::InMemoryBackend;
+    struct NoDelivery;
+    #[async_trait::async_trait]
+    impl crate::InboundDurabilityHook for NoDelivery {
+        async fn on_messages(
+            &self,
+            _: Arc<Client>,
+            _: &[wacore::types::events::InboundMessage],
+        ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+            panic!("SKDM must not enter the consumer hook")
+        }
+    }
+    let backend = Arc::new(InMemoryBackend::new());
+    let client = crate::test_utils::create_test_client_with_backend(backend.clone()).await;
+    let factory = crate::transport::mock::CapturingMockTransportFactory::new();
+    let transport = factory.transport();
+    let socket = crate::socket::NoiseSocket::new(
+        Arc::new(crate::runtime_impl::TokioRuntime),
+        transport.clone(),
+        wacore::handshake::NoiseCipher::new(&[0; 32]).unwrap(),
+        wacore::handshake::NoiseCipher::new(&[0; 32]).unwrap(),
+    );
+    *client.noise_socket.lock().unwrap() = Some(Arc::new(socket));
+    seed_test_pn(&client).await;
+    client
+        .inbound_durability_hook
+        .set(Arc::new(NoDelivery))
+        .ok()
+        .unwrap();
+    let group: Jid = "120363000000000086@g.us".parse().unwrap();
+    let mut alice = AlicePeer::new("100000000000004@lid").await;
+    let (bundle, bob) = bobs_prekey_bundle(&client).await;
+    let address = bob.to_protocol_address();
+    alice.install_bob_session(&address, &bundle).await;
+    let mut message = wa::Message::default();
+    message.sender_key_distribution_message =
+        waproto::protobuf::MessageField::some(alice.create_group_skdm(&group).await);
+    let info = group_message_info("RAW_SKDM_BACKEND_FAILURE", &group, &alice.jid, false);
+    let retention = &client.inbound_commit_batch.live_retention;
+    let ciphertext = alice
+        .encrypt(&address, &MessageUtils::encode_and_pad(&message))
+        .await;
+    backend.set_fail_sender_key_reads(true);
+    process_group_classified(
+        &client,
+        Arc::clone(&info),
+        &alice.jid,
+        enc_payload_from_ciphertext(&ciphertext),
+        vec![],
+    )
+    .await;
+    assert!(!client.ack_or_replay_to_hook(&info).await);
+    assert!(
+        retention.has_raw_for_message(&info),
+        "a backend error must preserve ratchet-advanced plaintext"
+    );
+    crate::test_utils::wait_for_outbound_tasks(&client).await;
+    assert_eq!(message_acks_for(&transport.sent(), &info.id), 0);
+    assert_eq!(delivery_receipts_for(&transport.sent(), &info.id), 0);
+    client.inbound_commit_batch.reset();
+    client.enter_live_mode_for_tests();
+    backend.set_fail_sender_key_reads(false);
+    process_group_classified(
+        &client,
+        Arc::new((*info).clone()),
+        &alice.jid,
+        enc_payload_from_ciphertext(&ciphertext),
+        vec![],
+    )
+    .await;
+    assert!(!retention.has_raw_for_message(&info));
+    let name = make_sender_key_name(&group, &alice.jid.to_non_ad().to_protocol_address());
+    let snapshot = client.persistence_manager.get_device_snapshot();
+    assert!(
+        client
+            .signal_cache
+            .get_sender_key(&name, &*snapshot.backend)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert_exactly_one_confirmation(&transport, &info.id).await;
+}
+
+#[tokio::test]
+async fn raw_pending_terminal_skdm_rejection_allows_corrected_resend() {
+    use wacore::messages::MessageUtils;
+    struct NoDelivery;
+    #[async_trait::async_trait]
+    impl crate::InboundDurabilityHook for NoDelivery {
+        async fn on_messages(
+            &self,
+            _: Arc<Client>,
+            _: &[wacore::types::events::InboundMessage],
+        ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+            panic!("protocol-only messages must not enter the hook")
+        }
+    }
+    for cancelled in [false, true] {
+        let (client, transport) = capturing_client("terminal_skdm_resend").await;
+        client
+            .inbound_durability_hook
+            .set(Arc::new(NoDelivery))
+            .ok()
+            .unwrap();
+        let (bundle, bob) = bobs_prekey_bundle(&client).await;
+        let address = bob.to_protocol_address();
+        let group: Jid = "120363000000000087@g.us".parse().unwrap();
+        let mut alice = AlicePeer::new("100000000000005@lid").await;
+        alice.install_bob_session(&address, &bundle).await;
+        let mut valid = wa::Message::default();
+        valid.sender_key_distribution_message =
+            waproto::protobuf::MessageField::some(alice.create_group_skdm(&group).await);
+        let mut invalid = valid.clone();
+        invalid
+            .sender_key_distribution_message
+            .as_option_mut()
+            .unwrap()
+            .axolotl_sender_key_distribution_message = Some(vec![0; 8]);
+        let info = group_message_info("TERMINAL_SKDM_RESEND", &group, &alice.jid, false);
+        let ciphertext = alice
+            .encrypt(&address, &MessageUtils::encode_and_pad(&invalid))
+            .await;
+        let receiver = client.clone();
+        let first_info = Arc::clone(&info);
+        let sender = alice.jid.clone();
+        client
+            .inbound_commit_batch
+            .live_retention
+            .pause_stage
+            .store(cancelled, Ordering::Release);
+        let worker = tokio::spawn(async move {
+            process_group_classified(
+                &receiver,
+                first_info,
+                &sender,
+                enc_payload_from_ciphertext(&ciphertext),
+                vec![],
+            )
+            .await;
+        });
+        if cancelled {
+            tokio::time::timeout(
+                std::time::Duration::from_secs(2),
+                client
+                    .inbound_commit_batch
+                    .live_retention
+                    .stage_ready
+                    .notified(),
+            )
+            .await
+            .unwrap();
+            worker.abort();
+            assert!(worker.await.unwrap_err().is_cancelled());
+            assert!(
+                client
+                    .inbound_commit_batch
+                    .live_retention
+                    .has_raw_for_message(&info)
+            );
+        } else {
+            worker.await.unwrap();
+            assert!(
+                !client
+                    .inbound_commit_batch
+                    .live_retention
+                    .has_raw_for_message(&info)
+            );
+        }
+        client
+            .inbound_commit_batch
+            .live_retention
+            .pause_stage
+            .store(false, Ordering::Release);
+        crate::test_utils::wait_for_outbound_tasks(&client).await;
+        assert_eq!(message_acks_for(&transport.sent(), &info.id), 0);
+        assert_eq!(delivery_receipts_for(&transport.sent(), &info.id), 0);
+        let corrected = alice
+            .encrypt(&address, &MessageUtils::encode_and_pad(&valid))
+            .await;
+        process_group_classified(
+            &client,
+            Arc::new((*info).clone()),
+            &alice.jid,
+            enc_payload_from_ciphertext(&corrected),
+            vec![],
+        )
+        .await;
+        assert!(
+            !client
+                .inbound_commit_batch
+                .live_retention
+                .has_raw_for_message(&info)
+        );
+        let name = make_sender_key_name(&group, &alice.jid.to_non_ad().to_protocol_address());
+        let snapshot = client.persistence_manager.get_device_snapshot();
+        assert!(
+            client
+                .signal_cache
+                .get_sender_key(&name, &*snapshot.backend)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        assert_exactly_one_confirmation(&transport, &info.id).await;
+    }
+}
+
+#[tokio::test]
+async fn raw_pending_mixed_skdm_failure_matrix_preserves_content() {
+    use std::sync::atomic::AtomicBool;
+    use wacore::messages::MessageUtils;
+    use wacore::store::in_memory::InMemoryBackend;
+    struct Hook {
+        fail: AtomicBool,
+        delivered: std::sync::Mutex<Vec<String>>,
+    }
+    #[async_trait::async_trait]
+    impl crate::InboundDurabilityHook for Hook {
+        async fn on_messages(
+            &self,
+            _: Arc<Client>,
+            items: &[wacore::types::events::InboundMessage],
+        ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+            if self.fail.load(Ordering::Acquire) {
+                return Err("injected hook failure".into());
+            }
+            self.delivered.lock().unwrap().extend(
+                items
+                    .iter()
+                    .map(|item| item.message.conversation.clone().unwrap()),
+            );
+            Ok(())
+        }
+    }
+    for terminal in [false, true] {
+        for cancelled in [false, true] {
+            for hook_failure in [false, true] {
+                let backend = Arc::new(InMemoryBackend::new());
+                let client =
+                    crate::test_utils::create_test_client_with_backend(backend.clone()).await;
+                let factory = crate::transport::mock::CapturingMockTransportFactory::new();
+                let transport = factory.transport();
+                let socket = crate::socket::NoiseSocket::new(
+                    Arc::new(crate::runtime_impl::TokioRuntime),
+                    transport.clone(),
+                    wacore::handshake::NoiseCipher::new(&[0; 32]).unwrap(),
+                    wacore::handshake::NoiseCipher::new(&[0; 32]).unwrap(),
+                );
+                *client.noise_socket.lock().unwrap() = Some(Arc::new(socket));
+                seed_test_pn(&client).await;
+                let hook = Arc::new(Hook {
+                    fail: AtomicBool::new(hook_failure),
+                    delivered: Default::default(),
+                });
+                client
+                    .inbound_durability_hook
+                    .set(hook.clone())
+                    .ok()
+                    .unwrap();
+                let (handler, rx) = wacore::types::events::ChannelEventHandler::new();
+                client.core.event_bus.subscribe_handler(handler).detach();
+                let group: Jid = "120363000000000088@g.us".parse().unwrap();
+                let mut alice = AlicePeer::new("100000000000006@lid").await;
+                let (bundle, bob) = bobs_prekey_bundle(&client).await;
+                let address = bob.to_protocol_address();
+                alice.install_bob_session(&address, &bundle).await;
+                let mut message = wa::Message::default();
+                message.conversation = Some("content survives auxiliary failure".into());
+                message.sender_key_distribution_message =
+                    waproto::protobuf::MessageField::some(alice.create_group_skdm(&group).await);
+                if terminal {
+                    message
+                        .sender_key_distribution_message
+                        .as_option_mut()
+                        .unwrap()
+                        .axolotl_sender_key_distribution_message = Some(vec![0; 8]);
+                }
+                let info = group_message_info("MIXED_SKDM_FAILURE", &group, &alice.jid, false);
+                let ciphertext = alice
+                    .encrypt(&address, &MessageUtils::encode_and_pad(&message))
+                    .await;
+                backend.set_fail_sender_key_reads(!terminal);
+                client
+                    .inbound_commit_batch
+                    .live_retention
+                    .pause_stage
+                    .store(cancelled, Ordering::Release);
+                let receiver = client.clone();
+                let first_info = Arc::clone(&info);
+                let sender = alice.jid.clone();
+                let payload = enc_payload_from_ciphertext(&ciphertext);
+                let worker = tokio::spawn(async move {
+                    process_group_classified(&receiver, first_info, &sender, payload, vec![]).await;
+                });
+                if cancelled {
+                    tokio::time::timeout(
+                        std::time::Duration::from_secs(2),
+                        client
+                            .inbound_commit_batch
+                            .live_retention
+                            .stage_ready
+                            .notified(),
+                    )
+                    .await
+                    .unwrap();
+                    worker.abort();
+                    assert!(worker.await.unwrap_err().is_cancelled());
+                } else {
+                    worker.await.unwrap();
+                }
+                let first_completed = terminal && !cancelled && !hook_failure;
+                assert_eq!(
+                    hook.delivered.lock().unwrap().len(),
+                    usize::from(first_completed)
+                );
+                crate::test_utils::wait_for_outbound_tasks(&client).await;
+                if !first_completed {
+                    assert_eq!(message_acks_for(&transport.sent(), &info.id), 0);
+                    assert_eq!(delivery_receipts_for(&transport.sent(), &info.id), 0);
+                }
+                backend.set_fail_sender_key_reads(false);
+                hook.fail.store(false, Ordering::Release);
+                client
+                    .inbound_commit_batch
+                    .live_retention
+                    .pause_stage
+                    .store(false, Ordering::Release);
+                client.inbound_commit_batch.reset();
+                client.enter_live_mode_for_tests();
+                for _ in 0..2 {
+                    process_group_classified(
+                        &client,
+                        Arc::new((*info).clone()),
+                        &alice.jid,
+                        enc_payload_from_ciphertext(&ciphertext),
+                        vec![],
+                    )
+                    .await;
+                }
+                assert_eq!(
+                    *hook.delivered.lock().unwrap(),
+                    ["content survives auxiliary failure"]
+                );
+                assert_eq!(message_events_for_id(&rx, &info.id), (1, 1));
+                assert!(
+                    !client
+                        .inbound_commit_batch
+                        .live_retention
+                        .has_raw_for_message(&info)
+                );
+                assert!(
+                    client
+                        .inbound_commit_batch
+                        .live_retention
+                        .for_message(&info)
+                        .unwrap()
+                        .is_empty()
+                );
+                let name =
+                    make_sender_key_name(&group, &alice.jid.to_non_ad().to_protocol_address());
+                let snapshot = client.persistence_manager.get_device_snapshot();
+                assert_eq!(
+                    client
+                        .signal_cache
+                        .get_sender_key(&name, &*snapshot.backend)
+                        .await
+                        .unwrap()
+                        .is_some(),
+                    !terminal
+                );
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn raw_pending_multipart_replay_keeps_original_shared_metadata() {
+    use wacore::messages::MessageUtils;
+    struct Hook(std::sync::Mutex<Vec<Arc<MessageInfo>>>);
+    #[async_trait::async_trait]
+    impl crate::InboundDurabilityHook for Hook {
+        async fn on_messages(
+            &self,
+            _: Arc<Client>,
+            items: &[wacore::types::events::InboundMessage],
+        ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+            self.0
+                .lock()
+                .unwrap()
+                .extend(items.iter().map(|item| Arc::clone(&item.info)));
+            Ok(())
+        }
+    }
+    let (client, _) = capturing_client("multipart_metadata_replay").await;
+    client.enter_live_mode_for_tests();
+    let hook = Arc::new(Hook(Default::default()));
+    client
+        .inbound_durability_hook
+        .set(hook.clone())
+        .ok()
+        .unwrap();
+    let mut info = create_test_message_info("100@g.us", "SHARED_RAW_METADATA", "200:4@lid");
+    info.push_name = "n".repeat(1024 * 1024).into();
+    let original = Arc::new(info);
+    let producer = raw_pending::StanzaOrigin::new();
+    let payloads: Vec<_> = ["A", "A", "B"]
+        .into_iter()
+        .map(|text| {
+            let mut message = wa::Message::default();
+            message.conversation = Some(text.into());
+            MessageUtils::encode_and_pad(&message)
+        })
+        .collect();
+    let retention = &client.inbound_commit_batch.live_retention;
+    let admission = retention
+        .reserve_with_info(
+            producer,
+            payloads.iter().map(Vec::len).sum(),
+            payloads.len(),
+            &original,
+        )
+        .unwrap();
+    for (index, payload) in payloads.iter().enumerate() {
+        retention.stage(&original, producer, (index, "msg", 2), payload);
+    }
+    drop(admission);
+    let redelivery = Arc::new((*original).clone());
+    let receipts = retention.begin_receipts(&redelivery).unwrap();
+    assert!(Arc::ptr_eq(receipts.info(), &original));
+    assert!(client.ack_or_replay_to_hook(&redelivery).await);
+    assert!(!retention.has_raw_for_message(&original));
+    assert!(retention.for_message(&original).unwrap().is_empty());
+    assert!(!hook.0.lock().unwrap().is_empty());
+    assert!(
+        hook.0
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|info| Arc::ptr_eq(info, &original))
+    );
+    assert!(
+        receipts.finish(),
+        "the current receipt scope owns replay completion"
+    );
+}
+
+#[tokio::test]
+async fn raw_pending_capacity_refusal_preserves_ratchet_for_later_retry() {
+    struct Hook(std::sync::atomic::AtomicUsize);
+    #[async_trait::async_trait]
+    impl crate::InboundDurabilityHook for Hook {
+        async fn on_messages(
+            &self,
+            _: Arc<Client>,
+            messages: &[wacore::types::events::InboundMessage],
+        ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+            self.0.fetch_add(messages.len(), Ordering::SeqCst);
+            Ok(())
+        }
+    }
+    let (client, transport) = capturing_client("capacity_refusal_retry").await;
+    let hook = Arc::new(Hook(std::sync::atomic::AtomicUsize::new(0)));
+    client
+        .inbound_durability_hook
+        .set(hook.clone())
+        .ok()
+        .unwrap();
+    let group: Jid = "120363000000000085@g.us".parse().unwrap();
+    let mut alice = joined_group_sender(&client, "100000000000003:76@lid", &group).await;
+    let ciphertext = encrypt_group_text(&mut alice, &group, "retry after capacity returns").await;
+    let occupied = client
+        .inbound_commit_batch
+        .live_retention
+        .occupy_remaining_for_tests();
+    client
+        .clone()
+        .handle_incoming_message(group_skmsg_stanza(
+            &group,
+            &alice.jid,
+            "CAPACITY_RETRY",
+            ciphertext.clone(),
+        ))
+        .await;
+    assert_eq!(hook.0.load(Ordering::SeqCst), 0);
+    assert_eq!(message_acks_for(&transport.sent(), "CAPACITY_RETRY"), 0);
+    assert_eq!(
+        delivery_receipts_for(&transport.sent(), "CAPACITY_RETRY"),
+        0
+    );
+    drop(occupied);
+    client
+        .clone()
+        .handle_incoming_message(group_skmsg_stanza(
+            &group,
+            &alice.jid,
+            "CAPACITY_RETRY",
+            ciphertext,
+        ))
+        .await;
+    assert_eq!(
+        hook.0.load(Ordering::SeqCst),
+        1,
+        "refusal must not advance Signal"
+    );
+    crate::test_utils::wait_for_outbound_tasks(&client).await;
+    assert_eq!(
+        delivery_receipts_for(&transport.sent(), "CAPACITY_RETRY"),
+        1
+    );
+}
+
+#[tokio::test]
+async fn raw_pending_cancelled_bot_replay_preserves_live_and_drain_receipts() {
+    use wacore::bot_message::{BotMessageContext, encrypt_bot_message};
+    struct Hook {
+        fail: std::sync::atomic::AtomicBool,
+        delivered: std::sync::Mutex<Vec<String>>,
+    }
+    #[async_trait::async_trait]
+    impl crate::InboundDurabilityHook for Hook {
+        async fn on_messages(
+            &self,
+            _: Arc<Client>,
+            items: &[wacore::types::events::InboundMessage],
+        ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+            if self.fail.load(Ordering::Acquire) {
+                return Err("injected bot hook failure".into());
+            }
+            self.delivered.lock().unwrap().extend(
+                items
+                    .iter()
+                    .map(|item| item.message.conversation.clone().unwrap()),
+            );
+            Ok(())
+        }
+    }
+    for drain in [true, false] {
+        for fail_hook in [false, true] {
+            let (client, transport) = capturing_client("cancelled_bot_replay").await;
+            if drain {
+                client.enter_drain_mode_for_tests();
+            }
+            let hook = Arc::new(Hook {
+                fail: std::sync::atomic::AtomicBool::new(fail_hook),
+                delivered: Default::default(),
+            });
+            client
+                .inbound_durability_hook
+                .set(hook.clone())
+                .ok()
+                .unwrap();
+            let (handler, events) = wacore::types::events::ChannelEventHandler::new();
+            client.core.event_bus.subscribe_handler(handler).detach();
+            let chat = "100000000000011@bot";
+            let target = "100000000000012@lid";
+            let outbound_id = "OUT_CANCELLED_BOT";
+            let id = "CANCELLED_BOT_REPLAY";
+            let secret = [0x71; 32];
+            client
+                .persistence_manager
+                .backend()
+                .put_msg_secret(chat, target, outbound_id, &secret)
+                .await
+                .unwrap();
+            let mut message = wa::Message::default();
+            message.conversation = Some("retained bot reply".into());
+            let plaintext = waproto::codec::message_to_vec(&message);
+            let context = BotMessageContext {
+                msg_id: id,
+                target_sender_user_jid: target,
+                bot_user_jid: chat,
+            };
+            let (ciphertext, iv) = encrypt_bot_message(&plaintext, &secret, &context).unwrap();
+            let encrypted = bytes::Bytes::from(encode_message_secret_message(&iv, &ciphertext));
+            let payload = || EncPayload {
+                ciphertext: encrypted.clone(),
+                enc_type: EncType::MessageSecret,
+                padding_version: 2,
+                enc_index: 0,
+                state: None,
+                session_type: None,
+            };
+            let mut info = create_test_message_info(chat, id, chat);
+            info.meta_info = Some(Box::new(wacore::types::message::MsgMetaInfo {
+                target_id: Some(outbound_id.into()),
+                target_sender: Some(target.parse().unwrap()),
+                ..Default::default()
+            }));
+            let info = Arc::new(info);
+            client
+                .inbound_commit_batch
+                .live_retention
+                .pause_stage
+                .store(true, Ordering::Release);
+            let receiver = client.clone();
+            let original = info.clone();
+            let sender = info.source.sender.clone();
+            let first_payload = payload();
+            let worker = tokio::spawn(async move {
+                process_group_classified_with_payloads(
+                    &receiver,
+                    original,
+                    &sender,
+                    vec![],
+                    vec![],
+                    vec![first_payload],
+                )
+                .await;
+            });
+            tokio::time::timeout(
+                std::time::Duration::from_secs(2),
+                client
+                    .inbound_commit_batch
+                    .live_retention
+                    .stage_ready
+                    .notified(),
+            )
+            .await
+            .unwrap();
+            worker.abort();
+            assert!(worker.await.unwrap_err().is_cancelled());
+            assert!(
+                client
+                    .inbound_commit_batch
+                    .live_retention
+                    .has_raw_for_message(&info)
+            );
+            if drain {
+                client.enter_drain_mode_for_tests();
+            }
+            client
+                .inbound_commit_batch
+                .live_retention
+                .release_stage_for_tests();
+            crate::test_utils::wait_for_outbound_tasks(&client).await;
+            assert_eq!(confirmations_for(&transport.sent(), id), 0);
+            for retry in 0..=usize::from(fail_hook) {
+                let arrival = Arc::new((*info).clone());
+                // Own the same receipt scope a receive caller holds while raw
+                // recovery transfers into queued storage, before fresh decrypt.
+                let producer = client
+                    .inbound_commit_batch
+                    .live_retention
+                    .begin_receipts(&arrival)
+                    .unwrap();
+                let progressed = client.ack_or_replay_to_hook(&arrival).await;
+                assert_eq!(
+                    progressed,
+                    drain || retry > 0 || !fail_hook,
+                    "an owned deferred projection is progress, not delivery"
+                );
+                crate::test_utils::wait_for_outbound_tasks(&client).await;
+                assert_eq!(
+                    confirmations_for(&transport.sent(), id),
+                    0,
+                    "replay cannot finish a receipt while its producer is open"
+                );
+                if client.inbound_commit_batch.is_active() {
+                    client
+                        .flush_inbound_commits_under_permit(false, None, None)
+                        .await;
+                }
+                if fail_hook && retry == 0 {
+                    drop(producer);
+                    crate::test_utils::wait_for_outbound_tasks(&client).await;
+                    assert_eq!(confirmations_for(&transport.sent(), id), 0);
+                    assert!(hook.delivered.lock().unwrap().is_empty());
+                    assert!(
+                        client
+                            .inbound_commit_batch
+                            .live_retention
+                            .has_owned_for_message(&info)
+                            || client
+                                .persistence_manager
+                                .backend()
+                                .get_pending_inbound(chat, chat, id)
+                                .await
+                                .unwrap()
+                                .is_some(),
+                        "failed hook delivery keeps resident or durable journal ownership"
+                    );
+                    hook.fail.store(false, Ordering::Release);
+                } else {
+                    assert!(
+                        producer.finish(),
+                        "completed bot replay requests its receipt"
+                    );
+                    client.ack_received_message_unscoped(producer.info());
+                }
+            }
+            assert_eq!(*hook.delivered.lock().unwrap(), ["retained bot reply"]);
+            assert_eq!(message_events_for_id(&events, id).0, 1);
+            assert!(
+                !client
+                    .inbound_commit_batch
+                    .live_retention
+                    .has_owned_for_message(&info)
+            );
+            assert_exactly_one_confirmation(&transport, id).await;
+            assert_eq!(delivery_receipts_for(&transport.sent(), id), 1);
+        }
+    }
+}
+
+#[tokio::test]
+async fn raw_pending_packed_image_growth_survives_live_and_drain_hook_errors() {
+    struct Hook {
+        fail: std::sync::atomic::AtomicBool,
+        scans: std::sync::Mutex<Vec<usize>>,
+    }
+    #[async_trait::async_trait]
+    impl crate::InboundDurabilityHook for Hook {
+        async fn on_messages(
+            &self,
+            _: Arc<Client>,
+            items: &[wacore::types::events::InboundMessage],
+        ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+            if self.fail.load(Ordering::Acquire) {
+                return Err("injected image hook failure".into());
+            }
+            self.scans.lock().unwrap().extend(items.iter().map(|item| {
+                item.message
+                    .image_message
+                    .as_option()
+                    .unwrap()
+                    .scan_lengths
+                    .len()
+            }));
+            Ok(())
+        }
+    }
+    fn varint(mut value: usize, out: &mut Vec<u8>) {
+        while value >= 128 {
+            out.push((value as u8 & 127) | 128);
+            value >>= 7;
+        }
+        out.push(value as u8);
+    }
+    for scans in [512, 8192] {
+        for drain in [false, true] {
+            for fail_hook in [false, true] {
+                let (client, transport) = capturing_client("packed_image_growth").await;
+                if drain {
+                    client.enter_drain_mode_for_tests();
+                }
+                let hook = Arc::new(Hook {
+                    fail: std::sync::atomic::AtomicBool::new(fail_hook),
+                    scans: Default::default(),
+                });
+                client
+                    .inbound_durability_hook
+                    .set(hook.clone())
+                    .ok()
+                    .unwrap();
+                let (handler, rx) = wacore::types::events::ChannelEventHandler::new();
+                client.core.event_bus.subscribe_handler(handler).detach();
+                let (bundle, bob) = bobs_prekey_bundle(&client).await;
+                let address = bob.to_protocol_address();
+                let mut alice = AlicePeer::new("100000000000008@lid").await;
+                alice.install_bob_session(&address, &bundle).await;
+                // Message.imageMessage (3), ImageMessage.scanLengths (22),
+                // legally packed on input although canonical output is unpacked.
+                let mut image = vec![0xb2, 0x01];
+                varint(scans, &mut image);
+                image.resize(image.len() + scans, 0);
+                let mut packed = vec![0x1a];
+                varint(image.len(), &mut packed);
+                packed.extend_from_slice(&image);
+                let decoded = waproto::codec::message_decode(&packed).unwrap();
+                assert!(waproto::codec::message_encoded_len(&decoded) > 2 * packed.len());
+                packed.push(1);
+                let ciphertext = alice.encrypt(&address, &packed).await;
+                let group: Jid = "120363000000000090@g.us".parse().unwrap();
+                let info = group_message_info("PACKED_IMAGE_GROWTH", &group, &alice.jid, false);
+                process_group_classified(
+                    &client,
+                    Arc::clone(&info),
+                    &alice.jid,
+                    enc_payload_from_ciphertext(&ciphertext),
+                    vec![],
+                )
+                .await;
+                if drain {
+                    client
+                        .flush_inbound_commits_under_permit(true, None, None)
+                        .await;
+                }
+                if fail_hook {
+                    crate::test_utils::wait_for_outbound_tasks(&client).await;
+                    assert_eq!(message_acks_for(&transport.sent(), &info.id), 0);
+                    assert_eq!(delivery_receipts_for(&transport.sent(), &info.id), 0);
+                    hook.fail.store(false, Ordering::Release);
+                    process_group_classified(
+                        &client,
+                        Arc::new((*info).clone()),
+                        &alice.jid,
+                        enc_payload_from_ciphertext(&ciphertext),
+                        vec![],
+                    )
+                    .await;
+                    if client.inbound_commit_batch.is_active() {
+                        client
+                            .flush_inbound_commits_under_permit(true, None, None)
+                            .await;
+                    }
+                }
+                assert_eq!(*hook.scans.lock().unwrap(), [scans]);
+                assert_eq!(message_events_for_id(&rx, &info.id).0, 1);
+                assert!(
+                    !client
+                        .inbound_commit_batch
+                        .live_retention
+                        .has_owned_for_message(&info)
+                );
+                assert_exactly_one_confirmation(&transport, &info.id).await;
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn raw_pending_fresh_drain_protocol_failure_retains_ratchet_advanced_plaintext() {
+    use wacore::messages::MessageUtils;
+    use wacore::store::in_memory::InMemoryBackend;
+    use wacore::store::traits::SignalStore;
+    struct NoDelivery;
+    #[async_trait::async_trait]
+    impl crate::InboundDurabilityHook for NoDelivery {
+        async fn on_messages(
+            &self,
+            _: Arc<Client>,
+            _: &[wacore::types::events::InboundMessage],
+        ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+            panic!("protocol-only replay must not publish consumer content")
+        }
+    }
+    for cancelled in [false, true] {
+        let backend = Arc::new(InMemoryBackend::new());
+        let client = crate::test_utils::create_test_client_with_backend(backend.clone()).await;
+        client.enter_drain_mode_for_tests();
+        client
+            .inbound_durability_hook
+            .set(Arc::new(NoDelivery))
+            .ok()
+            .unwrap();
+        let factory = crate::transport::mock::CapturingMockTransportFactory::new();
+        let transport = factory.transport();
+        *client.noise_socket.lock().unwrap() = Some(Arc::new(crate::socket::NoiseSocket::new(
+            Arc::new(crate::runtime_impl::TokioRuntime),
+            transport.clone(),
+            wacore::handshake::NoiseCipher::new(&[0; 32]).unwrap(),
+            wacore::handshake::NoiseCipher::new(&[0; 32]).unwrap(),
+        )));
+        seed_test_pn(&client).await;
+        let (bundle, bob) = bobs_prekey_bundle(&client).await;
+        let address = bob.to_protocol_address();
+        let mut alice = AlicePeer::new("100000000000009@lid").await;
+        alice.install_bob_session(&address, &bundle).await;
+        let group: Jid = "120363000000000091@g.us".parse().unwrap();
+        let mut message = wa::Message::default();
+        message.sender_key_distribution_message =
+            waproto::protobuf::MessageField::some(alice.create_group_skdm(&group).await);
+        let info = group_message_info("FRESH_DRAIN_SKDM_FAILURE", &group, &alice.jid, false);
+        let ciphertext = alice
+            .encrypt(&address, &MessageUtils::encode_and_pad(&message))
+            .await;
+        backend.set_fail_sender_key_reads(true);
+        client
+            .inbound_commit_batch
+            .live_retention
+            .pause_stage
+            .store(cancelled, Ordering::Release);
+        let receiver = client.clone();
+        let original = Arc::clone(&info);
+        let sender = alice.jid.clone();
+        let payload = enc_payload_from_ciphertext(&ciphertext);
+        let worker = tokio::spawn(async move {
+            process_group_classified(&receiver, original, &sender, payload, vec![]).await;
+        });
+        if cancelled {
+            tokio::time::timeout(
+                std::time::Duration::from_secs(2),
+                client
+                    .inbound_commit_batch
+                    .live_retention
+                    .stage_ready
+                    .notified(),
+            )
+            .await
+            .unwrap();
+            worker.abort();
+            assert!(worker.await.unwrap_err().is_cancelled());
+        } else {
+            worker.await.unwrap();
+        }
+        assert!(
+            client
+                .inbound_commit_batch
+                .live_retention
+                .has_raw_for_message(&info)
+        );
+        client.flush_signal_cache().await.unwrap();
+        assert!(
+            backend.load_prekey(9001).await.unwrap().is_none(),
+            "a cancelled receive must retain consumption with the committed session"
+        );
+        client.enter_drain_mode_for_tests();
+        client
+            .inbound_commit_batch
+            .live_retention
+            .pause_stage
+            .store(false, Ordering::Release);
+        crate::test_utils::wait_for_outbound_tasks(&client).await;
+        assert_eq!(message_acks_for(&transport.sent(), &info.id), 0);
+        assert_eq!(delivery_receipts_for(&transport.sent(), &info.id), 0);
+        backend.set_fail_sender_key_reads(false);
+        process_group_classified(
+            &client,
+            Arc::new((*info).clone()),
+            &alice.jid,
+            enc_payload_from_ciphertext(&ciphertext),
+            vec![],
+        )
+        .await;
+        assert!(
+            client
+                .flush_inbound_commits_under_permit(true, None, None)
+                .await
+        );
+        assert!(
+            !client
+                .inbound_commit_batch
+                .live_retention
+                .has_owned_for_message(&info)
+        );
+        let name = make_sender_key_name(&group, &alice.jid.to_non_ad().to_protocol_address());
+        assert!(
+            backend
+                .get_sender_key(name.cache_key())
+                .await
+                .unwrap()
+                .is_some()
+        );
+        assert_exactly_one_confirmation(&transport, &info.id).await;
+    }
+}
+
+#[tokio::test]
+async fn raw_pending_group_plaintext_failure_blocks_shared_receipt_without_forwarding() {
+    use std::sync::atomic::AtomicUsize;
+    use wacore::messages::MessageUtils;
+    use wacore::store::in_memory::InMemoryBackend;
+    struct Hook {
+        calls: AtomicUsize,
+        arm: std::sync::atomic::AtomicBool,
+    }
+    #[async_trait::async_trait]
+    impl crate::InboundDurabilityHook for Hook {
+        async fn on_messages(
+            &self,
+            client: Arc<Client>,
+            items: &[wacore::types::events::InboundMessage],
+        ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+            self.calls.fetch_add(items.len(), Ordering::Relaxed);
+            if self.arm.swap(false, Ordering::AcqRel) {
+                client
+                    .inbound_commit_batch
+                    .live_retention
+                    .pause_stage
+                    .store(true, Ordering::Release);
+            }
+            Ok(())
+        }
+    }
+    let backend = Arc::new(InMemoryBackend::new());
+    let client = crate::test_utils::create_test_client_with_backend(backend.clone()).await;
+    let factory = crate::transport::mock::CapturingMockTransportFactory::new();
+    let transport = factory.transport();
+    *client.noise_socket.lock().unwrap() = Some(Arc::new(crate::socket::NoiseSocket::new(
+        Arc::new(crate::runtime_impl::TokioRuntime),
+        transport.clone(),
+        wacore::handshake::NoiseCipher::new(&[0; 32]).unwrap(),
+        wacore::handshake::NoiseCipher::new(&[0; 32]).unwrap(),
+    )));
+    seed_test_pn(&client).await;
+    let hook = Arc::new(Hook {
+        calls: AtomicUsize::new(0),
+        arm: std::sync::atomic::AtomicBool::new(true),
+    });
+    client
+        .inbound_durability_hook
+        .set(hook.clone())
+        .ok()
+        .unwrap();
+    assert!(!client.enc_decrypt_failed_forwarding_enabled());
+    let (handler, rx) = wacore::types::events::ChannelEventHandler::new();
+    client.core.event_bus.subscribe_handler(handler).detach();
+    let group: Jid = "120363000000000092@g.us".parse().unwrap();
+    let mut alice = joined_group_sender(&client, "100000000000010@lid", &group).await;
+    let (bundle, bob) = bobs_prekey_bundle(&client).await;
+    let address = bob.to_protocol_address();
+    alice.install_bob_session(&address, &bundle).await;
+    let mut first = wa::Message::default();
+    first.conversation = Some("committed before group failure".into());
+    let session = alice
+        .encrypt(&address, &MessageUtils::encode_and_pad(&first))
+        .await;
+    let mut protocol = wa::Message::default();
+    protocol.sender_key_distribution_message =
+        waproto::protobuf::MessageField::some(alice.create_group_skdm(&group).await);
+    let encrypted_group = alice
+        .encrypt_group_message(&group, &MessageUtils::encode_and_pad(&protocol))
+        .await;
+    let info = group_message_info("GROUP_PLAINTEXT_RECEIPT_FAILURE", &group, &alice.jid, false);
+    let receiver = client.clone();
+    let original = Arc::clone(&info);
+    let sender = alice.jid.clone();
+    let first_payload = enc_payload_from_ciphertext(&session);
+    let mut group_payload = skmsg_payload_from_bytes(encrypted_group.clone());
+    group_payload.enc_index = 1;
+    let worker = tokio::spawn(async move {
+        process_group_classified(
+            &receiver,
+            original,
+            &sender,
+            first_payload,
+            vec![group_payload],
+        )
+        .await;
+    });
+    tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        client
+            .inbound_commit_batch
+            .live_retention
+            .stage_ready
+            .notified(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(hook.calls.load(Ordering::Relaxed), 1);
+    client.flush_signal_cache().await.unwrap();
+    client.signal_cache.clear_after_flush().await;
+    backend.set_fail_sender_key_reads(true);
+    client
+        .inbound_commit_batch
+        .live_retention
+        .release_stage_for_tests();
+    worker.await.unwrap();
+    crate::test_utils::wait_for_outbound_tasks(&client).await;
+    assert_eq!(message_events_for_id(&rx, &info.id), (1, 1));
+    assert!(
+        client
+            .inbound_commit_batch
+            .live_retention
+            .has_raw_for_message(&info)
+    );
+    assert_eq!(message_acks_for(&transport.sent(), &info.id), 0);
+    assert_eq!(delivery_receipts_for(&transport.sent(), &info.id), 0);
+    backend.set_fail_sender_key_reads(false);
+    let mut group_payload = skmsg_payload_from_bytes(encrypted_group);
+    group_payload.enc_index = 1;
+    process_group_classified(
+        &client,
+        Arc::new((*info).clone()),
+        &alice.jid,
+        enc_payload_from_ciphertext(&session),
+        vec![group_payload],
+    )
+    .await;
+    assert_eq!(hook.calls.load(Ordering::Relaxed), 1);
+    assert_eq!(message_events_for_id(&rx, &info.id), (0, 0));
+    assert!(
+        !client
+            .inbound_commit_batch
+            .live_retention
+            .has_owned_for_message(&info)
+    );
+    assert_exactly_one_confirmation(&transport, &info.id).await;
+}
+
+#[tokio::test]
+async fn raw_pending_drain_capacity_flush_preserves_queued_order_and_refusal_ratchet() {
+    use wacore::store::in_memory::InMemoryBackend;
+    struct Hook(std::sync::Mutex<Vec<String>>);
+    #[async_trait::async_trait]
+    impl crate::InboundDurabilityHook for Hook {
+        async fn on_messages(
+            &self,
+            _: Arc<Client>,
+            items: &[wacore::types::events::InboundMessage],
+        ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+            self.0
+                .lock()
+                .unwrap()
+                .extend(items.iter().map(|item| item.info.id.to_string()));
+            Ok(())
+        }
+    }
+    for storage_error in [false, true] {
+        let backend = Arc::new(InMemoryBackend::new());
+        let client = crate::test_utils::create_test_client_with_backend(backend.clone()).await;
+        client.enter_drain_mode_for_tests();
+        let hook = Arc::new(Hook(Default::default()));
+        client
+            .inbound_durability_hook
+            .set(hook.clone())
+            .ok()
+            .unwrap();
+        let group: Jid = "120363000000000093@g.us".parse().unwrap();
+        let mut alice = joined_group_sender(&client, "100000000000011@lid", &group).await;
+        let name = make_sender_key_name(&group, &alice.jid.to_non_ad().to_protocol_address());
+        let mut inputs = Vec::new();
+        for index in 0..4 {
+            let ciphertext = encrypt_group_text(&mut alice, &group, "bounded drain pressure").await;
+            let mut info = (*group_message_info(
+                &format!("DRAIN_PRESSURE_{index}"),
+                &group,
+                &alice.jid,
+                false,
+            ))
+            .clone();
+            info.push_name = "n".repeat(1024 * 1024).into();
+            inputs.push((Arc::new(info), ciphertext));
+        }
+        for (info, ciphertext) in &inputs[..3] {
+            process_group_classified_with_sessions(
+                &client,
+                Arc::clone(info),
+                &alice.jid,
+                vec![],
+                vec![skmsg_payload_from_bytes(ciphertext.clone())],
+            )
+            .await;
+        }
+        assert!(hook.0.lock().unwrap().is_empty());
+        let snapshot = client.persistence_manager.get_device_snapshot();
+        let before = client
+            .signal_cache
+            .get_sender_key(&name, &*snapshot.backend)
+            .await
+            .unwrap()
+            .unwrap()
+            .serialize()
+            .unwrap();
+        if storage_error {
+            backend.fail_next_pending_replace_after_commit();
+        }
+        let (fourth, ciphertext) = &inputs[3];
+        process_group_classified_with_sessions(
+            &client,
+            Arc::clone(fourth),
+            &alice.jid,
+            vec![],
+            vec![skmsg_payload_from_bytes(ciphertext.clone())],
+        )
+        .await;
+        if storage_error {
+            let after = client
+                .signal_cache
+                .get_sender_key(&name, &*snapshot.backend)
+                .await
+                .unwrap()
+                .unwrap()
+                .serialize()
+                .unwrap();
+            assert_eq!(
+                before, after,
+                "pressure flush failure must leave fresh ciphertext untouched"
+            );
+            assert!(hook.0.lock().unwrap().is_empty());
+            process_group_classified_with_sessions(
+                &client,
+                Arc::clone(fourth),
+                &alice.jid,
+                vec![],
+                vec![skmsg_payload_from_bytes(ciphertext.clone())],
+            )
+            .await;
+        }
+        assert_eq!(
+            *hook.0.lock().unwrap(),
+            ["DRAIN_PRESSURE_0", "DRAIN_PRESSURE_1", "DRAIN_PRESSURE_2"]
+        );
+        assert!(
+            client
+                .flush_inbound_commits_under_permit(true, None, None)
+                .await
+        );
+        assert_eq!(
+            *hook.0.lock().unwrap(),
+            [
+                "DRAIN_PRESSURE_0",
+                "DRAIN_PRESSURE_1",
+                "DRAIN_PRESSURE_2",
+                "DRAIN_PRESSURE_3"
+            ]
+        );
+        assert!(inputs.iter().all(|(info, _)| {
+            !client
+                .inbound_commit_batch
+                .live_retention
+                .has_owned_for_message(info)
+        }));
+    }
+}
+
+#[tokio::test]
+async fn raw_pending_cancelled_after_group_decrypt_replays_without_ratchet() {
+    cancelled_raw_replay(false, false, false).await;
+}
+
+#[tokio::test]
+async fn raw_pending_full_capacity_replays_existing_raw_before_admission() {
+    cancelled_raw_replay(true, false, false).await;
+}
+
+#[tokio::test]
+async fn raw_pending_cancelled_after_decrypt_releases_retention_in_drain() {
+    cancelled_raw_replay(false, true, false).await;
+}
+
+#[tokio::test]
+async fn raw_pending_group_sender_spelling_recovers_raw_at_full_capacity() {
+    cancelled_raw_replay(true, false, true).await;
+}
+
+async fn cancelled_raw_replay(full_capacity: bool, retry_in_drain: bool, change_sender: bool) {
+    use crate::types::durability_hook::InboundDurabilityHook;
+    use std::sync::atomic::AtomicUsize;
+    use wacore::types::events::InboundMessage;
+    struct Hook(AtomicUsize);
+    #[async_trait::async_trait]
+    impl InboundDurabilityHook for Hook {
+        async fn on_messages(
+            &self,
+            _: Arc<Client>,
+            items: &[InboundMessage],
+        ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+            self.0.fetch_add(items.len(), Ordering::SeqCst);
+            Ok(())
+        }
+    }
+    let (client, transport) = capturing_client("raw_cancel_after_decrypt").await;
+    let hook = Arc::new(Hook(AtomicUsize::new(0)));
+    client
+        .inbound_durability_hook
+        .set(hook.clone())
+        .ok()
+        .unwrap();
+    let group: Jid = "120363000000000083@g.us".parse().unwrap();
+    let mut alice = joined_group_sender(&client, "100000000000001:75@lid", &group).await;
+    if change_sender {
+        seed_bare_group_spelling(&client, &mut alice, &group).await;
+    }
+    let ciphertext = encrypt_group_text(&mut alice, &group, "cancelled raw plaintext").await;
+    let first = group_skmsg_stanza(&group, &alice.jid, "RAW_CANCEL_REPLAY", ciphertext.clone());
+    client
+        .inbound_commit_batch
+        .live_retention
+        .pause_stage
+        .store(true, Ordering::Release);
+    let receiver = client.clone();
+    let worker = tokio::spawn(async move { receiver.handle_incoming_message(first).await });
+    tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        client
+            .inbound_commit_batch
+            .live_retention
+            .stage_ready
+            .notified(),
+    )
+    .await
+    .unwrap();
+    worker.abort();
+    assert!(worker.await.unwrap_err().is_cancelled());
+    assert_eq!(hook.0.load(Ordering::SeqCst), 0);
+    client
+        .inbound_commit_batch
+        .live_retention
+        .pause_stage
+        .store(false, Ordering::Release);
+    let _occupied = full_capacity.then(|| {
+        client
+            .inbound_commit_batch
+            .live_retention
+            .occupy_remaining_for_tests()
+    });
+    client.flush_signal_cache().await.unwrap();
+    client.inbound_commit_batch.reset();
+    if !retry_in_drain {
+        client.enter_live_mode_for_tests();
+    }
+    let retry_sender = if change_sender {
+        alice.jid.to_non_ad()
+    } else {
+        alice.jid.clone()
+    };
+    client
+        .clone()
+        .handle_incoming_message(group_skmsg_stanza(
+            &group,
+            &retry_sender,
+            "RAW_CANCEL_REPLAY",
+            ciphertext,
+        ))
+        .await;
+    if retry_in_drain {
+        assert!(
+            client
+                .flush_inbound_commits_under_permit(true, None, None)
+                .await
+        );
+        let info = create_test_message_info(
+            &group.to_string(),
+            "RAW_CANCEL_REPLAY",
+            &alice.jid.to_string(),
+        );
+        assert!(
+            !client
+                .inbound_commit_batch
+                .live_retention
+                .has_raw_for_message(&info),
+            "a durably stored drain item must release its retained raw occurrence"
+        );
+    }
+    assert_eq!(hook.0.load(Ordering::SeqCst), 1);
+    crate::test_utils::wait_for_outbound_tasks(&client).await;
+    assert_eq!(
+        delivery_receipts_for(&transport.sent(), "RAW_CANCEL_REPLAY"),
+        1
+    );
+}
+
+/// A stored predecessor fills backing + metadata admission exactly. Its hook
+/// can flush Signal and then be cancelled before the incoming carrier commits.
+/// The invariant accepts either an untouched ratchet or a durable incoming
+/// carrier, rather than assuming a particular preflight implementation.
+#[tokio::test]
+async fn full_pending_journal_hook_flush_protects_retry_before_recreation() {
+    full_pending_journal_flush_recreation(false).await;
+}
+
+#[tokio::test]
+async fn full_pending_journal_hook_flush_protects_novel_payload_before_recreation() {
+    full_pending_journal_flush_recreation(true).await;
+}
+
+async fn full_pending_journal_flush_recreation(novel_payload: bool) {
+    use super::raw_pending::{MAX_PENDING_BYTES, Occurrence, PendingJournal, StanzaOrigin};
+    use crate::types::durability_hook::InboundDurabilityHook;
+    use wacore::store::traits::PendingInboundRevision;
+    use wacore::types::events::InboundMessage;
+    struct FlushAndPause {
+        entered: tokio::sync::Notify,
+        release: tokio::sync::Notify,
+    }
+    #[async_trait::async_trait]
+    impl InboundDurabilityHook for FlushAndPause {
+        async fn on_messages(
+            &self,
+            client: Arc<Client>,
+            _: &[InboundMessage],
+        ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+            client.flush_signal_cache().await?;
+            self.entered.notify_one();
+            self.release.notified().await;
+            Ok(())
+        }
+    }
+    #[derive(Default)]
+    struct Accept(std::sync::Mutex<Vec<String>>);
+    #[async_trait::async_trait]
+    impl InboundDurabilityHook for Accept {
+        async fn on_messages(
+            &self,
+            _: Arc<Client>,
+            items: &[InboundMessage],
+        ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+            self.0.lock().unwrap().extend(
+                items
+                    .iter()
+                    .map(|item| item.message.conversation.clone().unwrap()),
+            );
+            Ok(())
+        }
+    }
+    const ID: &str = "FULL_JOURNAL_FLUSH_RECREATE";
+    let (client, transport) = capturing_client("full_journal_flush_recreate").await;
+    let group: Jid = "120363000000000086@g.us".parse().unwrap();
+    let mut alice = joined_group_sender(&client, "100000000000001:75@lid", &group).await;
+    client.flush_signal_cache().await.unwrap();
+    let backend = client.persistence_manager.backend();
+    let sender_key_name = make_sender_key_name(&group, &alice.jid.to_protocol_address());
+    let before_iteration = client
+        .persistence_manager
+        .get_device_snapshot()
+        .load_sender_key(&sender_key_name)
+        .await
+        .unwrap()
+        .unwrap()
+        .sender_key_state()
+        .unwrap()
+        .sender_chain_key()
+        .unwrap()
+        .iteration();
+
+    let mut plaintext = wa::Message::default();
+    plaintext.conversation = Some("full journal payload".into());
+    let projection: bytes::Bytes = waproto::codec::message_to_vec(&plaintext).into();
+    let mut wrapper = wa::Message::default();
+    let mut sent = wa::message::DeviceSentMessage::default();
+    sent.destination_jid = Some("15550000001@s.whatsapp.net".into());
+    sent.message = waproto::protobuf::MessageField::some(plaintext);
+    wrapper.device_sent_message = waproto::protobuf::MessageField::some(sent);
+    let mut original = waproto::codec::message_to_vec(&wrapper);
+    // Synthetic future bytes on the outer DSM, retained verbatim while the
+    // user projection is its small inner message. No production capture.
+    let fixed = 6 + 16 + 4 + 30 + size_of::<Occurrence>() + projection.len();
+    let original_len = MAX_PENDING_BYTES - fixed;
+    let filler_len = original_len - original.len() - 2 - 4;
+    original.extend_from_slice(&[0xba, 0x3e]); // field999, length-delimited
+    let mut length = u32::try_from(filler_len).unwrap();
+    while length >= 128 {
+        original.push((length as u8 & 0x7f) | 0x80);
+        length >>= 7;
+    }
+    original.push(length as u8);
+    original.resize(original.len() + filler_len, 0);
+    assert_eq!(original.len(), original_len);
+    let restored_wrapper = waproto::codec::message_decode(&original).unwrap();
+    assert_eq!(
+        restored_wrapper
+            .device_sent_message
+            .as_option()
+            .unwrap()
+            .message
+            .as_option()
+            .unwrap()
+            .conversation
+            .as_deref(),
+        Some("full journal payload")
+    );
+    drop(restored_wrapper);
+    let mut journal = PendingJournal::default();
+    journal
+        .merge(Occurrence {
+            producer: Some(StanzaOrigin::new()),
+            index: Some(0),
+            original: original.into(),
+            projection: projection.clone(),
+        })
+        .unwrap();
+    let row = journal.encode().unwrap();
+    assert_eq!(row.len() + size_of::<Occurrence>(), MAX_PENDING_BYTES);
+    assert!(!journal.fits_additional(0, 0));
+    let initial_revision = PendingInboundRevision::for_bytes(&row);
+    let chat = group.to_string();
+    let sender = alice.jid.to_string();
+    backend
+        .store_pending_inbound(&chat, &sender, ID, &row)
+        .await
+        .unwrap();
+    drop(journal);
+    drop(row);
+
+    let hook = Arc::new(FlushAndPause {
+        entered: tokio::sync::Notify::new(),
+        release: tokio::sync::Notify::new(),
+    });
+    client
+        .inbound_durability_hook
+        .set(hook.clone())
+        .ok()
+        .unwrap();
+    let incoming_text = if novel_payload {
+        "distinct incoming payload"
+    } else {
+        "full journal payload"
+    };
+    let mut incoming_message = wa::Message::default();
+    incoming_message.conversation = Some(incoming_text.into());
+    let incoming_projection: bytes::Bytes =
+        waproto::codec::message_to_vec(&incoming_message).into();
+    if novel_payload {
+        assert_ne!(incoming_projection, projection);
+    }
+    let ciphertext = encrypt_group_text(&mut alice, &group, incoming_text).await;
+    let stanza = group_skmsg_stanza(&group, &alice.jid, ID, ciphertext);
+    let receiver = client.clone();
+    let first = stanza.clone();
+    let worker = tokio::spawn(async move { receiver.handle_incoming_message(first).await });
+    if tokio::time::timeout(std::time::Duration::from_secs(10), hook.entered.notified())
+        .await
+        .is_err()
+    {
+        worker.abort();
+        let _ = worker.await;
+        panic!("full-journal fixture never reached the flush hook; recovery hypothesis not tested");
+    }
+    let stored = backend
+        .get_pending_inbound(&chat, &sender, ID)
+        .await
+        .unwrap()
+        .unwrap();
+    let prior_row_unchanged = PendingInboundRevision::for_bytes(&stored) == initial_revision;
+    let incoming_carrier_stored = PendingJournal::decode(stored.into())
+        .unwrap()
+        .occurrences
+        .iter()
+        .any(|entry| entry.original == incoming_projection);
+    let flushed_iteration = client
+        .persistence_manager
+        .get_device_snapshot()
+        .load_sender_key(&sender_key_name)
+        .await
+        .unwrap()
+        .unwrap()
+        .sender_key_state()
+        .unwrap()
+        .sender_chain_key()
+        .unwrap()
+        .iteration();
+    let protected_before_cancel = flushed_iteration == before_iteration || incoming_carrier_stored;
+    worker.abort();
+    assert!(worker.await.unwrap_err().is_cancelled());
+    crate::test_utils::wait_for_outbound_tasks(&client).await;
+    assert_eq!(delivery_receipts_for(&transport.sent(), ID), 0);
+    drop(client);
+
+    let restarted = crate::test_utils::create_test_client_with_backend(backend.clone()).await;
+    let accepted = Arc::new(Accept::default());
+    restarted
+        .inbound_durability_hook
+        .set(accepted.clone())
+        .ok()
+        .unwrap();
+    restarted.handle_incoming_message(stanza).await;
+    let expected = if novel_payload {
+        vec!["full journal payload", "distinct incoming payload"]
+    } else {
+        vec!["full journal payload"]
+    };
+    assert_eq!(*accepted.0.lock().unwrap(), expected);
+    assert!(
+        backend
+            .get_pending_inbound(&chat, &sender, ID)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    eprintln!(
+        "full journal cancellation: prior_unchanged={prior_row_unchanged}, incoming_carrier_stored={incoming_carrier_stored}, before_iteration={before_iteration}, flushed_iteration={flushed_iteration}"
+    );
+    assert!(
+        protected_before_cancel,
+        "hook flush must not persist the retry ratchet while its distinct carrier is only volatile"
+    );
+}
+
+#[tokio::test]
+async fn raw_pending_hook_failure_survives_client_recreation() {
+    group_pending_recreation(None, false).await;
+}
+
+#[tokio::test]
+async fn raw_pending_group_sender_spelling_replays_after_recreation() {
+    for first_device in [false, true] {
+        group_pending_recreation(Some(first_device), false).await;
+    }
+}
+
+#[tokio::test]
+async fn raw_pending_group_legacy_device_row_replays_on_bare_sender() {
+    group_pending_recreation(Some(true), true).await;
+}
+
+async fn group_pending_recreation(change_spelling: Option<bool>, legacy_device_row: bool) {
+    use crate::types::durability_hook::InboundDurabilityHook;
+    use std::sync::Mutex;
+    use wacore::types::events::InboundMessage;
+    struct Reject;
+    #[async_trait::async_trait]
+    impl InboundDurabilityHook for Reject {
+        async fn on_messages(
+            &self,
+            _: Arc<Client>,
+            _: &[InboundMessage],
+        ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+            Err("consumer unavailable".into())
+        }
+    }
+    struct Accept(Mutex<Vec<String>>);
+    #[async_trait::async_trait]
+    impl InboundDurabilityHook for Accept {
+        async fn on_messages(
+            &self,
+            _: Arc<Client>,
+            items: &[InboundMessage],
+        ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+            self.0.lock().unwrap().extend(
+                items
+                    .iter()
+                    .map(|item| item.message.conversation.clone().unwrap()),
+            );
+            Ok(())
+        }
+    }
+    let (client, _) = capturing_client("raw_pending_recreated_client").await;
+    client
+        .inbound_durability_hook
+        .set(Arc::new(Reject))
+        .ok()
+        .unwrap();
+    let backend = client.persistence_manager.backend();
+    let group: Jid = "120363000000000008@g.us".parse().unwrap();
+    let mut alice = joined_group_sender(&client, "100000000000001:75@lid", &group).await;
+    if change_spelling.is_some() {
+        seed_bare_group_spelling(&client, &mut alice, &group).await;
+    }
+    let ciphertext = encrypt_group_text(&mut alice, &group, "durable before restart").await;
+    let first_sender = if change_spelling == Some(false) {
+        alice.jid.to_non_ad()
+    } else {
+        alice.jid.clone()
+    };
+    let retry_sender = if change_spelling == Some(true) {
+        alice.jid.to_non_ad()
+    } else {
+        alice.jid.clone()
+    };
+    let stanza = group_skmsg_stanza(&group, &first_sender, "RECREATED", ciphertext.clone());
+    client.clone().handle_incoming_message(stanza.clone()).await;
+    assert!(
+        backend
+            .get_pending_inbound(
+                &group.to_string(),
+                &alice.jid.to_non_ad_string(),
+                "RECREATED"
+            )
+            .await
+            .unwrap()
+            .is_some()
+    );
+    if legacy_device_row {
+        let chat = group.to_string();
+        let canonical = alice.jid.to_non_ad_string();
+        let bytes = backend
+            .get_pending_inbound(&chat, &canonical, "RECREATED")
+            .await
+            .unwrap()
+            .unwrap();
+        backend
+            .store_pending_inbound(&chat, &alice.jid.to_string(), "RECREATED", &bytes)
+            .await
+            .unwrap();
+        backend
+            .delete_pending_inbound(&chat, &canonical, "RECREATED")
+            .await
+            .unwrap();
+    }
+    client.flush_signal_cache().await.unwrap();
+    drop(client);
+    let restarted = crate::test_utils::create_test_client_with_backend(backend.clone()).await;
+    let hook = Arc::new(Accept(Mutex::new(Vec::new())));
+    restarted
+        .inbound_durability_hook
+        .set(hook.clone())
+        .ok()
+        .unwrap();
+    restarted
+        .handle_incoming_message(group_skmsg_stanza(
+            &group,
+            &retry_sender,
+            "RECREATED",
+            ciphertext,
+        ))
+        .await;
+    assert_eq!(*hook.0.lock().unwrap(), vec!["durable before restart"]);
+    assert!(
+        backend
+            .get_pending_inbound(
+                &group.to_string(),
+                &alice.jid.to_non_ad_string(),
+                "RECREATED"
+            )
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        backend
+            .get_pending_inbound(&group.to_string(), &alice.jid.to_string(), "RECREATED")
+            .await
+            .unwrap()
+            .is_none(),
+        "legacy physical spelling is conditionally cleaned up"
+    );
+}
+
+#[tokio::test]
+async fn malformed_msmsg_does_not_poison_a_valid_retry() {
+    use crate::store::commands::DeviceCommand;
+    use crate::types::durability_hook::InboundDurabilityHook;
+    use wacore::bot_message::{BotMessageContext, encrypt_bot_message};
+    use wacore::types::events::InboundMessage;
+    #[derive(Default)]
+    struct Hook(std::sync::Mutex<Vec<String>>);
+    #[async_trait::async_trait]
+    impl InboundDurabilityHook for Hook {
+        async fn on_messages(
+            &self,
+            _: Arc<Client>,
+            items: &[InboundMessage],
+        ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+            self.0.lock().unwrap().extend(
+                items
+                    .iter()
+                    .map(|item| item.message.conversation.clone().unwrap_or_default()),
+            );
+            Ok(())
+        }
+    }
+    let (client, _) = capturing_client("msmsg_invalid_then_valid").await;
+    client
+        .persistence_manager
+        .process_command(DeviceCommand::SetLid(Some(
+            "999888777666555:0@lid".parse().unwrap(),
+        )))
+        .await;
+    let hook = Arc::new(Hook::default());
+    client
+        .inbound_durability_hook
+        .set(hook.clone())
+        .ok()
+        .unwrap();
+    client.enter_live_mode_for_tests();
+    let chat = "867051314767696@bot";
+    let our_lid = "999888777666555@lid";
+    let outbound_id = "OUT_INVALID_RETRY";
+    let reply_id = "REPLY_INVALID_RETRY";
+    let secret = [0x55; 32];
+    client
+        .persistence_manager
+        .backend()
+        .put_msg_secret(chat, our_lid, outbound_id, &secret)
+        .await
+        .unwrap();
+    let ctx = BotMessageContext {
+        msg_id: reply_id,
+        target_sender_user_jid: our_lid,
+        bot_user_jid: chat,
+    };
+    let stanza = |plaintext: &[u8]| {
+        let (cipher, iv) = encrypt_bot_message(plaintext, &secret, &ctx).unwrap();
+        node_to_arc(
+            NodeBuilder::new("message")
+                .attr("from", chat)
+                .attr("id", reply_id)
+                .attr("type", "text")
+                .children([
+                    NodeBuilder::new("meta")
+                        .attr("target_id", outbound_id)
+                        .attr("target_sender_jid", our_lid)
+                        .build(),
+                    NodeBuilder::new("enc")
+                        .attr("type", "msmsg")
+                        .attr("v", "2")
+                        .bytes(encode_message_secret_message(&iv, &cipher))
+                        .build(),
+                ])
+                .build(),
+        )
+    };
+    client
+        .clone()
+        .handle_incoming_message(stanza(&[0x80]))
+        .await;
+    assert!(hook.0.lock().unwrap().is_empty());
+    let info = create_test_message_info(chat, reply_id, chat);
+    assert!(
+        !client
+            .inbound_commit_batch
+            .live_retention
+            .has_raw_for_message(&info)
+    );
+    let mut message = wa::Message::default();
+    message.conversation = Some("valid retry".into());
+    client
+        .clone()
+        .handle_incoming_message(stanza(&waproto::codec::message_to_vec(&message)))
+        .await;
+    assert_eq!(*hook.0.lock().unwrap(), vec!["valid retry"]);
+    assert!(
+        !client
+            .inbound_commit_batch
+            .live_retention
+            .has_raw_for_message(&info)
+    );
+    assert!(
+        client
+            .persistence_manager
+            .backend()
+            .get_pending_inbound(chat, chat, reply_id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn malformed_signal_plaintext_does_not_poison_a_valid_retry() {
+    use crate::types::durability_hook::InboundDurabilityHook;
+    use wacore::types::events::InboundMessage;
+    #[derive(Default)]
+    struct Hook(std::sync::Mutex<Vec<String>>);
+    #[async_trait::async_trait]
+    impl InboundDurabilityHook for Hook {
+        async fn on_messages(
+            &self,
+            _: Arc<Client>,
+            items: &[InboundMessage],
+        ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+            self.0.lock().unwrap().extend(
+                items
+                    .iter()
+                    .map(|item| item.message.conversation.clone().unwrap_or_default()),
+            );
+            Ok(())
+        }
+    }
+    let (client, _) = capturing_client("signal_invalid_then_valid").await;
+    let hook = Arc::new(Hook::default());
+    client
+        .inbound_durability_hook
+        .set(hook.clone())
+        .ok()
+        .unwrap();
+    let group: Jid = "120363000000000008@g.us".parse().unwrap();
+    let mut alice = joined_group_sender(&client, "100000000000001:75@lid", &group).await;
+    let invalid = alice.encrypt_group_message(&group, &[0x80, 1]).await;
+    client
+        .clone()
+        .handle_incoming_message(group_skmsg_stanza(
+            &group,
+            &alice.jid,
+            "SIGNAL_VALID_RETRY",
+            invalid,
+        ))
+        .await;
+    assert!(hook.0.lock().unwrap().is_empty());
+    let info = create_test_message_info(
+        &group.to_string(),
+        "SIGNAL_VALID_RETRY",
+        &alice.jid.to_string(),
+    );
+    assert!(
+        !client
+            .inbound_commit_batch
+            .live_retention
+            .has_raw_for_message(&info)
+    );
+    let valid = encrypt_group_text(&mut alice, &group, "valid Signal retry").await;
+    client
+        .clone()
+        .handle_incoming_message(group_skmsg_stanza(
+            &group,
+            &alice.jid,
+            "SIGNAL_VALID_RETRY",
+            valid,
+        ))
+        .await;
+    assert_eq!(*hook.0.lock().unwrap(), vec!["valid Signal retry"]);
+}
+
+#[cfg(feature = "metrics")]
+#[test]
+fn live_admission_refusal_metrics_regression() {
+    const CHILD_ENV: &str = "WA_LIVE_ADMISSION_METRICS_CHILD";
+    if std::env::var_os(CHILD_ENV).is_none() {
+        let module = module_path!().split_once("::").unwrap().1;
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                &format!("{module}::live_admission_refusal_metrics_regression"),
+                "--test-threads=1",
+                "--nocapture",
+            ])
+            .env(CHILD_ENV, "1")
+            .status()
+            .unwrap();
+        assert!(status.success(), "isolated metrics fixture must pass");
+        return;
+    }
+    let handle = metrics_exporter_prometheus::PrometheusBuilder::new()
+        .install_recorder()
+        .unwrap();
+    let counts = || {
+        ["capacity", "receipts", "retained_write"].map(|reason| {
+            let prefix = format!("wa_live_admission_refused_total{{reason=\"{reason}\"}} ");
+            handle
+                .render()
+                .lines()
+                .find_map(|line| {
+                    line.strip_prefix(&prefix)
+                        .map(|value| value.parse::<u64>().unwrap())
+                })
+                .unwrap_or(0)
+        })
+    };
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            struct Hook;
+            #[async_trait::async_trait]
+            impl crate::InboundDurabilityHook for Hook {
+                async fn on_messages(
+                    &self,
+                    _: Arc<Client>,
+                    _: &[wacore::types::events::InboundMessage],
+                ) -> crate::types::durability_hook::HookResult {
+                    Ok(())
+                }
+            }
+            // Real encrypted receive processing against the in-memory test store.
+            // This does not exercise a connected WhatsApp server.
+            #[derive(Debug, Clone, Copy)]
+            enum Case {
+                Capacity,
+                Receipts,
+                RetainedWrite,
+                RawReceipts,
+                RawRecovery,
+                OwnedDrainRecovery,
+                RawDrainRecovery,
+            }
+            for case in [
+                Case::Capacity,
+                Case::Receipts,
+                Case::RetainedWrite,
+                Case::RawReceipts,
+                Case::RawRecovery,
+                Case::OwnedDrainRecovery,
+                Case::RawDrainRecovery,
+            ] {
+                let reason = match case {
+                    Case::Capacity => 0,
+                    Case::Receipts | Case::RawReceipts => 1,
+                    _ => 2,
+                };
+                let (client, transport) = capturing_client("admission_metrics").await;
+                client
+                    .inbound_durability_hook
+                    .set(Arc::new(Hook))
+                    .ok()
+                    .unwrap();
+                let group: Jid = "120363000000000085@g.us".parse().unwrap();
+                let mut alice =
+                    joined_group_sender(&client, "100000000000003:76@lid", &group).await;
+                let ciphertext = encrypt_group_text(&mut alice, &group, "admission metrics").await;
+                let id = "ADMISSION_METRICS";
+                let stanza = || group_skmsg_stanza(&group, &alice.jid, id, ciphertext.clone());
+                if matches!(
+                    case,
+                    Case::RawReceipts | Case::RawRecovery | Case::RawDrainRecovery
+                ) {
+                    // Leave staged plaintext behind to exercise the earlier
+                    // receipt-admission branch used by raw replay.
+                    let retention = &client.inbound_commit_batch.live_retention;
+                    retention.pause_stage.store(true, Ordering::Release);
+                    let receiver = client.clone();
+                    let first = stanza();
+                    let worker =
+                        tokio::spawn(async move { receiver.handle_incoming_message(first).await });
+                    tokio::time::timeout(
+                        std::time::Duration::from_secs(2),
+                        retention.stage_ready.notified(),
+                    )
+                    .await
+                    .unwrap();
+                    worker.abort();
+                    assert!(worker.await.unwrap_err().is_cancelled());
+                    retention.pause_stage.store(false, Ordering::Release);
+                }
+                let before = counts();
+                let occupied = (reason == 0).then(|| {
+                    client
+                        .inbound_commit_batch
+                        .live_retention
+                        .occupy_remaining_for_tests()
+                });
+                let receipt_info = dm_info("OCCUPIED_RECEIPTS", &alice.jid);
+                let receipts: Vec<_> = if reason == 1 {
+                    (0..400)
+                        .map(|_| {
+                            client
+                                .inbound_commit_batch
+                                .live_retention
+                                .begin_receipts(&receipt_info)
+                                .unwrap()
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                if matches!(case, Case::OwnedDrainRecovery) {
+                    client.enter_drain_mode_for_tests();
+                    client.clone().handle_incoming_message(stanza()).await;
+                }
+                if matches!(
+                    case,
+                    Case::RetainedWrite
+                        | Case::RawRecovery
+                        | Case::OwnedDrainRecovery
+                        | Case::RawDrainRecovery
+                ) {
+                    if matches!(case, Case::RawDrainRecovery) {
+                        client.enter_drain_mode_for_tests();
+                    }
+                    client
+                        .inbound_commit_batch
+                        .fail_commits
+                        .store(true, Ordering::Release);
+                    if matches!(case, Case::RetainedWrite) {
+                        client.clone().handle_incoming_message(stanza()).await;
+                        assert_eq!(
+                            counts(),
+                            before,
+                            "a post-decrypt write failure is not an admission refusal"
+                        );
+                    }
+                }
+                for attempt in 1..=2 {
+                    client.clone().handle_incoming_message(stanza()).await;
+                    let mut expected = before;
+                    expected[reason] += attempt;
+                    assert_eq!(
+                        counts(),
+                        expected,
+                        "one reason per refused arrival in {case:?}"
+                    );
+                    crate::test_utils::wait_for_outbound_tasks(&client).await;
+                    assert_eq!(message_acks_for(&transport.sent(), id), 0);
+                    assert_eq!(delivery_receipts_for(&transport.sent(), id), 0);
+                }
+                drop(occupied);
+                drop(receipts);
+                client
+                    .inbound_commit_batch
+                    .fail_commits
+                    .store(false, Ordering::Release);
+                let before_recovery = counts();
+                client.clone().handle_incoming_message(stanza()).await;
+                if matches!(case, Case::OwnedDrainRecovery | Case::RawDrainRecovery) {
+                    assert!(
+                        client
+                            .flush_inbound_commits_under_permit(true, None, None)
+                            .await
+                    );
+                }
+                crate::test_utils::wait_for_outbound_tasks(&client).await;
+                assert_eq!(
+                    counts(),
+                    before_recovery,
+                    "successful recovery must not count a refusal"
+                );
+                // The original completed drain arrival and the recovering
+                // redelivery each own a receipt. A cancelled raw producer did
+                // not finish an arrival and only the recovery sends one.
+                let expected_receipts = match case {
+                    Case::OwnedDrainRecovery => 2,
+                    _ => 1,
+                };
+                assert_eq!(
+                    delivery_receipts_for(&transport.sent(), id),
+                    expected_receipts,
+                    "recovery receipts for {case:?}"
+                );
+            }
+            // A full drain batch can release capacity and admit the same arrival.
+            // The first failed reservation must not increment the refusal metric.
+            for failed_flush in [false, true] {
+                let client = crate::test_utils::create_test_client_with_backend(Arc::new(
+                    wacore::store::in_memory::InMemoryBackend::new(),
+                ))
+                .await;
+                client.enter_drain_mode_for_tests();
+                client
+                    .inbound_durability_hook
+                    .set(Arc::new(Hook))
+                    .ok()
+                    .unwrap();
+                let group: Jid = "120363000000000093@g.us".parse().unwrap();
+                let mut alice = joined_group_sender(&client, "100000000000011@lid", &group).await;
+                let before = counts();
+                for index in 0..4 {
+                    let ciphertext = encrypt_group_text(&mut alice, &group, "flush retry").await;
+                    let mut info = (*group_message_info(
+                        &format!("METRICS_FLUSH_{index}"),
+                        &group,
+                        &alice.jid,
+                        false,
+                    ))
+                    .clone();
+                    info.push_name = "n".repeat(1024 * 1024).into();
+                    if index == 3 {
+                        client
+                            .inbound_commit_batch
+                            .fail_commits
+                            .store(failed_flush, Ordering::Release);
+                    }
+                    let info = Arc::new(info);
+                    process_group_classified_with_sessions(
+                        &client,
+                        info.clone(),
+                        &alice.jid,
+                        vec![],
+                        vec![skmsg_payload_from_bytes(ciphertext.clone())],
+                    )
+                    .await;
+                    if index == 3 && failed_flush {
+                        let mut expected = before;
+                        expected[2] += 1;
+                        assert_eq!(
+                            counts(),
+                            expected,
+                            "failed pressure flush is retained_write, not capacity"
+                        );
+                        client
+                            .inbound_commit_batch
+                            .fail_commits
+                            .store(false, Ordering::Release);
+                        process_group_classified_with_sessions(
+                            &client,
+                            info,
+                            &alice.jid,
+                            vec![],
+                            vec![skmsg_payload_from_bytes(ciphertext)],
+                        )
+                        .await;
+                    }
+                }
+                let mut expected = before;
+                expected[2] += u64::from(failed_flush);
+                assert_eq!(
+                    counts(),
+                    expected,
+                    "successful flush retry is not a refusal"
+                );
+                assert!(
+                    client
+                        .flush_inbound_commits_under_permit(true, None, None)
+                        .await
+                );
+            }
+        });
+}
+
+#[test]
+#[allow(clippy::disallowed_methods)]
+fn session_store_encoding_does_not_rebuild_skipped_key_arrays() {
+    use waproto::protobuf::{Message as _, MessageField};
+    let mut chain = wa::session_structure::Chain::default();
+    let mut ratchet = vec![5];
+    ratchet.extend_from_slice(&[0x11; 32]);
+    chain.sender_ratchet_key = Some(ratchet.clone());
+    let mut chain_key = wa::session_structure::chain::ChainKey::default();
+    chain_key.index = Some(40);
+    chain_key.key = Some(bytes::Bytes::from_static(&[0x22; 32]));
+    chain.chain_key = MessageField::some(chain_key);
+    for index in 0..40 {
+        let mut key = wa::session_structure::chain::MessageKey::default();
+        key.index = Some(index);
+        key.seed = Some(bytes::Bytes::from(vec![7; 32]));
+        chain.message_keys.push(key);
+    }
+    let mut session = wa::SessionStructure::default();
+    session.session_version = Some(3);
+    session.local_identity_public = Some(ratchet.clone());
+    session.remote_identity_public = Some(ratchet);
+    session.root_key = Some(vec![0x33; 32]);
+    session.previous_counter = Some(0);
+    session.local_registration_id = Some(0);
+    session.remote_registration_id = Some(0);
+    session.needs_refresh = Some(false);
+    session.receiver_chains.push(chain);
+    let mut record = wa::RecordStructure::default();
+    record.current_session = MessageField::some(session);
+    let encoded = record.encode_to_vec();
+    let record = SessionRecord::deserialize(&encoded).expect("synthetic stored session");
+    let mut output = Vec::with_capacity(encoded.len());
+    let max = crate::test_alloc::min_max_block(1024, || {
+        record.serialize_into_for_store(&mut output, &[9; 16]);
+    });
+    assert_eq!(output, encoded);
+    assert!(
+        max <= 1024,
+        "store encoding allocated a {max}-byte temporary"
+    );
+}
+
+struct FixedDecryptFailureAdmission {
+    verdict: bool,
+    calls: std::sync::Mutex<Vec<(Jid, Jid)>>,
+}
+
+impl crate::DecryptFailureAdmission for FixedDecryptFailureAdmission {
+    fn decide(&self, context: &crate::DecryptFailureContext<'_>) -> crate::DecryptFailureDecision {
+        self.calls
+            .lock()
+            .expect("calls lock")
+            .push((context.chat.clone(), context.sender.clone()));
+        if self.verdict {
+            crate::DecryptFailureDecision::RequestRetry
+        } else {
+            crate::DecryptFailureDecision::AcknowledgeWithoutRetry
+        }
+    }
+}
+
+struct DecryptFailureOutcome {
+    retry_sent: bool,
+    ack_sent: bool,
+    undecryptable_events: usize,
+    policy_calls: Vec<(Jid, Jid)>,
+}
+
+/// Runs one decrypt failure with an optional fixed-verdict policy and reports
+/// what reached the wire once the transport ack (always sent here) is out.
+async fn run_decrypt_failure_with_policy(
+    test_id: &str,
+    verdict: Option<bool>,
+    is_from_me: bool,
+) -> DecryptFailureOutcome {
+    let recorder = Arc::new(EventRecorder::default());
+    let policy = verdict.map(|verdict| {
+        Arc::new(FixedDecryptFailureAdmission {
+            verdict,
+            calls: std::sync::Mutex::new(Vec::new()),
+        })
+    });
+
+    let (client, transport) = capturing_client_configured(test_id, |builder| {
+        if let Some(policy) = &policy {
+            builder.with_decrypt_failure_admission_arc(policy.clone())
+        } else {
+            builder
+        }
+    })
+    .await;
+    client.subscribe_handler(recorder.clone()).detach();
+
+    let sender: Jid = "5511777776666@s.whatsapp.net".parse().expect("sender");
+    let info = Arc::new(MessageInfo {
+        id: format!("DFA{test_id}").into(),
+        source: crate::types::message::MessageSource {
+            sender: sender.clone(),
+            chat: sender.clone(),
+            is_from_me,
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    // BadMac so the retry receipt carries no keys (no device account needed).
+    client
+        .handle_decrypt_failure(&info, RetryReason::BadMac, DecryptFailMode::Show, None)
+        .await;
+
+    let retry_sent = |frames: &[bytes::Bytes]| {
+        frames.iter().enumerate().any(|(i, frame)| {
+            decode_frame(i, frame).is_some_and(|buf| {
+                wacore_binary::marshal::unmarshal_packed_ref(&buf).is_ok_and(|node| {
+                    node.tag.as_ref() == "receipt"
+                        && node.get_attr("type").is_some_and(|v| v.as_str() == "retry")
+                })
+            })
+        })
+    };
+    let mut ack_sent = false;
+    for _ in 0..80 {
+        if find_message_ack(&transport.sent()).is_some() {
+            ack_sent = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    DecryptFailureOutcome {
+        retry_sent: retry_sent(&transport.sent()),
+        ack_sent,
+        undecryptable_events: recorder.undecryptable().len(),
+        policy_calls: policy
+            .map(|p| p.calls.lock().expect("calls lock").clone())
+            .unwrap_or_default(),
+    }
+}
+
+#[tokio::test]
+async fn decrypt_failure_without_admission_policy_sends_retry_and_ack() {
+    let out = run_decrypt_failure_with_policy("dfa_none", None, false).await;
+    assert!(out.retry_sent, "default path must request a retry");
+    assert!(out.ack_sent);
+    assert_eq!(out.undecryptable_events, 1);
+}
+
+#[tokio::test]
+async fn decrypt_failure_admission_refusal_acks_without_retry() {
+    let out = run_decrypt_failure_with_policy("dfa_refuse", Some(false), false).await;
+    assert!(
+        out.ack_sent,
+        "a refused retry must still ack so the server stops redelivering"
+    );
+    assert!(!out.retry_sent, "a refused retry must not reach the wire");
+    assert_eq!(out.undecryptable_events, 1, "the event still dispatches");
+    let sender: Jid = "5511777776666@s.whatsapp.net".parse().expect("sender");
+    assert_eq!(out.policy_calls, vec![(sender.clone(), sender)]);
+}
+
+#[tokio::test]
+async fn decrypt_failure_admission_accept_keeps_default_path() {
+    let out = run_decrypt_failure_with_policy("dfa_accept", Some(true), false).await;
+    assert!(out.retry_sent);
+    assert!(out.ack_sent);
+    assert_eq!(out.undecryptable_events, 1);
+    assert_eq!(out.policy_calls.len(), 1);
+}
+
+#[tokio::test]
+async fn decrypt_failure_admission_skips_own_messages() {
+    let out = run_decrypt_failure_with_policy("dfa_own", Some(false), true).await;
+    assert!(
+        out.policy_calls.is_empty(),
+        "own messages never reach the policy"
+    );
+    assert!(out.retry_sent);
+}
+
+/// The policy is consulted only while the per-message cap still allows a
+/// retry: capped redeliveries go straight to the PDO fallback without
+/// spending admission budget.
+#[tokio::test]
+async fn decrypt_failure_admission_not_consulted_past_cap() {
+    let policy = Arc::new(FixedDecryptFailureAdmission {
+        verdict: false,
+        calls: std::sync::Mutex::new(Vec::new()),
+    });
+    let (client, _transport) = capturing_client_configured("dfa_cap", |b| {
+        b.with_decrypt_failure_admission_arc(policy.clone())
+    })
+    .await;
+    let sender: Jid = "5511777776666@s.whatsapp.net".parse().expect("sender");
+    let info = Arc::new(MessageInfo {
+        id: "DFACAP".into(),
+        source: crate::types::message::MessageSource {
+            sender: sender.clone(),
+            chat: sender,
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    for _ in 0..(MAX_DECRYPT_RETRIES + 2) {
+        client
+            .run_retry_receipt(&info, RetryReason::BadMac, DecryptFailMode::Show)
+            .await;
+    }
+    assert_eq!(
+        policy.calls.lock().expect("calls lock").len(),
+        usize::from(MAX_DECRYPT_RETRIES)
+    );
+}
+
+/// Another account's LID-routed stanza: the parser keeps `recipient` off
+/// `info`, so the decrypt-failure ack must take it from the stanza or the
+/// server answers `<stream:error><ack/>`. Covers the default and the refused
+/// retry paths.
+async fn decrypt_failure_ack_recipient(test_id: &str, verdict: Option<bool>) -> Option<String> {
+    use crate::types::events::DecryptFailMode;
+    let (client, transport) = capturing_client_configured(test_id, |builder| {
+        if let Some(verdict) = verdict {
+            builder.with_decrypt_failure_admission(FixedDecryptFailureAdmission {
+                verdict,
+                calls: std::sync::Mutex::new(Vec::new()),
+            })
+        } else {
+            builder
+        }
+    })
+    .await;
+    let sender_ratchet = KeyPair::generate(&mut rand::make_rng::<rand::rngs::StdRng>()).public_key;
+    let sender_identity = IdentityKeyPair::generate(&mut rand::make_rng::<rand::rngs::StdRng>());
+    let receiver_identity = IdentityKeyPair::generate(&mut rand::make_rng::<rand::rngs::StdRng>());
+    let signal_message = SignalMessage::new(
+        4,
+        &[0u8; 32],
+        sender_ratchet,
+        0,
+        0,
+        b"test",
+        sender_identity.identity_key(),
+        receiver_identity.identity_key(),
+    )
+    .expect("SignalMessage::new should succeed with valid inputs");
+    let node = NodeBuilder::new("message")
+        .attr("from", "236395184570386@lid")
+        .attr("recipient", "156535032389744@lid")
+        .attr("id", format!("DFAREC{test_id}"))
+        .attr("type", "text")
+        .children([NodeBuilder::new("enc")
+            .attr("type", "msg")
+            .bytes(signal_message.serialized().to_vec())
+            .build()])
+        .build();
+    let classified = client
+        .classify_incoming_message(&node_to_arc(node))
+        .await
+        .expect("a session payload reaches the process phase");
+    assert!(classified.info.source.recipient.is_none());
+    assert_eq!(classified.decrypt_fail_mode, DecryptFailMode::Show);
+    client
+        .clone()
+        .process_classified_message(
+            classified,
+            client.connection_generation.load(Ordering::Acquire),
+        )
+        .await;
+
+    for _ in 0..80 {
+        if let Some((to, recipient)) = find_message_ack(&transport.sent()) {
+            assert_eq!(to, "236395184570386@lid");
+            return recipient;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    panic!("the decrypt failure must emit a transport ack");
+}
+
+#[tokio::test]
+async fn decrypt_failure_ack_preserves_stanza_recipient() {
+    assert_eq!(
+        decrypt_failure_ack_recipient("dfa_rec_none", None)
+            .await
+            .as_deref(),
+        Some("156535032389744@lid")
+    );
+}
+
+#[tokio::test]
+async fn decrypt_failure_refused_ack_preserves_stanza_recipient() {
+    assert_eq!(
+        decrypt_failure_ack_recipient("dfa_rec_refuse", Some(false))
+            .await
+            .as_deref(),
+        Some("156535032389744@lid")
+    );
+}
+
+/// A bot reply in a non-bot group never gets a retry receipt, so it must not
+/// spend admission budget; a bot DM still retries and is still consulted.
+#[tokio::test]
+async fn decrypt_failure_admission_skips_suppressed_bot_retries() {
+    use crate::types::events::DecryptFailMode;
+    let policy = Arc::new(FixedDecryptFailureAdmission {
+        verdict: true,
+        calls: std::sync::Mutex::new(Vec::new()),
+    });
+    let (client, _transport) = capturing_client_configured("dfa_bot", |b| {
+        b.with_decrypt_failure_admission_arc(policy.clone())
+    })
+    .await;
+    let bot: Jid = "200000000000002@bot".parse().expect("bot");
+    let group_bot = Arc::new(MessageInfo {
+        id: "DFABOTGRP".into(),
+        source: crate::types::message::MessageSource {
+            chat: "120363021033254949@g.us".parse().expect("group"),
+            sender: bot.clone(),
+            is_group: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    client
+        .run_retry_receipt(&group_bot, RetryReason::BadMac, DecryptFailMode::Show)
+        .await;
+    assert!(
+        policy.calls.lock().expect("calls lock").is_empty(),
+        "a suppressed bot retry must not reach the policy"
+    );
+
+    let bot_dm = Arc::new(MessageInfo {
+        id: "DFABOTDM".into(),
+        source: crate::types::message::MessageSource {
+            chat: bot.clone(),
+            sender: bot.clone(),
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    client
+        .run_retry_receipt(&bot_dm, RetryReason::BadMac, DecryptFailMode::Show)
+        .await;
+    assert_eq!(
+        *policy.calls.lock().expect("calls lock"),
+        vec![(bot.clone(), bot)]
+    );
+}
+
+#[tokio::test]
+async fn decrypt_failure_admission_explicit_requests_bypass_policy() {
+    let policy = Arc::new(FixedDecryptFailureAdmission {
+        verdict: false,
+        calls: std::sync::Mutex::new(Vec::new()),
+    });
+    let (client, _) = capturing_client_configured("dfa_explicit", |b| {
+        b.with_decrypt_failure_admission_arc(policy.clone())
+    })
+    .await;
+    let node = NodeBuilder::new("message")
+        .attr("id", "EXPLICIT-POLICY-BYPASS")
+        .attr("from", "12025550111:7@s.whatsapp.net")
+        .attr("type", "text")
+        .build();
+    let result = client
+        .request_message_retry(
+            &node.as_node_ref(),
+            crate::features::RetryRequestOptions::new().with_reason(RetryReason::BadMac),
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        result,
+        crate::features::RetryRequestOutcome::Sent { retry_count: 1, .. }
+    ));
+    assert!(policy.calls.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn decrypt_failure_admission_first_refusal_keeps_one_phone_recovery() {
+    let policy = Arc::new(FixedDecryptFailureAdmission {
+        verdict: false,
+        calls: std::sync::Mutex::new(Vec::new()),
+    });
+    let fixture =
+        PdoRetryFixture::configured(|b| b.with_decrypt_failure_admission_arc(policy.clone())).await;
+    let mut info = fixture
+        .client
+        .parse_message_info(fixture.failed_group.get())
+        .await
+        .unwrap();
+    // Exercise an incoming failure with the fixture's established phone session.
+    info.source.is_from_me = false;
+    let info = Arc::new(info);
+    let key = wacore::types::message::ChatMessageId::new(info.source.chat.clone(), info.id.clone());
+    fixture.client.pdo_pending_requests.remove(&key).await;
+    assert!(
+        fixture
+            .client
+            .run_retry_receipt(&info, RetryReason::BadMac, DecryptFailMode::Show)
+            .await
+    );
+    let request = fixture
+        .client
+        .pdo_pending_requests
+        .get(&key)
+        .await
+        .expect("first refusal still requests phone recovery")
+        .1
+        .request_id
+        .clone();
+    assert!(
+        fixture
+            .client
+            .run_retry_receipt(&info, RetryReason::BadMac, DecryptFailMode::Show)
+            .await
+    );
+    assert_eq!(
+        fixture
+            .client
+            .pdo_pending_requests
+            .get(&key)
+            .await
+            .unwrap()
+            .1
+            .request_id,
+        request
+    );
+    assert!(
+        retry_receipt_key_bundles_for(&fixture.transport.sent(), PdoRetryFixture::ID).is_empty()
+    );
+    assert_eq!(policy.calls.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn retry_admission_only_consults_eligible_remote_sender_key_receipts() {
+    struct Policy(std::sync::Mutex<Vec<(Jid, Jid, u8)>>);
+    impl crate::RetryAdmission for Policy {
+        fn decide(&self, context: &crate::RetryContext<'_>) -> crate::RetryDecision {
+            self.0.lock().unwrap().push((
+                context.chat.clone(),
+                context.requester.clone(),
+                context.retry_count,
+            ));
+            crate::RetryDecision::Drop
+        }
+    }
+    let policy = Arc::new(Policy(std::sync::Mutex::new(Vec::new())));
+    let (client, transport) = capturing_client_configured("retry_admission", |b| {
+        b.with_retry_admission_arc(policy.clone())
+    })
+    .await;
+    let group: Jid = "120363000000000071@g.us".parse().unwrap();
+    let remote: Jid = "777000000000103@lid".parse().unwrap();
+    let own = client
+        .persistence_manager
+        .get_device_snapshot()
+        .pn
+        .as_ref()
+        .unwrap()
+        .clone();
+    for (chat, participant, count) in [
+        (group.clone(), Some(remote.clone()), 1u8),
+        ("status@broadcast".parse().unwrap(), Some(remote.clone()), 2),
+        (
+            "1234567890@broadcast".parse().unwrap(),
+            Some(remote.clone()),
+            1,
+        ),
+        (remote.clone(), None, 1),
+        (group.clone(), Some(own), 1),
+        (group.clone(), Some(remote.clone()), 255),
+    ] {
+        let mut builder = NodeBuilder::new("receipt").children([NodeBuilder::new("retry")
+            .attr("id", "POLICY-ROUTE")
+            .attr("count", count)
+            .build()]);
+        if let Some(participant) = &participant {
+            builder = builder.attr("participant", participant);
+        }
+        let node = node_to_arc(builder.build());
+        let receipt = wacore::types::events::Receipt::builder()
+            .source(crate::types::message::MessageSource {
+                chat: chat.clone(),
+                sender: participant.unwrap_or(chat.clone()),
+                is_group: chat.is_group(),
+                ..Default::default()
+            })
+            .message_ids(vec!["POLICY-ROUTE".into()])
+            .timestamp(wacore::time::now_utc())
+            .r#type(crate::types::presence::ReceiptType::Retry)
+            .offline(false)
+            .build();
+        client.handle_retry_receipt(&receipt, &node).await.unwrap();
+    }
+    assert_eq!(
+        *policy.0.lock().unwrap(),
+        vec![
+            (group, remote.clone(), 1),
+            ("status@broadcast".parse().unwrap(), remote, 2)
+        ]
+    );
+    assert!(
+        transport.sent().is_empty(),
+        "refusal and missing-cache bypasses do not resend"
+    );
+}
+
+struct PanickingAdmission;
+impl crate::DecryptFailureAdmission for PanickingAdmission {
+    fn decide(&self, _: &crate::DecryptFailureContext<'_>) -> crate::DecryptFailureDecision {
+        panic!("synthetic decrypt admission panic")
+    }
+}
+impl crate::RetryAdmission for PanickingAdmission {
+    fn decide(&self, _: &crate::RetryContext<'_>) -> crate::RetryDecision {
+        panic!("synthetic retry admission panic")
+    }
+}
+
+#[tokio::test]
+#[should_panic(expected = "synthetic decrypt admission panic")]
+async fn decrypt_failure_admission_panic_is_not_a_fallback_verdict() {
+    let (client, _) = capturing_client_configured("decrypt_policy_panic", |b| {
+        b.with_decrypt_failure_admission(PanickingAdmission)
+    })
+    .await;
+    let sender: Jid = "777000000000103@lid".parse().unwrap();
+    let info = Arc::new(MessageInfo {
+        id: "PANIC-POLICY".into(),
+        source: crate::types::message::MessageSource {
+            chat: sender.clone(),
+            sender,
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    client
+        .run_retry_receipt(&info, RetryReason::BadMac, DecryptFailMode::Show)
+        .await;
+}
+
+#[tokio::test]
+#[should_panic(expected = "synthetic retry admission panic")]
+async fn retry_admission_panic_is_not_a_fallback_verdict() {
+    let (client, _) = capturing_client_configured("retry_policy_panic", |b| {
+        b.with_retry_admission(PanickingAdmission)
+    })
+    .await;
+    let sender: Jid = "777000000000103@lid".parse().unwrap();
+    let node = node_to_arc(
+        NodeBuilder::new("receipt")
+            .attr("participant", &sender)
+            .children([NodeBuilder::new("retry")
+                .attr("id", "PANIC-POLICY")
+                .attr("count", 1)
+                .build()])
+            .build(),
+    );
+    let receipt = wacore::types::events::Receipt::builder()
+        .source(crate::types::message::MessageSource {
+            chat: "120363000000000071@g.us".parse().unwrap(),
+            sender,
+            is_group: true,
+            ..Default::default()
+        })
+        .message_ids(vec!["PANIC-POLICY".into()])
+        .timestamp(wacore::time::now_utc())
+        .r#type(crate::types::presence::ReceiptType::Retry)
+        .offline(false)
+        .build();
+    client.handle_retry_receipt(&receipt, &node).await.unwrap();
+}
+
+/// Drive the count threshold through decrypt and stanza completion, before the timer.
+#[tokio::test(start_paused = true)]
+async fn offline_receive_flushes_at_message_capacity_before_timer() {
+    struct Hook(std::sync::Mutex<Vec<String>>);
+    #[async_trait::async_trait]
+    impl crate::InboundDurabilityHook for Hook {
+        async fn on_messages(
+            &self,
+            _: Arc<Client>,
+            items: &[wacore::types::events::InboundMessage],
+        ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+            self.0
+                .lock()
+                .unwrap()
+                .extend(items.iter().map(|item| item.info.id.to_string()));
+            Ok(())
+        }
+    }
+    let client = crate::test_utils::create_test_client().await;
+    client.enter_drain_mode_for_tests();
+    let hook = Arc::new(Hook(Default::default()));
+    client
+        .inbound_durability_hook
+        .set(hook.clone())
+        .ok()
+        .unwrap();
+    let group: Jid = "120363000000000094@g.us".parse().unwrap();
+    let mut sender = joined_group_sender(&client, "100000000000012@lid", &group).await;
+    let start = tokio::time::Instant::now();
+    for index in 0..400 {
+        let ciphertext = encrypt_group_text(&mut sender, &group, "capacity receive fixture").await;
+        let info = group_message_info(&format!("CAPACITY_{index}"), &group, &sender.jid, false);
+        process_group_classified_with_sessions(
+            &client,
+            info,
+            &sender.jid,
+            vec![],
+            vec![skmsg_payload_from_bytes(ciphertext)],
+        )
+        .await;
+        if index < 399 {
+            assert!(hook.0.lock().unwrap().is_empty(), "no early snapshot");
+        }
+    }
+    assert!(start.elapsed() < std::time::Duration::from_secs(3));
+    let committed = hook.0.lock().unwrap();
+    assert_eq!(committed.len(), 400);
+    assert_eq!(committed.first().unwrap(), "CAPACITY_0");
+    assert_eq!(committed.last().unwrap(), "CAPACITY_399");
+    assert!(
+        client.inbound_commit_batch.is_active(),
+        "drain has not completed"
+    );
+}
+
+fn identity_recovery_payload(message: &CiphertextMessage, index: usize) -> EncPayload {
+    let (kind, bytes) = match message {
+        CiphertextMessage::SignalMessage(message) => ("msg", message.serialized()),
+        CiphertextMessage::PreKeySignalMessage(message) => ("pkmsg", message.serialized()),
+        _ => panic!("session ciphertext expected"),
+    };
+    let node = NodeBuilder::new("enc")
+        .attr("type", kind)
+        .bytes(bytes.to_vec())
+        .build();
+    EncPayload::from_node_ref(&node.as_node_ref(), index).unwrap()
+}
+
+async fn identity_recovery_peer(client: &Arc<Client>) -> (AlicePeer, ProtocolAddress) {
+    let sender = Jid::pn_device("12025550191", 7);
+    crate::test_utils::seed_adv_primary(client, &sender).await;
+    let (bundle, bob) = bobs_prekey_bundle(client).await;
+    let bob = bob.to_protocol_address();
+    let mut alice = AlicePeer::new(&sender.to_string()).await;
+    alice.install_bob_session(&bob, &bundle).await;
+    let first = alice.encrypt_text(&bob, "establish recovery fixture").await;
+    assert!(submit_and_check_session(client, &sender, &first).await.0);
+    alice
+        .sessions
+        .0
+        .get_mut(&bob)
+        .unwrap()
+        .session_state_mut()
+        .unwrap()
+        .clear_unacknowledged_pre_key_message();
+    client.enter_drain_mode_for_tests();
+    *client.message_processing_semaphore.lock().unwrap() =
+        crate::client::MessagePermitSemaphore::drain(2);
+    (alice, bob)
+}
+
+#[tokio::test]
+async fn untrusted_identity_recovery_releases_account_and_device_locks() {
+    use crate::store::signal_adapter::strict_identity_fixture::Rejection;
+    use futures::FutureExt;
+    let client = crate::test_utils::create_test_client().await;
+    let (mut alice, bob) = identity_recovery_peer(&client).await;
+    let encrypted = alice
+        .encrypt_text(&bob, "recovered under unchanged account")
+        .await;
+    let payloads = vec![identity_recovery_payload(&encrypted, 0)];
+    let info = group_message_info(
+        "IDENTITY_LOCK_RELEASE",
+        &alice.jid.to_non_ad(),
+        &alice.jid,
+        false,
+    );
+    let rejection = Rejection::after_checks(alice.address.clone(), 0);
+    let blocker = client.acquire_message_processing_permit().await;
+    let mut processing = Box::pin(
+        client
+            .clone()
+            .process_session_enc_batch_account_fenced(payloads, &info, &alice.jid),
+    );
+    for _ in 0..1024 {
+        assert!(futures::poll!(processing.as_mut()).is_pending());
+        if rejection.happened() {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    assert!(
+        rejection.happened(),
+        "libsignal must reject the real encrypted payload"
+    );
+    let account = client
+        .lock_companion_account(&alice.jid)
+        .now_or_never()
+        .expect("account fence must be released before quiescence")
+        .unwrap();
+    let mutex = client.session_lock_for(alice.address.as_str()).await;
+    let device = mutex
+        .lock_arc()
+        .now_or_never()
+        .expect("device lock must be released before quiescence");
+    drop((account, device, blocker));
+    let outcome = tokio::time::timeout(std::time::Duration::from_secs(5), processing)
+        .await
+        .unwrap();
+    assert!(outcome.decrypted);
+    assert!(outcome.dispatched);
+    assert!(!outcome.interrupted);
+}
+
+#[tokio::test]
+async fn untrusted_identity_recovery_revalidates_rotated_account() {
+    use crate::store::signal_adapter::strict_identity_fixture::Rejection;
+    use futures::FutureExt;
+    let client = crate::test_utils::create_test_client().await;
+    let (mut alice, bob) = identity_recovery_peer(&client).await;
+    let encrypted = alice.encrypt_text(&bob, "retired account payload").await;
+    let info = group_message_info(
+        "IDENTITY_ACCOUNT_ROTATION",
+        &alice.jid.to_non_ad(),
+        &alice.jid,
+        false,
+    );
+    let rejection = Rejection::after_checks(alice.address.clone(), 0);
+    let blocker = client.acquire_message_processing_permit().await;
+    let mut processing = Box::pin(client.clone().process_session_enc_batch_account_fenced(
+        vec![identity_recovery_payload(&encrypted, 0)],
+        &info,
+        &alice.jid,
+    ));
+    for _ in 0..1024 {
+        assert!(futures::poll!(processing.as_mut()).is_pending());
+        if rejection.happened() {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    assert!(rejection.happened());
+    let account = client
+        .lock_companion_account(&alice.jid)
+        .now_or_never()
+        .unwrap()
+        .unwrap();
+    client
+        .signal_cache
+        .put_identity(&alice.jid.with_device(0).to_protocol_address(), &[43; 32])
+        .await;
+    drop((account, blocker));
+    let outcome = tokio::time::timeout(std::time::Duration::from_secs(5), processing)
+        .await
+        .unwrap();
+    assert!(
+        outcome.interrupted,
+        "account must be revalidated after reacquiring the fence"
+    );
+    assert!(!outcome.decrypted);
+    assert!(!outcome.dispatched);
+}
+
+#[tokio::test]
+async fn untrusted_identity_reconnect_abandons_group_bot_and_receipts() {
+    use crate::store::signal_adapter::strict_identity_fixture::Rejection;
+    let client = crate::test_utils::create_test_client().await;
+    let (mut alice, bob) = identity_recovery_peer(&client).await;
+    let encrypted = alice.encrypt_text(&bob, "stale session plaintext").await;
+    let info = group_message_info(
+        "IDENTITY_RECONNECT",
+        &Jid::group("120363000000000191"),
+        &alice.jid,
+        false,
+    );
+    let (recorder, _leases) = watch_enc_outcomes(&client);
+    let rejection = Rejection::after_checks(alice.address.clone(), 0);
+    let blocker = client.acquire_message_processing_permit().await;
+    let mut group = skmsg_payload_from_bytes(vec![1, 2, 3]);
+    group.enc_index = 1;
+    let mut bot = msmsg_payload_from_bytes(vec![1, 2, 3]);
+    bot.enc_index = 2;
+    let mut processing = Box::pin(process_group_classified_with_payloads(
+        &client,
+        info,
+        &alice.jid,
+        vec![identity_recovery_payload(&encrypted, 0)],
+        vec![group],
+        vec![bot],
+    ));
+    for _ in 0..1024 {
+        assert!(futures::poll!(processing.as_mut()).is_pending());
+        if rejection.happened() {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    assert!(rejection.happened());
+    client.connection_generation.fetch_add(1, Ordering::AcqRel);
+    client.swap_to_drain_semaphore();
+    drop(blocker);
+    tokio::time::timeout(std::time::Duration::from_secs(5), processing)
+        .await
+        .unwrap();
+    assert!(recorder.decrypted.lock().unwrap().is_empty());
+    assert_eq!(
+        recorder.failures(),
+        vec![
+            (0, Some("msg".into()), EncDecryptFailureReason::NotAttempted),
+            (
+                1,
+                Some("skmsg".into()),
+                EncDecryptFailureReason::NotAttempted
+            ),
+            (
+                2,
+                Some("msmsg".into()),
+                EncDecryptFailureReason::NotAttempted
+            ),
+        ]
+    );
+    assert!(client.offline_receipt_buffer.lock().unwrap().is_empty());
+}
+
+async fn assert_untrusted_identity_prefix(offline: bool, journal: bool) {
+    use crate::store::signal_adapter::strict_identity_fixture::Rejection;
+    struct Hook;
+    #[async_trait::async_trait]
+    impl crate::InboundDurabilityHook for Hook {
+        async fn on_messages(
+            &self,
+            _: Arc<Client>,
+            _: &[wacore::types::events::InboundMessage],
+        ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+            Ok(())
+        }
+    }
+    let (client, transport) = capturing_client("untrusted_prefix_receipts").await;
+    let (mut alice, bob) = identity_recovery_peer(&client).await;
+    if journal {
+        client
+            .inbound_durability_hook
+            .set(Arc::new(Hook))
+            .ok()
+            .unwrap();
+    }
+    if !offline {
+        let generation = client.connection_generation.load(Ordering::Acquire);
+        assert!(client.finish_inbound_commit_drain(generation).await);
+    }
+    assert_eq!(client.inbound_journal_enabled(), journal);
+    let first = alice.encrypt_text(&bob, "visible successful prefix").await;
+    let rejected = alice.encrypt_text(&bob, "retry this payload").await;
+    let remaining = alice
+        .encrypt_text(&bob, "do not attempt this payload")
+        .await;
+    let mut info = group_message_info(
+        "IDENTITY_PREFIX",
+        &Jid::group("120363000000000192"),
+        &alice.jid,
+        false,
+    );
+    Arc::get_mut(&mut info).unwrap().is_offline = offline;
+    let (recorder, _leases) = watch_enc_outcomes(&client);
+    let collector = Arc::new(crate::test_utils::TestEventCollector::default());
+    let _message_subscription = client.subscribe_handler(collector.clone());
+    let rejection = Rejection::after_checks(alice.address.clone(), 1);
+    process_group_classified_with_payloads(
+        &client,
+        info.clone(),
+        &alice.jid,
+        vec![
+            identity_recovery_payload(&first, 0),
+            identity_recovery_payload(&rejected, 1),
+            identity_recovery_payload(&remaining, 2),
+        ],
+        vec![],
+        vec![],
+    )
+    .await;
+    assert!(rejection.happened());
+    let queued_charge = if journal && offline {
+        let retention = &client.inbound_commit_batch.live_retention;
+        let mut retained = retention.for_message(&info).unwrap();
+        assert_eq!(retained.len(), 1, "only the successful prefix is retained");
+        let replay = retained.pop().unwrap();
+        let charge = replay
+            .retention
+            .as_ref()
+            .expect("prefix owns its admission");
+        assert!(Arc::ptr_eq(
+            charge,
+            &retention.charge_for_origin(replay.origin).unwrap()
+        ));
+        let weak = Arc::downgrade(charge);
+        assert!(matches!(
+            client.commit_or_batch_pending(replay, false).await,
+            InboundCommitState::Deferred(_)
+        ));
+        assert!(
+            weak.upgrade().is_some(),
+            "queued replay keeps its admission charged"
+        );
+        let pressure = retention.occupy_remaining_for_tests();
+        assert!(
+            retention
+                .reserve(raw_pending::StanzaOrigin::new(), 1, 1)
+                .is_err(),
+            "the queued prefix charge participates in bounded admission"
+        );
+        drop(pressure);
+        Some(weak)
+    } else {
+        None
+    };
+    if offline {
+        let generation = client.connection_generation.load(Ordering::Acquire);
+        assert!(
+            client
+                .flush_inbound_commits_quiesced(Some(generation))
+                .await
+        );
+    }
+    assert_eq!(
+        client
+            .outbound_flush
+            .flush(&*client.runtime, std::time::Duration::from_secs(5))
+            .await,
+        crate::flush_scope::DrainOutcome::Completed
+    );
+    assert_eq!(
+        delivery_receipts_for(&transport.sent(), "IDENTITY_PREFIX"),
+        0,
+        "committing a successful prefix must not acknowledge unprocessed payloads"
+    );
+    assert_eq!(*recorder.decrypted.lock().unwrap(), vec![(0, "msg")]);
+    let events = collector.events();
+    let texts: Vec<_> = events
+        .iter()
+        .flat_map(|event| event.messages())
+        .filter_map(|message| message.message.conversation.as_deref())
+        .collect();
+    assert_eq!(texts, vec!["visible successful prefix"]);
+    if let Some(charge) = queued_charge {
+        assert!(
+            charge.upgrade().is_none(),
+            "durable prefix commit releases its admission"
+        );
+    }
+    assert_eq!(
+        recorder.failures(),
+        vec![
+            (1, Some("msg".into()), EncDecryptFailureReason::NotAttempted),
+            (2, Some("msg".into()), EncDecryptFailureReason::NotAttempted),
+        ]
+    );
+    assert!(client.offline_receipt_buffer.lock().unwrap().is_empty());
+    process_group_classified_with_payloads(
+        &client,
+        info,
+        &alice.jid,
+        vec![
+            identity_recovery_payload(&first, 0),
+            identity_recovery_payload(&rejected, 1),
+            identity_recovery_payload(&remaining, 2),
+        ],
+        vec![],
+        vec![],
+    )
+    .await;
+    if offline {
+        let generation = client.connection_generation.load(Ordering::Acquire);
+        assert!(
+            client
+                .flush_inbound_commits_quiesced(Some(generation))
+                .await
+        );
+    }
+    assert_eq!(
+        client
+            .outbound_flush
+            .flush(&*client.runtime, std::time::Duration::from_secs(5))
+            .await,
+        crate::flush_scope::DrainOutcome::Completed
+    );
+    assert_eq!(
+        delivery_receipts_for(&transport.sent(), "IDENTITY_PREFIX"),
+        if offline || journal { 1 } else { 2 },
+        "a complete redelivery must authorize the stanza receipt"
+    );
+    let events = collector.events();
+    let texts: Vec<_> = events
+        .iter()
+        .flat_map(|event| event.messages())
+        .filter_map(|message| message.message.conversation.as_deref())
+        .collect();
+    assert_eq!(
+        texts,
+        vec![
+            "visible successful prefix",
+            "retry this payload",
+            "do not attempt this payload"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn untrusted_identity_projects_successful_prefix_without_hooks_offline() {
+    assert_untrusted_identity_prefix(true, false).await;
+}
+
+#[tokio::test]
+async fn untrusted_identity_projects_successful_prefix_without_hooks_live() {
+    assert_untrusted_identity_prefix(false, false).await;
+}
+
+#[tokio::test]
+async fn untrusted_identity_journal_prefix_replay_keeps_admission_and_withholds_receipt() {
+    assert_untrusted_identity_prefix(true, true).await;
 }

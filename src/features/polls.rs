@@ -12,8 +12,10 @@ use crate::send::{SendError, SendResult};
 
 pub use wacore::poll::PollVoteCiphertext;
 
+super::creation::creation_types!(CreatedPoll, PollRef, poll_ref);
+
 /// Errors from poll operations (creation, voting, and vote decryption).
-#[derive(Debug, Error)]
+#[derive(Error)]
 #[non_exhaustive]
 pub enum PollError {
     /// Sending the poll/vote stanza failed (embeds the send path error).
@@ -23,12 +25,23 @@ pub enum PollError {
     /// quiz index, selectable count out of range).
     #[error("invalid poll: {0}")]
     InvalidPoll(String),
+    #[error("{0}")]
+    InvalidSecret(#[from] crate::InvalidMessageSecret),
+    #[error("{0}")]
+    Reference(#[from] crate::MessageRefError),
     /// The client is not logged in, so the voter identity can't be resolved.
     #[error("client is not logged in")]
     NotLoggedIn,
     /// Vote decryption/encryption (HKDF/GCM) failed.
     #[error("poll vote crypto failed: {0}")]
-    Crypto(#[source] anyhow::Error),
+    Crypto(#[source] poll::PollVoteError),
+}
+
+impl std::fmt::Debug for PollError {
+    #[inline(never)]
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(self, f)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -46,14 +59,27 @@ impl<'a> Polls<'a> {
         Self { client }
     }
 
-    /// Caller needs the returned `message_secret` to decrypt votes.
+    /// Create an E2E poll. Use the returned `poll_ref()` for voting or
+    /// `secret()` for explicit crypto/persistence interop.
+    /// For plaintext channel polls, use [`super::Newsletter::send_poll`].
+    ///
+    /// ```no_run
+    /// # use whatsapp_rust::{Client, Jid};
+    /// # async fn example(client: &Client, chat: &Jid) -> Result<(), Box<dyn std::error::Error>> {
+    /// let options = ["Yes".to_owned(), "No".to_owned()];
+    /// let created = client.polls().create(chat, "Question", &options, 1).await?;
+    /// let target = created.poll_ref()?;
+    /// client.polls().vote(&target, &["Yes".to_owned()]).await?;
+    /// // Do not log created.send_result(): its protobuf contains the secret.
+    /// # Ok(()) }
+    /// ```
     pub async fn create(
         &self,
         to: impl Into<Jid>,
         name: &str,
         options: &[String],
         selectable_count: u32,
-    ) -> Result<(SendResult, Vec<u8>), PollError> {
+    ) -> Result<CreatedPoll, PollError> {
         let to = &to.into();
         self.create_inner(to, name, options, selectable_count, None)
             .await
@@ -63,14 +89,15 @@ impl<'a> Polls<'a> {
     ///
     /// `correct_index` is the 0-based index into `options` of the right answer.
     /// Quizzes are inherently single-select (WA Web forces `selectableOptionsCount=1`),
-    /// so the count is fixed at 1. Returns the `message_secret` needed to decrypt votes.
+    /// so the count is fixed at 1. Returns [`CreatedPoll`]; use its `poll_ref()`
+    /// for voting or [`CreatedPoll::secret`] for explicit decryption interop.
     pub async fn create_quiz(
         &self,
         to: impl Into<Jid>,
         name: &str,
         options: &[String],
         correct_index: usize,
-    ) -> Result<(SendResult, Vec<u8>), PollError> {
+    ) -> Result<CreatedPoll, PollError> {
         let to = &to.into();
         self.create_inner(to, name, options, 1, Some(correct_index))
             .await
@@ -83,49 +110,33 @@ impl<'a> Polls<'a> {
         options: &[String],
         selectable_count: u32,
         correct_index: Option<usize>,
-    ) -> Result<(SendResult, Vec<u8>), PollError> {
-        let poll_msg = build_poll_creation_message(name, options, selectable_count, correct_index)?;
-
-        // WA Web: v3 for single-select, v1 for multi-select (GeneratePollCreationMessageProto.js:39-41)
-        let mut message = if selectable_count == 1 {
-            wa::Message {
-                poll_creation_message_v3: buffa::MessageField::some(poll_msg),
-                ..Default::default()
-            }
-        } else {
-            wa::Message {
-                poll_creation_message: buffa::MessageField::some(poll_msg),
-                ..Default::default()
-            }
-        };
+    ) -> Result<CreatedPoll, PollError> {
+        let mut message = build_poll_message(name, options, selectable_count, correct_index)?;
 
         // WA Web generates a 32-byte random secret at poll creation time
         // (SendPollCreationMsgAction.js:158). Voters need this to derive their encryption key.
-        let message_secret: Vec<u8> = {
-            use rand::Rng;
-            let mut secret = vec![0u8; 32];
-            rand::rng().fill_bytes(&mut secret);
-            secret
-        };
+        let message_secret = super::creation::generate_message_secret();
 
-        message.message_context_info = buffa::MessageField::some(wa::MessageContextInfo {
-            message_secret: Some(message_secret.clone()),
-            ..Default::default()
+        message.message_context_info = waproto::protobuf::MessageField::some({
+            let mut proto = wa::MessageContextInfo::default();
+            proto.message_secret = Some(message_secret.as_bytes().to_vec());
+            proto
         });
 
-        let result = self.client.send_message(to, message).await?;
-        Ok((result, message_secret))
+        let (result, creator) = self.client.send_creation_message(to, message).await?;
+        Ok(CreatedPoll::new(result, creator, message_secret))
     }
 
+    /// Vote using one reference carrying the creation's addressing and secret.
     pub async fn vote(
         &self,
-        chat_jid: impl Into<Jid>,
-        poll_msg_id: &str,
-        poll_creator_jid: &Jid,
-        message_secret: &[u8],
+        target: &PollRef<'_>,
         option_names: &[String],
     ) -> Result<SendResult, PollError> {
-        let chat_jid = &chat_jid.into();
+        let chat_jid = target.message().chat();
+        let poll_msg_id = target.message().id().as_str();
+        let poll_creator_jid = target.creator();
+        let message_secret = target.secret().as_bytes();
         let my_jid = self.client.pn().ok_or(PollError::NotLoggedIn)?;
         let my_base = my_jid.to_non_ad();
 
@@ -149,35 +160,106 @@ impl<'a> Polls<'a> {
         )
         .map_err(PollError::Crypto)?;
 
-        let from_me = my_base.is_same_user_as(poll_creator_jid);
+        let from_me = target.message().from_me();
 
-        let poll_update = wa::message::PollUpdateMessage {
-            poll_creation_message_key: buffa::MessageField::some(wa::MessageKey {
-                remote_jid: Some(chat_jid.to_string()),
-                from_me: Some(from_me),
-                id: Some(poll_msg_id.to_string()),
-                participant: if chat_jid.is_group() {
-                    Some(poll_creator_jid.to_string())
+        let poll_update = {
+            let mut proto = wa::message::PollUpdateMessage::default();
+            proto.poll_creation_message_key = waproto::protobuf::MessageField::some({
+                let mut proto = wa::MessageKey::default();
+                proto.remote_jid = Some(chat_jid.to_string());
+                proto.from_me = Some(from_me);
+                proto.id = Some(poll_msg_id.to_string());
+                proto.participant = if chat_jid.is_group() {
+                    // Addressing belongs to the message reference; the exact
+                    // captured creator above remains the crypto namespace.
+                    Some(
+                        target
+                            .message()
+                            .sender()
+                            .unwrap_or(poll_creator_jid)
+                            .to_string(),
+                    )
                 } else {
                     None
-                },
-            }),
-            vote: buffa::MessageField::some(wa::message::PollEncValue {
-                enc_payload: Some(enc_payload),
-                enc_iv: Some(iv.to_vec()),
-            }),
-            // WA Web's GeneratePollVoteMessageProto never sets metadata; a Some(empty)
+                };
+                proto
+            });
+            proto.vote = waproto::protobuf::MessageField::some({
+                let mut proto = wa::message::PollEncValue::default();
+                proto.enc_payload = Some(enc_payload);
+                proto.enc_iv = Some(iv.to_vec());
+                proto
+            }); // WA Web's GeneratePollVoteMessageProto never sets metadata; a Some(empty)
             // submessage emits a stray `1A 00` (tag 3) on the wire. Omit it.
-            metadata: buffa::MessageField::none(),
-            sender_timestamp_ms: Some(wacore::time::now_millis()),
+
+            proto.metadata = waproto::protobuf::MessageField::none();
+            proto.sender_timestamp_ms = Some(self.client.runtime.wall_time_millis());
+            proto
         };
 
-        let message = wa::Message {
-            poll_update_message: buffa::MessageField::some(poll_update),
-            ..Default::default()
+        let message = {
+            let mut proto = wa::Message::default();
+            proto.poll_update_message = waproto::protobuf::MessageField::some(poll_update);
+            proto
         };
 
         Ok(self.client.send_message(chat_jid, message).await?)
+    }
+
+    /// Explicit raw addressing interop. Validates the secret and message ID
+    /// before encryption. Prefer `vote` for metadata from received/created polls.
+    pub async fn vote_raw(
+        &self,
+        chat_jid: impl Into<Jid>,
+        poll_msg_id: &str,
+        poll_creator_jid: &Jid,
+        message_secret: &[u8],
+        option_names: &[String],
+    ) -> Result<SendResult, PollError> {
+        let chat = chat_jid.into();
+        let secret = crate::MessageSecret::try_from(message_secret)?;
+        let own = self.client.pn().ok_or(PollError::NotLoggedIn)?.to_non_ad();
+        let message = crate::MessageRef::new(
+            &chat,
+            crate::MessageId::new(poll_msg_id)?,
+            Some(poll_creator_jid),
+            own.is_same_user_as(poll_creator_jid)
+                || self
+                    .client
+                    .lid()
+                    .is_some_and(|lid| lid.is_same_user_as(poll_creator_jid)),
+        )?;
+        self.vote(
+            &PollRef::new(message, poll_creator_jid, &secret)?,
+            option_names,
+        )
+        .await
+    }
+
+    /// Decrypt with the same creation reference used by [`Self::vote`].
+    /// Creator/voter PN/LID aliases use the same resolution as [`Self::decrypt_vote_raw`].
+    ///
+    /// ```no_run
+    /// # use whatsapp_rust::{Client, Jid, PollRef, PollVoteCiphertext, PollError};
+    /// # async fn decrypt(client: &Client, target: &PollRef<'_>, voter: &Jid,
+    /// #     ciphertext: PollVoteCiphertext<'_>) -> Result<(), PollError> {
+    /// let option_hashes = client.polls().decrypt_vote(ciphertext, target, voter).await?;
+    /// # Ok(()) }
+    /// ```
+    pub async fn decrypt_vote(
+        &self,
+        ciphertext: PollVoteCiphertext<'_>,
+        target: &PollRef<'_>,
+        voter_jid: &Jid,
+    ) -> Result<Vec<Vec<u8>>, PollError> {
+        self.decrypt_vote_raw(
+            ciphertext,
+            target.secret().as_bytes(),
+            target.message().id().as_str(),
+            target.creator(),
+            voter_jid,
+        )
+        .await
     }
 
     /// The voter (self) JID keys the vote's HKDF/AAD, so it must use the poll
@@ -205,10 +287,12 @@ impl<'a> Polls<'a> {
         }
     }
 
-    /// Selected option hashes (32 bytes each). Retries under the opposite
-    /// namespace (LID/PN) when a counterpart is known, so votes authored across
-    /// the LID migration still open. Mirrors WA Web `WAWebAddonEncryption`.
-    pub async fn decrypt_vote(
+    /// Explicit byte/ID interoperability for selected option hashes (32 bytes each).
+    /// Prefer [`Self::decrypt_vote`] when a [`PollRef`] is available.
+    /// Tries known creator and voter
+    /// aliases independently, so votes authored across the LID migration open
+    /// even when the two supplied identities use different namespaces.
+    pub async fn decrypt_vote_raw(
         &self,
         ciphertext: PollVoteCiphertext<'_>,
         message_secret: &[u8],
@@ -223,9 +307,7 @@ impl<'a> Polls<'a> {
 
         let creator_alt = self.swapped_user(&creator).await;
         let voter_alt = self.swapped_user(&voter).await;
-        let fallback = Self::build_fallback(&creator_alt, &voter_alt);
-
-        poll::decrypt_poll_vote_with_fallback(
+        Self::decrypt_with_known_aliases(
             ciphertext,
             message_secret,
             poll_msg_id,
@@ -233,7 +315,8 @@ impl<'a> Polls<'a> {
                 poll_creator_jid: &creator_str,
                 voter_jid: &voter_str,
             },
-            fallback,
+            creator_alt.as_deref(),
+            voter_alt.as_deref(),
         )
         .map_err(PollError::Crypto)
     }
@@ -246,19 +329,54 @@ impl<'a> Polls<'a> {
             .map(|j| j.to_non_ad_string())
     }
 
-    /// Fallback pair only when both JIDs have a counterpart, keeping it
-    /// homogeneous (LID or PN, never mixed) like WA Web's `decryptAddOn`.
-    fn build_fallback<'b>(
-        creator_alt: &'b Option<String>,
-        voter_alt: &'b Option<String>,
-    ) -> Option<poll::PollVoteAddressing<'b>> {
-        match (creator_alt, voter_alt) {
-            (Some(c), Some(v)) => Some(poll::PollVoteAddressing {
-                poll_creator_jid: c,
-                voter_jid: v,
-            }),
-            _ => None,
+    /// Creator and voter aliases must be varied independently. Swapping both
+    /// halves of a mixed PN/LID input misses both homogeneous pairs tried by
+    /// WA Web's decryptAddOn. Keep the original pair first for compatibility,
+    /// then try each distinct combination of aliases already known locally.
+    fn decrypt_with_known_aliases(
+        ciphertext: PollVoteCiphertext<'_>,
+        message_secret: &[u8],
+        poll_msg_id: &str,
+        primary: poll::PollVoteAddressing<'_>,
+        creator_alt: Option<&str>,
+        voter_alt: Option<&str>,
+    ) -> Result<Vec<Vec<u8>>, poll::PollVoteError> {
+        let creators = [
+            Some(primary.poll_creator_jid),
+            creator_alt.filter(|jid| *jid != primary.poll_creator_jid),
+        ];
+        let voters = [
+            Some(primary.voter_jid),
+            voter_alt.filter(|jid| *jid != primary.voter_jid),
+        ];
+        let mut last_error = match poll::decrypt_poll_vote_with_secret(
+            ciphertext,
+            message_secret,
+            poll_msg_id,
+            primary.poll_creator_jid,
+            primary.voter_jid,
+        ) {
+            Ok(hashes) => return Ok(hashes),
+            Err(error) => error,
+        };
+        for creator in creators.into_iter().flatten() {
+            for voter in voters.into_iter().flatten() {
+                if creator == primary.poll_creator_jid && voter == primary.voter_jid {
+                    continue;
+                }
+                match poll::decrypt_poll_vote_with_secret(
+                    ciphertext,
+                    message_secret,
+                    poll_msg_id,
+                    creator,
+                    voter,
+                ) {
+                    Ok(hashes) => return Ok(hashes),
+                    Err(error) => last_error = error,
+                }
+            }
         }
+        Err(last_error)
     }
 
     /// Decrypts each vote and tallies per-option results.
@@ -294,13 +412,12 @@ impl<'a> Polls<'a> {
             let voter = voter_jid.to_non_ad();
             let voter_str = voter.to_string();
             let voter_alt = self.swapped_user(&voter).await;
-            let fallback = Self::build_fallback(&creator_alt, &voter_alt);
             let canonical_voter = if voter.is_lid() {
                 voter_str.clone()
             } else {
                 voter_alt.clone().unwrap_or_else(|| voter_str.clone())
             };
-            match poll::decrypt_poll_vote_with_fallback(
+            match Self::decrypt_with_known_aliases(
                 *ciphertext,
                 message_secret,
                 poll_msg_id,
@@ -308,7 +425,8 @@ impl<'a> Polls<'a> {
                     poll_creator_jid: &creator_str,
                     voter_jid: &voter_str,
                 },
-                fallback,
+                creator_alt.as_deref(),
+                voter_alt.as_deref(),
             ) {
                 Ok(hashes) => {
                     let display_jid = if voter.is_lid() {
@@ -366,6 +484,51 @@ impl Client {
     }
 }
 
+/// Build the content shared by E2E creation and plaintext channel publication.
+/// The caller owns the transport-specific message secret.
+fn build_poll_message(
+    name: &str,
+    options: &[String],
+    selectable_count: u32,
+    correct_index: Option<usize>,
+) -> Result<wa::Message, PollError> {
+    let poll = build_poll_creation_message(name, options, selectable_count, correct_index)?;
+    Ok(wrap_poll_message(poll))
+}
+
+pub(crate) fn build_newsletter_poll_message(
+    name: &str,
+    options: &[String],
+    selectable_count: u32,
+) -> Result<wa::Message, PollError> {
+    if selectable_count > 1 {
+        return Err(PollError::InvalidPoll(
+            "channel polls require selectable_count 0 (multiple answers) or 1 (single answer)"
+                .into(),
+        ));
+    }
+    if name.trim().is_empty() || options.iter().any(|option| option.trim().is_empty()) {
+        return Err(PollError::InvalidPoll(
+            "channel poll questions and options cannot be blank".into(),
+        ));
+    }
+    // Reuse the E2E builder's definition checks without changing its count contract.
+    let mut poll = build_poll_creation_message(name, options, 1, None)?;
+    poll.selectable_options_count = Some(selectable_count);
+    Ok(wrap_poll_message(poll))
+}
+
+fn wrap_poll_message(poll: wa::message::PollCreationMessage) -> wa::Message {
+    // WA Web uses v3 for single-select text polls and v1 for multi-select.
+    let mut message = wa::Message::default();
+    if poll.selectable_options_count == Some(1) {
+        message.poll_creation_message_v3 = waproto::protobuf::MessageField::some(poll);
+    } else {
+        message.poll_creation_message = waproto::protobuf::MessageField::some(poll);
+    }
+    message
+}
+
 /// Validate inputs and build a `PollCreationMessage`. A `Some(correct_index)`
 /// produces a QUIZ; `None` produces a regular poll. Mirrors WA Web's
 /// `GeneratePollCreationMessageProto` + `validatePollCreationMessage`, which require
@@ -412,41 +575,46 @@ fn build_poll_creation_message(
                     options.len()
                 ))
             })?;
-            let answer = wa::message::poll_creation_message::Option {
-                option_name: Some(correct.clone()),
-                // optionHash is the lowercase hex of SHA-256(name), matching WA Web's
+            let answer = {
+                let mut proto_ = wa::message::poll_creation_message::Option::default();
+                proto_.option_name = Some(correct.clone()); // optionHash is the lowercase hex of SHA-256(name), matching WA Web's
                 // createOptionHashHexFromString (the proto field is a string, not bytes).
-                option_hash: Some(hex::encode(poll::compute_option_hash(correct))),
+
+                proto_.option_hash = Some(hex::encode(poll::compute_option_hash(correct)));
+                proto_
             };
             (
                 Some(wa::message::PollType::QUIZ),
-                buffa::MessageField::some(answer),
+                waproto::protobuf::MessageField::some(answer),
             )
         }
-        None => (None, buffa::MessageField::none()),
+        None => (None, waproto::protobuf::MessageField::none()),
     };
 
     let poll_options: Vec<wa::message::poll_creation_message::Option> = options
         .iter()
-        .map(|name| wa::message::poll_creation_message::Option {
-            option_name: Some(name.clone()),
-            option_hash: None,
+        .map(|name| {
+            let mut proto = wa::message::poll_creation_message::Option::default();
+            proto.option_name = Some(name.clone());
+            proto.option_hash = None;
+            proto
         })
         .collect();
 
-    Ok(wa::message::PollCreationMessage {
-        enc_key: None,
-        name: Some(name.to_string()),
-        options: poll_options,
-        selectable_options_count: Some(selectable_count),
-        context_info: buffa::MessageField::none(),
-        // WA Web's GeneratePollCreationMessageProto always sets pollContentType
+    Ok({
+        let mut proto = wa::message::PollCreationMessage::default();
+        proto.enc_key = None;
+        proto.name = Some(name.to_string());
+        proto.options = poll_options;
+        proto.selectable_options_count = Some(selectable_count);
+        proto.context_info = waproto::protobuf::MessageField::none(); // WA Web's GeneratePollCreationMessageProto always sets pollContentType
         // (TEXT=1 for a normal poll); omitting it drops a field the real client
         // always emits.
-        poll_content_type: Some(wa::message::PollContentType::TEXT),
-        poll_type,
-        correct_answer,
-        ..Default::default()
+
+        proto.poll_content_type = Some(wa::message::PollContentType::TEXT);
+        proto.poll_type = poll_type;
+        proto.correct_answer = correct_answer;
+        proto
     })
 }
 
@@ -584,7 +752,7 @@ mod tests {
         // Consumer feeds LID JIDs; primary (LID) fails, fallback swaps to PN.
         let out = client
             .polls()
-            .decrypt_vote(
+            .decrypt_vote_raw(
                 PollVoteCiphertext {
                     enc_payload: &enc,
                     enc_iv: &iv,
@@ -618,7 +786,7 @@ mod tests {
 
         let res = client
             .polls()
-            .decrypt_vote(
+            .decrypt_vote_raw(
                 PollVoteCiphertext {
                     enc_payload: &enc,
                     enc_iv: &iv,
@@ -630,6 +798,131 @@ mod tests {
             )
             .await;
         assert!(res.is_err(), "no mapping → no fallback → must not decrypt");
+    }
+
+    #[tokio::test]
+    async fn known_identity_pairs_decrypt_and_tally_across_namespaces() {
+        let client = create_test_client().await;
+        client
+            .add_lid_pn_mapping("10001", "1001", LearningSource::Usync)
+            .await
+            .unwrap();
+        client
+            .add_lid_pn_mapping("20002", "2002", LearningSource::Usync)
+            .await
+            .unwrap();
+        let creators = [Jid::pn("1001"), Jid::lid("10001")];
+        let voters = [Jid::pn("2002"), Jid::lid("20002")];
+        let secret = [0x62; 32];
+        let options = vec!["Yes".to_owned(), "No".to_owned()];
+        let hashes = vec![poll::compute_option_hash("Yes").to_vec()];
+
+        // The two identities migrate independently. Include mixed historical
+        // ciphertexts as well as WA Web's preferred homogeneous pairs.
+        for encrypted_creator in &creators {
+            for encrypted_voter in &voters {
+                let (enc, iv) = poll::encrypt_poll_vote_with_secret(
+                    &hashes,
+                    &secret,
+                    "P1-MATRIX",
+                    &encrypted_creator.to_string(),
+                    &encrypted_voter.to_string(),
+                )
+                .unwrap();
+                let ciphertext = PollVoteCiphertext {
+                    enc_payload: &enc,
+                    enc_iv: &iv,
+                };
+                for supplied_creator in &creators {
+                    for supplied_voter in &voters {
+                        let actual = client
+                            .polls()
+                            .decrypt_vote_raw(
+                                ciphertext,
+                                &secret,
+                                "P1-MATRIX",
+                                supplied_creator,
+                                supplied_voter,
+                            )
+                            .await;
+                        assert_eq!(
+                            actual.unwrap_or_else(|err| panic!(
+                                "encrypted {encrypted_creator}/{encrypted_voter}, supplied \
+                             {supplied_creator}/{supplied_voter}: {err}"
+                            )),
+                            hashes
+                        );
+                        let tally = client
+                            .polls()
+                            .aggregate_votes(
+                                &options,
+                                &[(supplied_voter, ciphertext)],
+                                &secret,
+                                "P1-MATRIX",
+                                supplied_creator,
+                            )
+                            .await
+                            .unwrap();
+                        assert_eq!(tally[0].voters, vec![supplied_voter.to_string()]);
+                        assert!(tally[1].voters.is_empty());
+                    }
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn vote_recovers_with_only_the_needed_identity_mapping() {
+        for map_creator in [true, false] {
+            let client = create_test_client().await;
+            let (lid, pn) = if map_creator {
+                ("10001", "1001")
+            } else {
+                ("20002", "2002")
+            };
+            client
+                .add_lid_pn_mapping(lid, pn, LearningSource::Usync)
+                .await
+                .unwrap();
+            let secret = [0x63; 32];
+            let hashes = vec![poll::compute_option_hash("Yes").to_vec()];
+            let (enc, iv) = poll::encrypt_poll_vote_with_secret(
+                &hashes,
+                &secret,
+                "P1-ONE-MAPPING",
+                "10001@lid",
+                "20002@lid",
+            )
+            .unwrap();
+            let creator = if map_creator {
+                Jid::pn("1001")
+            } else {
+                Jid::lid("10001")
+            };
+            let voter = if map_creator {
+                Jid::lid("20002")
+            } else {
+                Jid::pn("2002")
+            };
+            let ciphertext = PollVoteCiphertext {
+                enc_payload: &enc,
+                enc_iv: &iv,
+            };
+            let actual = client
+                .polls()
+                .decrypt_vote_raw(ciphertext, &secret, "P1-ONE-MAPPING", &creator, &voter)
+                .await
+                .expect("only the identity that needs converting must be mapped");
+            assert_eq!(actual, hashes);
+            assert!(
+                client
+                    .polls()
+                    .decrypt_vote_raw(ciphertext, &[0xFF; 32], "P1-ONE-MAPPING", &creator, &voter,)
+                    .await
+                    .is_err(),
+                "known aliases must not bypass authentication"
+            );
+        }
     }
 
     #[tokio::test]
@@ -743,6 +1036,24 @@ mod tests {
             ),
         ];
 
+        let first = client
+            .polls()
+            .aggregate_votes(
+                &options,
+                &votes[..1],
+                &secret,
+                stanza_id,
+                &Jid::lid(creator_lid),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            first[0].voters,
+            vec![voter_pn_jid.to_string()],
+            "first ballot must count before replacement"
+        );
+        assert!(first[1].voters.is_empty());
+
         let results = client
             .polls()
             .aggregate_votes(&options, &votes, &secret, stanza_id, &Jid::lid(creator_lid))
@@ -813,6 +1124,24 @@ mod tests {
                 },
             ),
         ];
+
+        let first = client
+            .polls()
+            .aggregate_votes(
+                &options,
+                &votes[..1],
+                &secret,
+                stanza_id,
+                &Jid::lid(creator_lid),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            first[0].voters,
+            vec![voter_pn_jid.to_string()],
+            "first ballot must count before removal"
+        );
+        assert!(first[1].voters.is_empty());
 
         let results = client
             .polls()

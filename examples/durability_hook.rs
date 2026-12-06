@@ -13,6 +13,10 @@
 //! `(info.source.chat, info.source.sender, info.id)`, since stanza ids are only
 //! unique within a chat/sender.
 //!
+//! This message-only hook leaves history receipt ordering unchanged. History
+//! capture is a separate opt-in through `with_history_sync_capture_hook`; see
+//! [`whatsapp_rust::HistorySyncCaptureHook`] for its contract.
+//!
 //!   cargo run --example durability_hook
 
 use std::collections::HashSet;
@@ -99,7 +103,7 @@ impl InboundDurabilityHook for InboxArchiver {
         &self,
         _client: Arc<Client>,
         batch: &[InboundMessage],
-    ) -> anyhow::Result<()> {
+    ) -> whatsapp_rust::HookResult<()> {
         // Live traffic arrives one message at a time; an offline drain hands
         // over a whole batch. Either way the commit below is a single append +
         // fsync, so the durability cost amortizes over the batch.
@@ -177,7 +181,7 @@ fn main() {
         .expect("failed to build tokio runtime");
 
     rt.block_on(async {
-        let store = match SqliteStore::new("whatsapp.db").await {
+        let store = match SqliteStore::open("whatsapp.db").await {
             Ok(store) => store,
             Err(e) => {
                 error!("failed to create SQLite backend: {e}");

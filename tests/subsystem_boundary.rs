@@ -1,22 +1,20 @@
 //! A cuttable subsystem stays cut.
 //!
-//! `agent_docs/subsystem_boundary.md` classifies a subsystem as cuttable when
-//! the core neither holds its state nor runs its code inline, and gives the core
-//! a budget of two mentions for it: the `mod` declaration that brings the files
-//! in, and the entry in the subsystem list that routes to them. The failure
-//! this guards is the cheap one: a third mention, added because a `Client` field
-//! or an inline branch was the shortest path, and nothing objected. That is how
-//! the subsystems the same document classifies as coupled got to 314 `cfg`
-//! sites.
+//! This test gives a cuttable subsystem two core mentions: its module
+//! declaration and its subsystem-list entry. A third mention would scatter
+//! subsystem state or branches through the core. The broader ownership rule
+//! is in `agent_docs/architecture.md`; this file owns the mention budgets.
 //!
 //! It scans text, so it sees a mention in a comment too. That is deliberate: a
 //! comment in the core explaining what the subsystem needs is the same coupling
 //! one commit early.
 //!
 //! What it does not reach: the subsystem calling into core internals that exist
-//! only for it (test 3 of the rule), and anything outside this crate's `src/`.
-//! `Event` variants and payload types stay in `wacore` unconditionally by test 4
-//! of the rule, so a green run here does not claim the disabled build carries
+//! only for it, and anything outside this crate's `src/`.
+//! Pure wacore protocol names may share vocabulary with an SDK subsystem.
+//! Qualified protocol variants and wire atoms are exempt; declarations, feature
+//! gates, subsystem paths and state names are not.
+//! `Event` variants and payload types stay in `wacore` unconditionally to preserve public construction and persisted interest bits, so a green run here does not claim the disabled build carries
 //! zero bytes of the subsystem, only zero code, state and branches of its own.
 
 use std::path::{Path, PathBuf};
@@ -26,6 +24,8 @@ struct Cuttable {
     name: &'static str,
     /// The directory that owns the subsystem. Never scanned.
     owns: &'static str,
+    protocol_variants: &'static [(&'static str, &'static str)],
+    protocol_literals: &'static [&'static str],
     /// Core files allowed to name it, with the number of lines that may.
     budget: &'static [(&'static str, usize)],
 }
@@ -52,6 +52,13 @@ fn is_declaration(line: &str, name: &str) -> bool {
 const CUTTABLE: &[Cuttable] = &[Cuttable {
     name: "passkey",
     owns: "src/passkey",
+    protocol_variants: &[
+        ("PairingChallengeKind", "PasskeyCreate"),
+        ("PairingChallengeCompletion", "PasskeyCreate"),
+        ("PairingChallenge", "PasskeyCreate"),
+        ("CompanionPairingMethod", "ShortcakeWithPasskeys"),
+    ],
+    protocol_literals: &["passkey-create", "shortcake-with-passkeys"],
     budget: &[
         // `pub mod passkey;` with its feature gate and its docs.rs attribute.
         ("src/lib.rs", 3),
@@ -60,12 +67,44 @@ const CUTTABLE: &[Cuttable] = &[Cuttable {
     ],
 }];
 
+fn identifier_separator(c: char) -> bool {
+    // Keep non-ASCII suffixes attached so they cannot disguise a state identifier.
+    c.is_ascii() && !c.is_ascii_alphanumeric() && c != '_'
+}
+
+fn names_subsystem(line: &str, subsystem: &Cuttable) -> bool {
+    if std::iter::once(subsystem.name)
+        .chain(subsystem.protocol_literals.iter().copied())
+        .any(|feature| names_feature(line, feature))
+    {
+        return true;
+    }
+    let line = subsystem
+        .protocol_literals
+        .iter()
+        .fold(line.to_owned(), |line, atom| {
+            line.replace(&format!("\"{atom}\""), "\"\"")
+        });
+    let mut offset = 0;
+    line.split(identifier_separator).any(|word| {
+        let prefix = &line[..offset];
+        offset += word.len() + 1;
+        let owner = prefix
+            .trim_end()
+            .strip_suffix("::")
+            .map(str::trim_end)
+            .and_then(|path| path.rsplit(identifier_separator).next());
+        let protocol_variant =
+            owner.is_some_and(|owner| subsystem.protocol_variants.contains(&(owner, word)));
+        !protocol_variant && word.to_lowercase().contains(subsystem.name)
+    })
+}
+
 /// A subsystem the cut rule calls *coupled but disciplined*: it cannot leave the
 /// core, so it keeps gates there, and the only thing worth guarding is that the
-/// count does not creep back up. Weaker than [`Cuttable`] on purpose, and the
-/// batch that wrote `agent_docs/subsystem_boundary.md` needed it: it took VoIP
-/// from 29 gates outside its own files to 5, and nothing but this stops the
-/// next change from spending that back one field at a time.
+/// count does not creep back up. Weaker than [`Cuttable`] on purpose: coupled
+/// subsystems keep their required entry points but cannot add scattered gates
+/// without updating this explicit budget.
 struct Disciplined {
     /// The feature whose gates are counted.
     feature: &'static str,
@@ -175,8 +214,8 @@ fn a_disciplined_subsystem_does_not_creep_back_into_the_core() {
             "`{}` now has {} gates outside the files it owns, budget is {}:\n{}\n\n\
              Raising the budget is a decision, not a formality: the point of the \
              number is that a subsystem that cannot be cut still does not spread. \
-             If the new gate belongs, say why in agent_docs/subsystem_boundary.md \
-             and move the budget with it.",
+             If the new gate belongs, explain the new gate beside DISCIPLINED in this test \
+             and update its budget with that rationale.",
             subsystem.feature,
             gates.len(),
             subsystem.budget,
@@ -216,7 +255,7 @@ fn the_core_does_not_name_a_cuttable_subsystem() {
             let named: Vec<(usize, &str)> = source
                 .lines()
                 .enumerate()
-                .filter(|(_, line)| line.to_lowercase().contains(subsystem.name))
+                .filter(|(_, line)| names_subsystem(line, subsystem))
                 .map(|(index, line)| (index + 1, line))
                 .collect();
             let hits: Vec<usize> = named.iter().map(|(number, _)| *number).collect();
@@ -330,5 +369,38 @@ mod shape {
                 "{line:?} is coupling, not a declaration"
             );
         }
+    }
+}
+
+#[test]
+fn protocol_vocabulary_does_not_exempt_subsystem_coupling() {
+    let subsystem = &CUTTABLE[0];
+    for line in [
+        "PairingChallengeKind::PasskeyCreate",
+        "CompanionPairingMethod::ShortcakeWithPasskeys",
+        "NodeBuilder::new(\"passkey-create\")",
+        "NodeBuilder::new(\"shortcake-with-passkeys\")",
+    ] {
+        assert!(!names_subsystem(line, subsystem), "{line}");
+    }
+    for line in [
+        "#[cfg(feature = \"passkey\")]",
+        "#[cfg(feature = \"passkey-create\")]",
+        "#[cfg(feature = \"shortcake-with-passkeys\")]",
+        "pub use crate::passkey::Passkey;",
+        "let state = self.subsystem::<crate::passkey::PasskeyCreate>();",
+        "passkey_state: Mutex<State>",
+        "struct PasskeyCreate;",
+        "enum ShortcakeWithPasskeys { State }",
+        "field: PasskeyCreate,",
+        "Other::PasskeyCreate",
+        "MyPairingChallengeKind::PasskeyCreate",
+        "struct PasskeyCreateCache;",
+        "struct PasskeyCreate缓存;",
+        "struct PasskeyCreate\u{301}Cache;",
+        "// passkey needs the event bus here",
+        "NodeBuilder::new(\"passkey-create\"); // passkey needs state",
+    ] {
+        assert!(names_subsystem(line, subsystem), "{line}");
     }
 }

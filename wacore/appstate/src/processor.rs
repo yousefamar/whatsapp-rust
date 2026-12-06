@@ -4,10 +4,12 @@
 //! All functions are synchronous and take callbacks for key lookup, making them
 //! suitable for use in both async and sync contexts.
 
-use crate::AppStateError;
-use crate::decode::{Mutation, decode_record};
-use crate::hash::{HashState, generate_patch_mac, value_mac_tail};
+use subtle::ConstantTimeEq;
+
+use crate::decode::{BatchRecordDecoder, Mutation, decode_record};
+use crate::hash::{FoldReport, HashState, generate_patch_mac, value_mac_tail};
 use crate::keys::ExpandedAppStateKeys;
+use crate::{AppStateError, WAPATCH_INTEGRITY};
 use log::{Level, debug, log_enabled, trace, warn};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -63,6 +65,7 @@ impl<'a> MutationSummary<'a> {
             operation: match m.operation {
                 wa::syncd_mutation::SyncdOperation::SET => "SET",
                 wa::syncd_mutation::SyncdOperation::REMOVE => "REMOVE",
+                _ => "UNKNOWN",
             },
             command: CommandSummary::of(m.index.first().map(String::as_str).unwrap_or("")),
         }
@@ -148,8 +151,8 @@ fn mutation_summary(mutations: &[Mutation]) -> String {
     // hundreds/thousands of mutations and this whole pass exists only
     // for observability, so the aggregation must not dominate the
     // decode it describes. The value is `(count, first_position)`: the
-    // sort below orders most frequent first with first appearance as
-    // the deterministic tiebreak (the old stable-sort order).
+    // selection below orders most frequent first with first appearance as
+    // the deterministic tiebreak.
     let mut counts: HashMap<MutationSummary<'_>, (usize, usize)> =
         HashMap::with_capacity(mutations.len().min(64));
     for (position, m) in mutations.iter().enumerate() {
@@ -157,15 +160,40 @@ fn mutation_summary(mutations: &[Mutation]) -> String {
         let entry = counts.entry(summary).or_insert((0, position));
         entry.0 += 1;
     }
-    // Most frequent first: the dominant command of a snapshot reads before
-    // the tail, and the cap below drops the least interesting entries.
-    // `k log k` over distinct commands only, not over mutations.
-    let mut counts: Vec<_> = counts.into_iter().collect();
-    counts.sort_by(|a, b| b.1.0.cmp(&a.1.0).then_with(|| a.1.1.cmp(&b.1.1)));
+    // Only the best twelve entries are rendered. Keep that bounded prefix
+    // ordered instead of sorting every distinct command. First positions are
+    // unique, so the ordering stays independent of HashMap iteration order.
+    let mut selected = [(
+        MutationSummary {
+            operation: "",
+            command: CommandSummary::Empty,
+        },
+        (0, 0),
+    ); MUTATION_SUMMARY_ENTRY_CAP];
+    let mut selected_len = 0;
+    let mut hidden = 0;
+    for (summary, (count, first)) in counts {
+        let position = selected[..selected_len]
+            .iter()
+            .position(|(_, (other_count, other_first))| {
+                count > *other_count || (count == *other_count && first < *other_first)
+            })
+            .unwrap_or(selected_len);
+        if position < MUTATION_SUMMARY_ENTRY_CAP {
+            if selected_len == MUTATION_SUMMARY_ENTRY_CAP {
+                hidden += selected[MUTATION_SUMMARY_ENTRY_CAP - 1].1.0;
+            } else {
+                selected_len += 1;
+            }
+            selected.copy_within(position..selected_len - 1, position + 1);
+            selected[position] = (summary, (count, first));
+        } else {
+            hidden += count;
+        }
+    }
 
     let mut out = String::new();
-    let shown = counts.len().min(MUTATION_SUMMARY_ENTRY_CAP);
-    for (i, (summary, (count, _))) in counts[..shown].iter().enumerate() {
+    for (i, (summary, (count, _))) in selected[..selected_len].iter().enumerate() {
         if i > 0 {
             out.push_str(", ");
         }
@@ -174,7 +202,6 @@ fn mutation_summary(mutations: &[Mutation]) -> String {
             let _ = write!(out, "×{count}");
         }
     }
-    let hidden: usize = counts[shown..].iter().map(|(_, (c, _))| c).sum();
     if hidden > 0 {
         if !out.is_empty() {
             out.push_str(", ");
@@ -188,13 +215,17 @@ fn mutation_summary(mutations: &[Mutation]) -> String {
 /// to SET (proto2 enum default); an unknown wire value is a typed error so
 /// standalone callers stay safe even without process_patch's up-front guard.
 fn known_op(
-    op: Option<buffa::EnumValue<wa::syncd_mutation::SyncdOperation>>,
+    op: Option<waproto::protobuf::EnumValue<wa::syncd_mutation::SyncdOperation>>,
 ) -> Result<wa::syncd_mutation::SyncdOperation, AppStateError> {
     match op {
         None => Ok(wa::syncd_mutation::SyncdOperation::SET),
-        Some(v) => v
-            .as_known()
-            .ok_or(AppStateError::UnsupportedSyncdOperation(v.to_i32())),
+        Some(v) => match v.as_known() {
+            Some(
+                op @ (wa::syncd_mutation::SyncdOperation::SET
+                | wa::syncd_mutation::SyncdOperation::REMOVE),
+            ) => Ok(op),
+            _ => Err(AppStateError::UnsupportedSyncdOperation(v.to_i32())),
+        },
     }
 }
 
@@ -255,8 +286,8 @@ where
     let version = snapshot.version.version.unwrap_or(0);
     initial_state.version = version;
 
-    // Update hash state directly from records (no cloning needed)
-    let fold = initial_state.update_hash_from_records(&snapshot.records);
+    let winners = last_record_per_index(&snapshot.records);
+    let fold = fold_snapshot_winners(initial_state, &snapshot.records, &winners);
 
     // A record with no value blob is one nobody can agree about: WA Web reads
     // `.byteLength` off the absent buffer and the whole fold throws. Refused
@@ -307,7 +338,7 @@ where
         };
         let keys = get_keys(key_id)?;
         let computed = initial_state.generate_snapshot_mac(collection_name, &keys.snapshot_mac);
-        if computed != *mac_expected {
+        if !bool::from(computed.as_slice().ct_eq(mac_expected)) {
             // Two things can produce this, and they need opposite fixes: the key
             // we derived is wrong, or the ltHash we folded is. They are
             // indistinguishable from the MACs alone, and the MAC is checked
@@ -404,15 +435,15 @@ where
     // default, so the consumer can apply them in either order and end up with a
     // contact, mute or label that the snapshot we just authenticated does not
     // describe.
-    let winners = last_record_per_index(&snapshot.records);
     let mut mutations = Vec::with_capacity(winners.len());
     let mut mutation_macs = Vec::with_capacity(winners.len());
+    let mut decoder = BatchRecordDecoder::default();
 
     for rec in winners {
         let key_id = rec.key_id.id.as_ref().ok_or(AppStateError::MissingKeyId)?;
         let keys = get_keys(key_id)?;
 
-        let (mutation, macs) = decode_record(
+        let (mutation, macs) = decoder.decode(
             wa::syncd_mutation::SyncdOperation::SET,
             rec,
             &keys,
@@ -507,6 +538,24 @@ where
         known_op(m.operation)?;
     }
 
+    // Reject missing authentication material before changing the caller's state.
+    if validate_macs {
+        patch
+            .key_id
+            .id
+            .as_ref()
+            .filter(|id| !id.is_empty())
+            .ok_or(AppStateError::MissingKeyId)?;
+        patch
+            .patch_mac
+            .as_ref()
+            .ok_or(AppStateError::PatchMACMismatch)?;
+        patch
+            .snapshot_mac
+            .as_ref()
+            .ok_or(AppStateError::PatchSnapshotMACMismatch)?;
+    }
+
     state.version = patch_version;
 
     // index_mac -> most-recent in-patch value MAC tail, filled as we iterate. Replaces a
@@ -526,7 +575,7 @@ where
         let prev = if !is_remove && let Some(value_mac) = in_patch.get(index_mac) {
             Some(value_mac.to_vec())
         } else {
-            get_prev_value_mac(index_mac).map_err(|e| anyhow::anyhow!(e))?
+            get_prev_value_mac(index_mac)?
         };
         // The operand `update_hash` just added for this SET, by the same rule it
         // used -- so the next SET on this index subtracts what the first one
@@ -608,6 +657,7 @@ where
     let mut mutations = Vec::with_capacity(patch.mutations.len());
     let mut added_macs = Vec::with_capacity(sets);
     let mut removed_index_macs = Vec::with_capacity(patch.mutations.len() - sets);
+    let mut decoder = BatchRecordDecoder::default();
 
     for m in &patch.mutations {
         if m.record.is_set() {
@@ -621,7 +671,7 @@ where
                 .ok_or(AppStateError::MissingKeyId)?;
             let keys = get_keys(key_id)?;
 
-            let (mutation, macs) = decode_record(op, &m.record, &keys, key_id, validate_macs)?;
+            let (mutation, macs) = decoder.decode(op, &m.record, &keys, key_id, validate_macs)?;
 
             match op {
                 wa::syncd_mutation::SyncdOperation::SET => {
@@ -633,6 +683,7 @@ where
                 wa::syncd_mutation::SyncdOperation::REMOVE => {
                     removed_index_macs.push(macs.index_mac);
                 }
+                _ => return Err(AppStateError::UnsupportedSyncdOperation(op as i32)),
             }
 
             mutations.push(mutation);
@@ -688,6 +739,7 @@ fn detect_duplicate_index_in_patch(mutations: &[wa::SyncdMutation]) -> Result<()
         let seen = match op {
             wa::syncd_mutation::SyncdOperation::SET => &mut seen_set,
             wa::syncd_mutation::SyncdOperation::REMOVE => &mut seen_remove,
+            _ => return Err(AppStateError::UnsupportedSyncdOperation(op as i32)),
         };
         if seen.contains(&index_mac) {
             return Err(AppStateError::DuplicateIndexInPatch);
@@ -751,7 +803,7 @@ pub fn validate_patch_macs(
     state: &HashState,
     keys: &ExpandedAppStateKeys,
     collection_name: &str,
-    had_no_prior_state: bool,
+    _had_no_prior_state: bool,
     has_missing_remove: bool,
 ) -> Result<PatchMacVerdict, AppStateError> {
     match patch.patch_mac.as_ref() {
@@ -759,7 +811,7 @@ pub fn validate_patch_macs(
             let version = patch.version.version.unwrap_or(0);
             let computed_patch =
                 generate_patch_mac(patch, collection_name, &keys.patch_mac, version);
-            if computed_patch != *patch_mac {
+            if !bool::from(computed_patch.as_slice().ct_eq(patch_mac)) {
                 debug!(
                     target: "AppState",
                     "Patch {} v{} patchMAC MISMATCH, hasMissingRemove={}",
@@ -770,12 +822,11 @@ pub fn validate_patch_macs(
                 return Err(AppStateError::PatchMACMismatch);
             }
         }
-        // WA Web treats a missing patchMac as a failed comparison (fatal). A genesis
-        // patch that omits it is exactly the curated-baseline case, so reject rather
-        // than accept an unauthenticated record set. Non-genesis patches keep the
-        // prior lenient behavior (patchMac only enforced when present).
-        None if had_no_prior_state => return Err(AppStateError::PatchMACMismatch),
-        None => {}
+        None => return Err(AppStateError::PatchMACMismatch),
+    }
+
+    if patch.snapshot_mac.is_none() {
+        return Err(AppStateError::PatchSnapshotMACMismatch);
     }
 
     // Already known to be diverged: WA Web short-circuits before recomputing.
@@ -795,7 +846,7 @@ pub fn validate_patch_macs(
             hex::encode(&computed_snap),
             hex::encode(snap_mac)
         );
-        if computed_snap != *snap_mac {
+        if !bool::from(computed_snap.as_slice().ct_eq(snap_mac)) {
             debug!(
                 target: "AppState",
                 "Patch {} v{} snapshotMAC MISMATCH! ltHash=...{}, hasMissingRemove={}",
@@ -808,9 +859,8 @@ pub fn validate_patch_macs(
                 snapshot_mac_diverged: true,
             });
         }
-    } else if had_no_prior_state {
-        // A genesis patch that supplies patchMac but strips snapshotMac has no
-        // aggregate to anchor at all; that is omission, not divergence.
+    } else {
+        // Omission is not aggregate divergence; no patch may skip authentication.
         return Err(AppStateError::PatchSnapshotMACMismatch);
     }
 
@@ -834,6 +884,29 @@ pub fn validate_patch_macs(
 /// and this decides what we then decrypt, so a disagreement means accepting a
 /// snapshot on one set of records and storing another.
 fn last_record_per_index(records: &[wa::SyncdRecord]) -> Vec<&wa::SyncdRecord> {
+    if records.len() > crate::hash::MAC_DEDUP_SCAN_LIMIT {
+        let mut positions = Vec::with_capacity(records.len());
+        positions.extend(
+            records
+                .iter()
+                .enumerate()
+                .filter_map(|(position, record)| record.value.blob.is_some().then_some(position)),
+        );
+        // Within an index, put the last record first for deduplication.
+        positions.sort_unstable_by(|&a, &b| {
+            snapshot_index_mac(&records[a])
+                .cmp(snapshot_index_mac(&records[b]))
+                .then_with(|| b.cmp(&a))
+        });
+        positions
+            .dedup_by(|a, b| snapshot_index_mac(&records[*a]) == snapshot_index_mac(&records[*b]));
+        positions.sort_unstable();
+        return positions
+            .into_iter()
+            .map(|position| &records[position])
+            .collect();
+    }
+
     let mut winners: Vec<&wa::SyncdRecord> = Vec::with_capacity(records.len());
     let mut seen: Vec<&[u8]> = Vec::new();
     // Backwards, so the first hit for an index is its last record.
@@ -846,11 +919,7 @@ fn last_record_per_index(records: &[wa::SyncdRecord]) -> Vec<&wa::SyncdRecord> {
         if rec.value.blob.is_none() {
             continue;
         }
-        let index_mac = rec
-            .index
-            .as_option()
-            .and_then(|idx| idx.blob.as_deref())
-            .unwrap_or_default();
+        let index_mac = snapshot_index_mac(rec);
         if !seen.contains(&index_mac) {
             seen.push(index_mac);
             winners.push(rec);
@@ -858,6 +927,39 @@ fn last_record_per_index(records: &[wa::SyncdRecord]) -> Vec<&wa::SyncdRecord> {
     }
     winners.reverse();
     winners
+}
+
+fn snapshot_index_mac(record: &wa::SyncdRecord) -> &[u8] {
+    record
+        .index
+        .as_option()
+        .and_then(|idx| idx.blob.as_deref())
+        .unwrap_or_default()
+}
+
+fn fold_snapshot_winners(
+    state: &mut HashState,
+    records: &[wa::SyncdRecord],
+    winners: &[&wa::SyncdRecord],
+) -> FoldReport {
+    let mut valueless = 0;
+    let mut unkeyed = 0;
+    for record in records {
+        if record.value.blob.is_none() {
+            valueless += 1;
+        } else if snapshot_index_mac(record).is_empty() {
+            unkeyed += 1;
+        }
+    }
+    let operands = winners
+        .iter()
+        .filter_map(|record| record.value.blob.as_deref().map(value_mac_tail));
+    let folded = WAPATCH_INTEGRITY.add_from_iter(&mut state.hash, operands);
+    FoldReport {
+        folded,
+        unkeyed,
+        valueless,
+    }
 }
 
 /// Validate a snapshot MAC.
@@ -875,7 +977,7 @@ pub fn validate_snapshot_mac(
         return Err(AppStateError::SnapshotMACMissing);
     };
     let computed = state.generate_snapshot_mac(collection_name, &keys.snapshot_mac);
-    if computed != *mac_expected {
+    if !bool::from(computed.as_slice().ct_eq(mac_expected)) {
         return Err(AppStateError::SnapshotMACMismatch);
     }
     Ok(())
@@ -888,8 +990,8 @@ mod tests {
     use crate::hash::{generate_content_mac, generate_index_mac};
     use crate::keys::expand_app_state_keys;
     use crate::lthash::WAPATCH_INTEGRITY;
-    use buffa::Message;
     use wacore_libsignal::crypto::aes_256_cbc_encrypt_into;
+    use waproto::protobuf::Message;
 
     /// Sign a genesis (v1) patch's aggregate MACs the way a legitimate server does,
     /// so it passes the validation `validate_patch_macs` now enforces for genesis.
@@ -922,13 +1024,15 @@ mod tests {
     ) -> wa::SyncdRecord {
         // The `index_mac` arg is the index identity bytes; the stored index blob is
         // their HMAC, so the record stays valid under unconditional index-MAC checks.
-        let action_data = wa::SyncActionData {
-            index: Some(index_mac.to_vec()),
-            value: buffa::MessageField::some(wa::SyncActionValue {
-                timestamp: Some(timestamp),
-                ..Default::default()
-            }),
-            ..Default::default()
+        let action_data = {
+            let mut proto = wa::SyncActionData::default();
+            proto.index = Some(index_mac.to_vec());
+            proto.value = waproto::protobuf::MessageField::some({
+                let mut proto = wa::SyncActionValue::default();
+                proto.timestamp = Some(timestamp);
+                proto
+            });
+            proto
         };
         let plaintext = action_data.encode_to_vec();
 
@@ -943,16 +1047,24 @@ mod tests {
         let mut value_blob = value_with_iv;
         value_blob.extend_from_slice(&value_mac);
 
-        wa::SyncdRecord {
-            index: buffa::MessageField::some(wa::SyncdIndex {
-                blob: Some(generate_index_mac(index_mac, &keys.index)),
-            }),
-            value: buffa::MessageField::some(wa::SyncdValue {
-                blob: Some(value_blob),
-            }),
-            key_id: buffa::MessageField::some(wa::KeyId {
-                id: Some(key_id.to_vec()),
-            }),
+        {
+            let mut proto = wa::SyncdRecord::default();
+            proto.index = waproto::protobuf::MessageField::some({
+                let mut proto = wa::SyncdIndex::default();
+                proto.blob = Some(generate_index_mac(index_mac, &keys.index));
+                proto
+            });
+            proto.value = waproto::protobuf::MessageField::some({
+                let mut proto = wa::SyncdValue::default();
+                proto.blob = Some(value_blob);
+                proto
+            });
+            proto.key_id = waproto::protobuf::MessageField::some({
+                let mut proto = wa::KeyId::default();
+                proto.id = Some(key_id.to_vec());
+                proto
+            });
+            proto
         }
     }
 
@@ -964,18 +1076,25 @@ mod tests {
         fn record(index: Option<&[u8]>, value_mac: u8) -> wa::SyncdRecord {
             let mut blob = vec![0u8; 16];
             blob.extend_from_slice(&[value_mac; 32]);
-            wa::SyncdRecord {
-                index: buffa::MessageField::some(wa::SyncdIndex {
-                    blob: index.map(<[u8]>::to_vec),
-                }),
-                value: buffa::MessageField::some(wa::SyncdValue { blob: Some(blob) }),
-                ..Default::default()
+            {
+                let mut proto = wa::SyncdRecord::default();
+                proto.index = waproto::protobuf::MessageField::some({
+                    let mut proto = wa::SyncdIndex::default();
+                    proto.blob = index.map(<[u8]>::to_vec);
+                    proto
+                });
+                proto.value = waproto::protobuf::MessageField::some({
+                    let mut proto = wa::SyncdValue::default();
+                    proto.blob = Some(blob);
+                    proto
+                });
+                proto
             }
         }
 
         // One ordinary index carrying a run of two, and three records with no
         // index at all: five records describing two things.
-        let records = vec![
+        let records = [
             record(Some(&[0x01; 32]), 0x11),
             record(None, 0x22),
             record(Some(&[0x01; 32]), 0x33),
@@ -983,30 +1102,29 @@ mod tests {
             record(None, 0x55),
         ];
 
-        let mut state = HashState::default();
-        let fold = state.update_hash_from_records(&records);
-        let winners = last_record_per_index(&records);
-
-        assert_eq!(fold.folded, 2, "one index and one empty key");
-        assert_eq!(
-            winners.len(),
-            fold.folded,
-            "the decode walks the records the fold folded, or the MAC we accepted \
-             was computed over a different snapshot than the one we store"
-        );
-        assert_eq!(
-            fold.unkeyed, 3,
-            "and it still says how many arrived unkeyed"
-        );
-
-        // Last wins in both, and on the same records.
-        let last_of = |mac: u8| {
-            winners
+        for copies in [1, 20] {
+            let records: Vec<_> = records
                 .iter()
-                .any(|rec| rec.value.blob.as_ref().is_some_and(|b| b[16] == mac))
-        };
-        assert!(last_of(0x33), "the run's last record, not its first");
-        assert!(last_of(0x55), "the last unkeyed record, not the first");
+                .cloned()
+                .cycle()
+                .take(records.len() * copies)
+                .collect();
+            let mut state = HashState::default();
+            let fold = state.update_hash_from_records(&records);
+            let winners = last_record_per_index(&records);
+            let mut reused = HashState::default();
+            assert_eq!(fold_snapshot_winners(&mut reused, &records, &winners), fold);
+            assert_eq!(reused.hash, state.hash);
+
+            assert_eq!(fold.folded, 2);
+            assert_eq!(winners.len(), fold.folded);
+            assert_eq!(fold.unkeyed, 3 * copies);
+            let winner_macs: Vec<_> = winners
+                .iter()
+                .map(|record| record.value.blob.as_ref().unwrap()[16])
+                .collect();
+            assert_eq!(winner_macs, [0x33, 0x55]);
+        }
     }
 
     /// The regression the invariant above did not catch on its own: a record
@@ -1019,21 +1137,35 @@ mod tests {
         let mut blob = vec![0u8; 16];
         blob.extend_from_slice(&[0x11; 32]);
         let records = vec![
-            wa::SyncdRecord {
-                index: buffa::MessageField::some(wa::SyncdIndex {
-                    blob: Some(vec![0x01; 32]),
-                }),
-                value: buffa::MessageField::some(wa::SyncdValue { blob: Some(blob) }),
-                ..Default::default()
+            {
+                let mut proto = wa::SyncdRecord::default();
+                proto.index = waproto::protobuf::MessageField::some({
+                    let mut proto = wa::SyncdIndex::default();
+                    proto.blob = Some(vec![0x01; 32]);
+                    proto
+                });
+                proto.value = waproto::protobuf::MessageField::some({
+                    let mut proto = wa::SyncdValue::default();
+                    proto.blob = Some(blob);
+                    proto
+                });
+                proto
             },
             // Same index, no value: later in the run, and so the winner under a
             // dedup that only looks at indices.
-            wa::SyncdRecord {
-                index: buffa::MessageField::some(wa::SyncdIndex {
-                    blob: Some(vec![0x01; 32]),
-                }),
-                value: buffa::MessageField::some(wa::SyncdValue { blob: None }),
-                ..Default::default()
+            {
+                let mut proto = wa::SyncdRecord::default();
+                proto.index = waproto::protobuf::MessageField::some({
+                    let mut proto = wa::SyncdIndex::default();
+                    proto.blob = Some(vec![0x01; 32]);
+                    proto
+                });
+                proto.value = waproto::protobuf::MessageField::some({
+                    let mut proto = wa::SyncdValue::default();
+                    proto.blob = None;
+                    proto
+                });
+                proto
             },
         ];
 
@@ -1058,25 +1190,44 @@ mod tests {
     fn a_snapshot_with_a_valueless_record_is_refused() {
         let mut blob = vec![0u8; 16];
         blob.extend_from_slice(&[0x11; 32]);
-        let snapshot = wa::SyncdSnapshot {
-            version: buffa::MessageField::some(wa::SyncdVersion { version: Some(7) }),
-            records: vec![
-                wa::SyncdRecord {
-                    index: buffa::MessageField::some(wa::SyncdIndex {
-                        blob: Some(vec![0x01; 32]),
-                    }),
-                    value: buffa::MessageField::some(wa::SyncdValue { blob: Some(blob) }),
-                    ..Default::default()
+        let snapshot = {
+            let mut proto = wa::SyncdSnapshot::default();
+            proto.version = waproto::protobuf::MessageField::some({
+                let mut proto = wa::SyncdVersion::default();
+                proto.version = Some(7);
+                proto
+            });
+            proto.records = vec![
+                {
+                    let mut proto = wa::SyncdRecord::default();
+                    proto.index = waproto::protobuf::MessageField::some({
+                        let mut proto = wa::SyncdIndex::default();
+                        proto.blob = Some(vec![0x01; 32]);
+                        proto
+                    });
+                    proto.value = waproto::protobuf::MessageField::some({
+                        let mut proto = wa::SyncdValue::default();
+                        proto.blob = Some(blob);
+                        proto
+                    });
+                    proto
                 },
-                wa::SyncdRecord {
-                    index: buffa::MessageField::some(wa::SyncdIndex {
-                        blob: Some(vec![0x02; 32]),
-                    }),
-                    value: buffa::MessageField::some(wa::SyncdValue { blob: None }),
-                    ..Default::default()
+                {
+                    let mut proto = wa::SyncdRecord::default();
+                    proto.index = waproto::protobuf::MessageField::some({
+                        let mut proto = wa::SyncdIndex::default();
+                        proto.blob = Some(vec![0x02; 32]);
+                        proto
+                    });
+                    proto.value = waproto::protobuf::MessageField::some({
+                        let mut proto = wa::SyncdValue::default();
+                        proto.blob = None;
+                        proto
+                    });
+                    proto
                 },
-            ],
-            ..Default::default()
+            ];
+            proto
         };
 
         let mut state = HashState::default();
@@ -1107,13 +1258,20 @@ mod tests {
             1234567890,
         );
 
-        let snapshot = wa::SyncdSnapshot {
-            version: buffa::MessageField::some(wa::SyncdVersion { version: Some(1) }),
-            records: vec![record],
-            key_id: buffa::MessageField::some(wa::KeyId {
-                id: Some(key_id.clone()),
-            }),
-            ..Default::default()
+        let snapshot = {
+            let mut proto = wa::SyncdSnapshot::default();
+            proto.version = waproto::protobuf::MessageField::some({
+                let mut proto = wa::SyncdVersion::default();
+                proto.version = Some(1);
+                proto
+            });
+            proto.records = vec![record];
+            proto.key_id = waproto::protobuf::MessageField::some({
+                let mut proto = wa::KeyId::default();
+                proto.id = Some(key_id.clone());
+                proto
+            });
+            proto
         };
 
         let get_keys = |_: &[u8]| Ok(Arc::new(keys.clone()));
@@ -1157,13 +1315,20 @@ mod tests {
             1234567890,
         );
         // Snapshot WITHOUT a `mac` field — must fail validation, not be accepted.
-        let snapshot = wa::SyncdSnapshot {
-            version: buffa::MessageField::some(wa::SyncdVersion { version: Some(1) }),
-            records: vec![record],
-            key_id: buffa::MessageField::some(wa::KeyId {
-                id: Some(key_id.clone()),
-            }),
-            ..Default::default()
+        let snapshot = {
+            let mut proto = wa::SyncdSnapshot::default();
+            proto.version = waproto::protobuf::MessageField::some({
+                let mut proto = wa::SyncdVersion::default();
+                proto.version = Some(1);
+                proto
+            });
+            proto.records = vec![record];
+            proto.key_id = waproto::protobuf::MessageField::some({
+                let mut proto = wa::KeyId::default();
+                proto.id = Some(key_id.clone());
+                proto
+            });
+            proto
         };
         let get_keys = |_: &[u8]| Ok(Arc::new(keys.clone()));
         let mut state = HashState::default();
@@ -1188,11 +1353,17 @@ mod tests {
             1234567890,
         );
         // mac present but top-level key_id absent — the other branch of the gate.
-        let snapshot = wa::SyncdSnapshot {
-            version: buffa::MessageField::some(wa::SyncdVersion { version: Some(1) }),
-            records: vec![record],
-            mac: Some(vec![9u8; 32]),
-            key_id: buffa::MessageField::none(),
+        let snapshot = {
+            let mut proto = wa::SyncdSnapshot::default();
+            proto.version = waproto::protobuf::MessageField::some({
+                let mut proto = wa::SyncdVersion::default();
+                proto.version = Some(1);
+                proto
+            });
+            proto.records = vec![record];
+            proto.mac = Some(vec![9u8; 32]);
+            proto.key_id = waproto::protobuf::MessageField::none();
+            proto
         };
         let get_keys = |_: &[u8]| Ok(Arc::new(keys.clone()));
         let mut state = HashState::default();
@@ -1230,13 +1401,20 @@ mod tests {
             &key_id,
             1_700_000_000,
         );
-        let snapshot = wa::SyncdSnapshot {
-            version: buffa::MessageField::some(wa::SyncdVersion { version: Some(3) }),
-            records: vec![record],
-            key_id: buffa::MessageField::some(wa::KeyId {
-                id: Some(key_id.clone()),
-            }),
-            ..Default::default()
+        let snapshot = {
+            let mut proto = wa::SyncdSnapshot::default();
+            proto.version = waproto::protobuf::MessageField::some({
+                let mut proto = wa::SyncdVersion::default();
+                proto.version = Some(3);
+                proto
+            });
+            proto.records = vec![record];
+            proto.key_id = waproto::protobuf::MessageField::some({
+                let mut proto = wa::KeyId::default();
+                proto.id = Some(key_id.clone());
+                proto
+            });
+            proto
         };
 
         // Leg 1 — key-share NOT yet processed: the decode fails with KeyNotFound,
@@ -1290,16 +1468,25 @@ mod tests {
             1234567890,
         );
 
-        let patch = wa::SyncdPatch {
-            version: buffa::MessageField::some(wa::SyncdVersion { version: Some(2) }),
-            mutations: vec![wa::SyncdMutation {
-                operation: Some(wa::syncd_mutation::SyncdOperation::SET.into()),
-                record: buffa::MessageField::some(record),
-            }],
-            key_id: buffa::MessageField::some(wa::KeyId {
-                id: Some(key_id.clone()),
-            }),
-            ..Default::default()
+        let patch = {
+            let mut proto = wa::SyncdPatch::default();
+            proto.version = waproto::protobuf::MessageField::some({
+                let mut proto = wa::SyncdVersion::default();
+                proto.version = Some(2);
+                proto
+            });
+            proto.mutations = vec![{
+                let mut proto = wa::SyncdMutation::default();
+                proto.operation = Some(wa::syncd_mutation::SyncdOperation::SET.into());
+                proto.record = waproto::protobuf::MessageField::some(record);
+                proto
+            }];
+            proto.key_id = waproto::protobuf::MessageField::some({
+                let mut proto = wa::KeyId::default();
+                proto.id = Some(key_id.clone());
+                proto
+            });
+            proto
         };
 
         let get_keys = |_: &[u8]| Ok(Arc::new(keys.clone()));
@@ -1343,16 +1530,25 @@ mod tests {
             1234567890,
         );
 
-        let patch = wa::SyncdPatch {
-            version: buffa::MessageField::some(wa::SyncdVersion { version: Some(2) }),
-            mutations: vec![wa::SyncdMutation {
-                operation: Some(buffa::EnumValue::Unknown(7)),
-                record: buffa::MessageField::some(record),
-            }],
-            key_id: buffa::MessageField::some(wa::KeyId {
-                id: Some(key_id.clone()),
-            }),
-            ..Default::default()
+        let patch = {
+            let mut proto = wa::SyncdPatch::default();
+            proto.version = waproto::protobuf::MessageField::some({
+                let mut proto = wa::SyncdVersion::default();
+                proto.version = Some(2);
+                proto
+            });
+            proto.mutations = vec![{
+                let mut proto = wa::SyncdMutation::default();
+                proto.operation = Some(waproto::protobuf::EnumValue::Unknown(7));
+                proto.record = waproto::protobuf::MessageField::some(record);
+                proto
+            }];
+            proto.key_id = waproto::protobuf::MessageField::some({
+                let mut proto = wa::KeyId::default();
+                proto.id = Some(key_id.clone());
+                proto
+            });
+            proto
         };
 
         let get_keys = |_: &[u8]| Ok(Arc::new(keys.clone()));
@@ -1384,10 +1580,15 @@ mod tests {
     #[test]
     fn validate_patch_macs_reports_snapshot_divergence_instead_of_failing() {
         let keys = expand_app_state_keys(&[7u8; 32]);
-        let mut patch = wa::SyncdPatch {
-            version: buffa::MessageField::some(wa::SyncdVersion { version: Some(2) }),
-            snapshot_mac: Some(vec![0u8; 32]),
-            ..Default::default()
+        let mut patch = {
+            let mut proto = wa::SyncdPatch::default();
+            proto.version = waproto::protobuf::MessageField::some({
+                let mut proto = wa::SyncdVersion::default();
+                proto.version = Some(2);
+                proto
+            });
+            proto.snapshot_mac = Some(vec![0u8; 32]);
+            proto
         };
         patch.patch_mac = Some(generate_patch_mac(&patch, "regular", &keys.patch_mac, 2));
         let state = state_at(2, 3);
@@ -1403,10 +1604,15 @@ mod tests {
     #[test]
     fn validate_patch_macs_skips_snapshot_comparison_once_latched() {
         let keys = expand_app_state_keys(&[7u8; 32]);
-        let mut patch = wa::SyncdPatch {
-            version: buffa::MessageField::some(wa::SyncdVersion { version: Some(3) }),
-            snapshot_mac: Some(vec![0u8; 32]),
-            ..Default::default()
+        let mut patch = {
+            let mut proto = wa::SyncdPatch::default();
+            proto.version = waproto::protobuf::MessageField::some({
+                let mut proto = wa::SyncdVersion::default();
+                proto.version = Some(3);
+                proto
+            });
+            proto.snapshot_mac = Some(vec![0u8; 32]);
+            proto
         };
         patch.patch_mac = Some(generate_patch_mac(&patch, "regular", &keys.patch_mac, 3));
         let mut state = state_at(3, 3);
@@ -1426,10 +1632,15 @@ mod tests {
     #[test]
     fn validate_patch_macs_rejects_patch_mismatch_even_when_latched() {
         let keys = expand_app_state_keys(&[7u8; 32]);
-        let patch = wa::SyncdPatch {
-            version: buffa::MessageField::some(wa::SyncdVersion { version: Some(2) }),
-            patch_mac: Some(vec![0u8; 32]),
-            ..Default::default()
+        let patch = {
+            let mut proto = wa::SyncdPatch::default();
+            proto.version = waproto::protobuf::MessageField::some({
+                let mut proto = wa::SyncdVersion::default();
+                proto.version = Some(2);
+                proto
+            });
+            proto.patch_mac = Some(vec![0u8; 32]);
+            proto
         };
         let mut state = state_at(2, 5);
         state.mac_mismatch_fatal = true;
@@ -1447,10 +1658,15 @@ mod tests {
     #[test]
     fn validate_patch_macs_rejects_genesis_tampered_patch_mac() {
         let keys = expand_app_state_keys(&[7u8; 32]);
-        let patch = wa::SyncdPatch {
-            version: buffa::MessageField::some(wa::SyncdVersion { version: Some(1) }),
-            patch_mac: Some(vec![0u8; 32]),
-            ..Default::default()
+        let patch = {
+            let mut proto = wa::SyncdPatch::default();
+            proto.version = waproto::protobuf::MessageField::some({
+                let mut proto = wa::SyncdVersion::default();
+                proto.version = Some(1);
+                proto
+            });
+            proto.patch_mac = Some(vec![0u8; 32]);
+            proto
         };
         let err = validate_patch_macs(&patch, &state_at(1, 5), &keys, "regular", true, false)
             .expect_err("genesis patchMAC must be validated, not skipped");
@@ -1463,9 +1679,14 @@ mod tests {
         // No snapshot_mac and no patch_mac: a curated baseline with the aggregate
         // MAC stripped. The server can't forge it (no app-state key), so a genesis
         // patch that omits it must be rejected rather than silently accepted.
-        let patch = wa::SyncdPatch {
-            version: buffa::MessageField::some(wa::SyncdVersion { version: Some(1) }),
-            ..Default::default()
+        let patch = {
+            let mut proto = wa::SyncdPatch::default();
+            proto.version = waproto::protobuf::MessageField::some({
+                let mut proto = wa::SyncdVersion::default();
+                proto.version = Some(1);
+                proto
+            });
+            proto
         };
         let err = validate_patch_macs(&patch, &state_at(1, 5), &keys, "regular", true, false)
             .expect_err("genesis patch without patchMAC must be rejected");
@@ -1477,9 +1698,14 @@ mod tests {
         let keys = expand_app_state_keys(&[7u8; 32]);
         // Valid patchMac but snapshotMac stripped: there is no aggregate to
         // anchor the fresh baseline to, so this is rejected rather than latched.
-        let mut patch = wa::SyncdPatch {
-            version: buffa::MessageField::some(wa::SyncdVersion { version: Some(1) }),
-            ..Default::default()
+        let mut patch = {
+            let mut proto = wa::SyncdPatch::default();
+            proto.version = waproto::protobuf::MessageField::some({
+                let mut proto = wa::SyncdVersion::default();
+                proto.version = Some(1);
+                proto
+            });
+            proto
         };
         patch.patch_mac = Some(generate_patch_mac(&patch, "regular", &keys.patch_mac, 1));
         let err = validate_patch_macs(&patch, &state_at(1, 3), &keys, "regular", true, false)
@@ -1488,14 +1714,79 @@ mod tests {
     }
 
     #[test]
+    fn non_genesis_patch_requires_authentication_before_state_changes() {
+        let keys = expand_app_state_keys(&[7u8; 32]);
+        for missing in ["key", "patch", "snapshot"] {
+            let mut patch = wa::SyncdPatch::default();
+            patch.version = waproto::protobuf::MessageField::some({
+                let mut v = wa::SyncdVersion::default();
+                v.version = Some(2);
+                v
+            });
+            patch.key_id = waproto::protobuf::MessageField::some({
+                let mut v = wa::KeyId::default();
+                v.id = Some(vec![1]);
+                v
+            });
+            patch.patch_mac = Some(vec![0; 32]);
+            patch.snapshot_mac = Some(vec![0; 32]);
+            match missing {
+                "key" => patch.key_id = Default::default(),
+                "patch" => patch.patch_mac = None,
+                _ => patch.snapshot_mac = None,
+            }
+            let mut state = state_at(1, 3);
+            let hash = state.hash;
+            let result = process_patch(
+                &patch,
+                &mut state,
+                |_| Ok(Arc::new(keys.clone())),
+                |_| Ok(None),
+                true,
+                "regular",
+            );
+            assert!(result.is_err(), "missing {missing} must fail");
+            assert_eq!(state.version, 1);
+            assert_eq!(state.hash, hash);
+        }
+    }
+
+    #[test]
+    fn latched_non_genesis_patch_still_requires_macs() {
+        let keys = expand_app_state_keys(&[7u8; 32]);
+        let mut state = state_at(2, 3);
+        state.mac_mismatch_fatal = true;
+        let mut patch = wa::SyncdPatch::default();
+        patch.version = waproto::protobuf::MessageField::some({
+            let mut v = wa::SyncdVersion::default();
+            v.version = Some(2);
+            v
+        });
+        assert!(matches!(
+            validate_patch_macs(&patch, &state, &keys, "regular", false, false),
+            Err(AppStateError::PatchMACMismatch)
+        ));
+        patch.patch_mac = Some(generate_patch_mac(&patch, "regular", &keys.patch_mac, 2));
+        assert!(matches!(
+            validate_patch_macs(&patch, &state, &keys, "regular", false, false),
+            Err(AppStateError::PatchSnapshotMACMismatch)
+        ));
+    }
+
+    #[test]
     fn validate_patch_macs_accepts_genesis_valid_macs() {
         // Regression guard: a legitimate genesis patch, whose MACs are computed over
         // the empty-seeded ltHash exactly as WA Web does, must still be accepted.
         let keys = expand_app_state_keys(&[7u8; 32]);
         let state = state_at(1, 3);
-        let mut patch = wa::SyncdPatch {
-            version: buffa::MessageField::some(wa::SyncdVersion { version: Some(1) }),
-            ..Default::default()
+        let mut patch = {
+            let mut proto = wa::SyncdPatch::default();
+            proto.version = waproto::protobuf::MessageField::some({
+                let mut proto = wa::SyncdVersion::default();
+                proto.version = Some(1);
+                proto
+            });
+            proto
         };
         patch.snapshot_mac = Some(state.generate_snapshot_mac("regular", &keys.snapshot_mac));
         patch.patch_mac = Some(generate_patch_mac(&patch, "regular", &keys.patch_mac, 1));
@@ -1510,26 +1801,34 @@ mod tests {
     fn process_patch_latches_divergence_and_keeps_applying() {
         let keys = expand_app_state_keys(&[7u8; 32]);
         let key_id = b"test_key_id".to_vec();
-        let mut patch = wa::SyncdPatch {
-            version: buffa::MessageField::some(wa::SyncdVersion { version: Some(6) }),
-            mutations: vec![wa::SyncdMutation {
-                operation: Some(wa::syncd_mutation::SyncdOperation::SET.into()),
-                record: buffa::MessageField::some(create_encrypted_record(
+        let mut patch = {
+            let mut proto = wa::SyncdPatch::default();
+            proto.version = waproto::protobuf::MessageField::some({
+                let mut proto = wa::SyncdVersion::default();
+                proto.version = Some(6);
+                proto
+            });
+            proto.mutations = vec![{
+                let mut proto = wa::SyncdMutation::default();
+                proto.operation = Some(wa::syncd_mutation::SyncdOperation::SET.into());
+                proto.record = waproto::protobuf::MessageField::some(create_encrypted_record(
                     wa::syncd_mutation::SyncdOperation::SET,
                     &[1u8; 32],
                     &keys,
                     &key_id,
                     1,
-                )),
-            }],
-            key_id: buffa::MessageField::some(wa::KeyId {
-                id: Some(key_id.clone()),
-            }),
-            // Signed over an ltHash this client does not share.
-            snapshot_mac: Some(
-                state_at(6, 0xEE).generate_snapshot_mac("regular", &keys.snapshot_mac),
-            ),
-            ..Default::default()
+                ));
+                proto
+            }];
+            proto.key_id = waproto::protobuf::MessageField::some({
+                let mut proto = wa::KeyId::default();
+                proto.id = Some(key_id.clone());
+                proto
+            }); // Signed over an ltHash this client does not share.
+
+            proto.snapshot_mac =
+                Some(state_at(6, 0xEE).generate_snapshot_mac("regular", &keys.snapshot_mac));
+            proto
         };
         patch.patch_mac = Some(generate_patch_mac(&patch, "regular", &keys.patch_mac, 6));
 
@@ -1555,23 +1854,32 @@ mod tests {
         let index_mac = vec![1u8; 32];
 
         // Two SET mutations colliding on the same index within one patch.
-        let mk = |ts| wa::SyncdMutation {
-            operation: Some(wa::syncd_mutation::SyncdOperation::SET.into()),
-            record: buffa::MessageField::some(create_encrypted_record(
+        let mk = |ts| {
+            let mut proto = wa::SyncdMutation::default();
+            proto.operation = Some(wa::syncd_mutation::SyncdOperation::SET.into());
+            proto.record = waproto::protobuf::MessageField::some(create_encrypted_record(
                 wa::syncd_mutation::SyncdOperation::SET,
                 &index_mac,
                 &keys,
                 &key_id,
                 ts,
-            )),
+            ));
+            proto
         };
-        let mut patch = wa::SyncdPatch {
-            version: buffa::MessageField::some(wa::SyncdVersion { version: Some(1) }),
-            mutations: vec![mk(1), mk(2)],
-            key_id: buffa::MessageField::some(wa::KeyId {
-                id: Some(key_id.clone()),
-            }),
-            ..Default::default()
+        let mut patch = {
+            let mut proto = wa::SyncdPatch::default();
+            proto.version = waproto::protobuf::MessageField::some({
+                let mut proto = wa::SyncdVersion::default();
+                proto.version = Some(1);
+                proto
+            });
+            proto.mutations = vec![mk(1), mk(2)];
+            proto.key_id = waproto::protobuf::MessageField::some({
+                let mut proto = wa::KeyId::default();
+                proto.id = Some(key_id.clone());
+                proto
+            });
+            proto
         };
         sign_genesis_patch(&mut patch, &keys, "regular");
 
@@ -1592,33 +1900,44 @@ mod tests {
 
         // SET and REMOVE share an index legitimately: WA Web tracks the two
         // operations in separate sets, so this is not tampering.
-        let set = wa::SyncdMutation {
-            operation: Some(wa::syncd_mutation::SyncdOperation::SET.into()),
-            record: buffa::MessageField::some(create_encrypted_record(
+        let set = {
+            let mut proto = wa::SyncdMutation::default();
+            proto.operation = Some(wa::syncd_mutation::SyncdOperation::SET.into());
+            proto.record = waproto::protobuf::MessageField::some(create_encrypted_record(
                 wa::syncd_mutation::SyncdOperation::SET,
                 &index_mac,
                 &keys,
                 &key_id,
                 1,
-            )),
+            ));
+            proto
         };
-        let remove = wa::SyncdMutation {
-            operation: Some(wa::syncd_mutation::SyncdOperation::REMOVE.into()),
-            record: buffa::MessageField::some(create_encrypted_record(
+        let remove = {
+            let mut proto = wa::SyncdMutation::default();
+            proto.operation = Some(wa::syncd_mutation::SyncdOperation::REMOVE.into());
+            proto.record = waproto::protobuf::MessageField::some(create_encrypted_record(
                 wa::syncd_mutation::SyncdOperation::REMOVE,
                 &index_mac,
                 &keys,
                 &key_id,
                 2,
-            )),
+            ));
+            proto
         };
-        let mut patch = wa::SyncdPatch {
-            version: buffa::MessageField::some(wa::SyncdVersion { version: Some(1) }),
-            mutations: vec![set, remove],
-            key_id: buffa::MessageField::some(wa::KeyId {
-                id: Some(key_id.clone()),
-            }),
-            ..Default::default()
+        let mut patch = {
+            let mut proto = wa::SyncdPatch::default();
+            proto.version = waproto::protobuf::MessageField::some({
+                let mut proto = wa::SyncdVersion::default();
+                proto.version = Some(1);
+                proto
+            });
+            proto.mutations = vec![set, remove];
+            proto.key_id = waproto::protobuf::MessageField::some({
+                let mut proto = wa::KeyId::default();
+                proto.id = Some(key_id.clone());
+                proto
+            });
+            proto
         };
         sign_genesis_patch(&mut patch, &keys, "regular");
 
@@ -1638,23 +1957,32 @@ mod tests {
         let keys = expand_app_state_keys(&master_key);
         let key_id = b"test_key_id".to_vec();
 
-        let mk = |index: &[u8], ts| wa::SyncdMutation {
-            operation: Some(wa::syncd_mutation::SyncdOperation::SET.into()),
-            record: buffa::MessageField::some(create_encrypted_record(
+        let mk = |index: &[u8], ts| {
+            let mut proto = wa::SyncdMutation::default();
+            proto.operation = Some(wa::syncd_mutation::SyncdOperation::SET.into());
+            proto.record = waproto::protobuf::MessageField::some(create_encrypted_record(
                 wa::syncd_mutation::SyncdOperation::SET,
                 index,
                 &keys,
                 &key_id,
                 ts,
-            )),
+            ));
+            proto
         };
-        let mut patch = wa::SyncdPatch {
-            version: buffa::MessageField::some(wa::SyncdVersion { version: Some(1) }),
-            mutations: vec![mk(&[3u8; 32], 1), mk(&[4u8; 32], 2)],
-            key_id: buffa::MessageField::some(wa::KeyId {
-                id: Some(key_id.clone()),
-            }),
-            ..Default::default()
+        let mut patch = {
+            let mut proto = wa::SyncdPatch::default();
+            proto.version = waproto::protobuf::MessageField::some({
+                let mut proto = wa::SyncdVersion::default();
+                proto.version = Some(1);
+                proto
+            });
+            proto.mutations = vec![mk(&[3u8; 32], 1), mk(&[4u8; 32], 2)];
+            proto.key_id = waproto::protobuf::MessageField::some({
+                let mut proto = wa::KeyId::default();
+                proto.id = Some(key_id.clone());
+                proto
+            });
+            proto
         };
         sign_genesis_patch(&mut patch, &keys, "regular");
 
@@ -1688,13 +2016,20 @@ mod tests {
         let initial_value_mac = initial_value_blob[initial_value_blob.len() - 32..].to_vec();
 
         // Process initial snapshot to get starting state
-        let snapshot = wa::SyncdSnapshot {
-            version: buffa::MessageField::some(wa::SyncdVersion { version: Some(1) }),
-            records: vec![initial_record],
-            key_id: buffa::MessageField::some(wa::KeyId {
-                id: Some(key_id.clone()),
-            }),
-            ..Default::default()
+        let snapshot = {
+            let mut proto = wa::SyncdSnapshot::default();
+            proto.version = waproto::protobuf::MessageField::some({
+                let mut proto = wa::SyncdVersion::default();
+                proto.version = Some(1);
+                proto
+            });
+            proto.records = vec![initial_record];
+            proto.key_id = waproto::protobuf::MessageField::some({
+                let mut proto = wa::KeyId::default();
+                proto.id = Some(key_id.clone());
+                proto
+            });
+            proto
         };
 
         let get_keys = |_: &[u8]| Ok(Arc::new(keys.clone()));
@@ -1712,16 +2047,25 @@ mod tests {
             2000,
         );
 
-        let patch = wa::SyncdPatch {
-            version: buffa::MessageField::some(wa::SyncdVersion { version: Some(2) }),
-            mutations: vec![wa::SyncdMutation {
-                operation: Some(wa::syncd_mutation::SyncdOperation::SET.into()),
-                record: buffa::MessageField::some(overwrite_record.clone()),
-            }],
-            key_id: buffa::MessageField::some(wa::KeyId {
-                id: Some(key_id.clone()),
-            }),
-            ..Default::default()
+        let patch = {
+            let mut proto = wa::SyncdPatch::default();
+            proto.version = waproto::protobuf::MessageField::some({
+                let mut proto = wa::SyncdVersion::default();
+                proto.version = Some(2);
+                proto
+            });
+            proto.mutations = vec![{
+                let mut proto = wa::SyncdMutation::default();
+                proto.operation = Some(wa::syncd_mutation::SyncdOperation::SET.into());
+                proto.record = waproto::protobuf::MessageField::some(overwrite_record.clone());
+                proto
+            }];
+            proto.key_id = waproto::protobuf::MessageField::some({
+                let mut proto = wa::KeyId::default();
+                proto.id = Some(key_id.clone());
+                proto
+            });
+            proto
         };
 
         let get_keys = |_: &[u8]| Ok(Arc::new(keys.clone()));
@@ -1812,22 +2156,33 @@ mod tests {
             "distinct timestamps must yield distinct value MACs"
         );
 
-        let patch = wa::SyncdPatch {
-            version: buffa::MessageField::some(wa::SyncdVersion { version: Some(1) }),
-            mutations: vec![
-                wa::SyncdMutation {
-                    operation: Some(wa::syncd_mutation::SyncdOperation::SET.into()),
-                    record: buffa::MessageField::some(first),
+        let patch = {
+            let mut proto = wa::SyncdPatch::default();
+            proto.version = waproto::protobuf::MessageField::some({
+                let mut proto = wa::SyncdVersion::default();
+                proto.version = Some(1);
+                proto
+            });
+            proto.mutations = vec![
+                {
+                    let mut proto = wa::SyncdMutation::default();
+                    proto.operation = Some(wa::syncd_mutation::SyncdOperation::SET.into());
+                    proto.record = waproto::protobuf::MessageField::some(first);
+                    proto
                 },
-                wa::SyncdMutation {
-                    operation: Some(wa::syncd_mutation::SyncdOperation::SET.into()),
-                    record: buffa::MessageField::some(second),
+                {
+                    let mut proto = wa::SyncdMutation::default();
+                    proto.operation = Some(wa::syncd_mutation::SyncdOperation::SET.into());
+                    proto.record = waproto::protobuf::MessageField::some(second);
+                    proto
                 },
-            ],
-            key_id: buffa::MessageField::some(wa::KeyId {
-                id: Some(key_id.clone()),
-            }),
-            ..Default::default()
+            ];
+            proto.key_id = waproto::protobuf::MessageField::some({
+                let mut proto = wa::KeyId::default();
+                proto.id = Some(key_id.clone());
+                proto
+            });
+            proto
         };
 
         let get_keys = |_: &[u8]| Ok(Arc::new(keys.clone()));
@@ -1879,36 +2234,52 @@ mod tests {
         let unindexed: Vec<u8> = (200..248u8).collect();
         let tail = |b: &[u8]| b[b.len() - 32..].to_vec();
 
-        let mutation = |op: wa::syncd_mutation::SyncdOperation,
-                        index: Option<&[u8]>,
-                        blob: &[u8]| wa::SyncdMutation {
-            operation: Some(op.into()),
-            record: buffa::MessageField::some(wa::SyncdRecord {
-                index: buffa::MessageField::some(wa::SyncdIndex {
-                    blob: index.map(<[u8]>::to_vec),
-                }),
-                value: buffa::MessageField::some(wa::SyncdValue {
-                    blob: Some(blob.to_vec()),
-                }),
-                key_id: buffa::MessageField::some(wa::KeyId {
-                    id: Some(b"test_key_id".to_vec()),
-                }),
-            }),
-        };
+        let mutation =
+            |op: wa::syncd_mutation::SyncdOperation, index: Option<&[u8]>, blob: &[u8]| {
+                let mut proto = wa::SyncdMutation::default();
+                proto.operation = Some(op.into());
+                proto.record = waproto::protobuf::MessageField::some({
+                    let mut proto = wa::SyncdRecord::default();
+                    proto.index = waproto::protobuf::MessageField::some({
+                        let mut proto = wa::SyncdIndex::default();
+                        proto.blob = index.map(<[u8]>::to_vec);
+                        proto
+                    });
+                    proto.value = waproto::protobuf::MessageField::some({
+                        let mut proto = wa::SyncdValue::default();
+                        proto.blob = Some(blob.to_vec());
+                        proto
+                    });
+                    proto.key_id = waproto::protobuf::MessageField::some({
+                        let mut proto = wa::KeyId::default();
+                        proto.id = Some(b"test_key_id".to_vec());
+                        proto
+                    });
+                    proto
+                });
+                proto
+            };
 
         use wa::syncd_mutation::SyncdOperation::{REMOVE, SET};
-        let patch = wa::SyncdPatch {
-            version: buffa::MessageField::some(wa::SyncdVersion { version: Some(1) }),
-            mutations: vec![
+        let patch = {
+            let mut proto = wa::SyncdPatch::default();
+            proto.version = waproto::protobuf::MessageField::some({
+                let mut proto = wa::SyncdVersion::default();
+                proto.version = Some(1);
+                proto
+            });
+            proto.mutations = vec![
                 mutation(REMOVE, Some(&index_mac), &removed),
                 mutation(SET, Some(&index_mac), &set),
                 // No index: this is what makes it the legacy path.
                 mutation(SET, None, &unindexed),
-            ],
-            key_id: buffa::MessageField::some(wa::KeyId {
-                id: Some(b"test_key_id".to_vec()),
-            }),
-            ..Default::default()
+            ];
+            proto.key_id = waproto::protobuf::MessageField::some({
+                let mut proto = wa::KeyId::default();
+                proto.id = Some(b"test_key_id".to_vec());
+                proto
+            });
+            proto
         };
 
         let master_key = [7u8; 32];
@@ -1960,28 +2331,45 @@ mod tests {
         let short = vec![0xABu8; 16];
         let second: Vec<u8> = (0..48u8).collect();
 
-        let mutation = |blob: &[u8]| wa::SyncdMutation {
-            operation: Some(wa::syncd_mutation::SyncdOperation::SET.into()),
-            record: buffa::MessageField::some(wa::SyncdRecord {
-                index: buffa::MessageField::some(wa::SyncdIndex {
-                    blob: Some(index_mac.clone()),
-                }),
-                value: buffa::MessageField::some(wa::SyncdValue {
-                    blob: Some(blob.to_vec()),
-                }),
-                key_id: buffa::MessageField::some(wa::KeyId {
-                    id: Some(b"test_key_id".to_vec()),
-                }),
-            }),
+        let mutation = |blob: &[u8]| {
+            let mut proto = wa::SyncdMutation::default();
+            proto.operation = Some(wa::syncd_mutation::SyncdOperation::SET.into());
+            proto.record = waproto::protobuf::MessageField::some({
+                let mut proto = wa::SyncdRecord::default();
+                proto.index = waproto::protobuf::MessageField::some({
+                    let mut proto = wa::SyncdIndex::default();
+                    proto.blob = Some(index_mac.clone());
+                    proto
+                });
+                proto.value = waproto::protobuf::MessageField::some({
+                    let mut proto = wa::SyncdValue::default();
+                    proto.blob = Some(blob.to_vec());
+                    proto
+                });
+                proto.key_id = waproto::protobuf::MessageField::some({
+                    let mut proto = wa::KeyId::default();
+                    proto.id = Some(b"test_key_id".to_vec());
+                    proto
+                });
+                proto
+            });
+            proto
         };
 
-        let patch = wa::SyncdPatch {
-            version: buffa::MessageField::some(wa::SyncdVersion { version: Some(1) }),
-            mutations: vec![mutation(&short), mutation(&second)],
-            key_id: buffa::MessageField::some(wa::KeyId {
-                id: Some(b"test_key_id".to_vec()),
-            }),
-            ..Default::default()
+        let patch = {
+            let mut proto = wa::SyncdPatch::default();
+            proto.version = waproto::protobuf::MessageField::some({
+                let mut proto = wa::SyncdVersion::default();
+                proto.version = Some(1);
+                proto
+            });
+            proto.mutations = vec![mutation(&short), mutation(&second)];
+            proto.key_id = waproto::protobuf::MessageField::some({
+                let mut proto = wa::KeyId::default();
+                proto.id = Some(b"test_key_id".to_vec());
+                proto
+            });
+            proto
         };
 
         let master_key = [7u8; 32];
@@ -2056,21 +2444,32 @@ mod tests {
         };
         let set_tail = tail(&set);
 
-        let build_patch = |mutations: Vec<wa::SyncdMutation>| wa::SyncdPatch {
-            version: buffa::MessageField::some(wa::SyncdVersion { version: Some(1) }),
-            mutations,
-            key_id: buffa::MessageField::some(wa::KeyId {
-                id: Some(key_id.clone()),
-            }),
-            ..Default::default()
+        let build_patch = |mutations: Vec<wa::SyncdMutation>| {
+            let mut proto = wa::SyncdPatch::default();
+            proto.version = waproto::protobuf::MessageField::some({
+                let mut proto = wa::SyncdVersion::default();
+                proto.version = Some(1);
+                proto
+            });
+            proto.mutations = mutations;
+            proto.key_id = waproto::protobuf::MessageField::some({
+                let mut proto = wa::KeyId::default();
+                proto.id = Some(key_id.clone());
+                proto
+            });
+            proto
         };
-        let set_mutation = wa::SyncdMutation {
-            operation: Some(wa::syncd_mutation::SyncdOperation::SET.into()),
-            record: buffa::MessageField::some(set),
+        let set_mutation = {
+            let mut proto = wa::SyncdMutation::default();
+            proto.operation = Some(wa::syncd_mutation::SyncdOperation::SET.into());
+            proto.record = waproto::protobuf::MessageField::some(set);
+            proto
         };
-        let remove_mutation = wa::SyncdMutation {
-            operation: Some(wa::syncd_mutation::SyncdOperation::REMOVE.into()),
-            record: buffa::MessageField::some(remove),
+        let remove_mutation = {
+            let mut proto = wa::SyncdMutation::default();
+            proto.operation = Some(wa::syncd_mutation::SyncdOperation::REMOVE.into());
+            proto.record = waproto::protobuf::MessageField::some(remove);
+            proto
         };
 
         let get_keys = |_: &[u8]| Ok(Arc::new(keys.clone()));
@@ -2142,16 +2541,25 @@ mod tests {
         };
 
         // Patch claims version 3 (rollback: 3 < 5 + 1)
-        let patch = wa::SyncdPatch {
-            version: buffa::MessageField::some(wa::SyncdVersion { version: Some(3) }),
-            mutations: vec![wa::SyncdMutation {
-                operation: Some(wa::syncd_mutation::SyncdOperation::SET.into()),
-                record: buffa::MessageField::some(record),
-            }],
-            key_id: buffa::MessageField::some(wa::KeyId {
-                id: Some(key_id.clone()),
-            }),
-            ..Default::default()
+        let patch = {
+            let mut proto = wa::SyncdPatch::default();
+            proto.version = waproto::protobuf::MessageField::some({
+                let mut proto = wa::SyncdVersion::default();
+                proto.version = Some(3);
+                proto
+            });
+            proto.mutations = vec![{
+                let mut proto = wa::SyncdMutation::default();
+                proto.operation = Some(wa::syncd_mutation::SyncdOperation::SET.into());
+                proto.record = waproto::protobuf::MessageField::some(record);
+                proto
+            }];
+            proto.key_id = waproto::protobuf::MessageField::some({
+                let mut proto = wa::KeyId::default();
+                proto.id = Some(key_id.clone());
+                proto
+            });
+            proto
         };
 
         let get_keys = |_: &[u8]| Ok(Arc::new(keys.clone()));
@@ -2196,16 +2604,25 @@ mod tests {
         };
 
         // Patch claims version 8 (gap: 8 != 5 + 1)
-        let patch = wa::SyncdPatch {
-            version: buffa::MessageField::some(wa::SyncdVersion { version: Some(8) }),
-            mutations: vec![wa::SyncdMutation {
-                operation: Some(wa::syncd_mutation::SyncdOperation::SET.into()),
-                record: buffa::MessageField::some(record),
-            }],
-            key_id: buffa::MessageField::some(wa::KeyId {
-                id: Some(key_id.clone()),
-            }),
-            ..Default::default()
+        let patch = {
+            let mut proto = wa::SyncdPatch::default();
+            proto.version = waproto::protobuf::MessageField::some({
+                let mut proto = wa::SyncdVersion::default();
+                proto.version = Some(8);
+                proto
+            });
+            proto.mutations = vec![{
+                let mut proto = wa::SyncdMutation::default();
+                proto.operation = Some(wa::syncd_mutation::SyncdOperation::SET.into());
+                proto.record = waproto::protobuf::MessageField::some(record);
+                proto
+            }];
+            proto.key_id = waproto::protobuf::MessageField::some({
+                let mut proto = wa::KeyId::default();
+                proto.id = Some(key_id.clone());
+                proto
+            });
+            proto
         };
 
         let get_keys = |_: &[u8]| Ok(Arc::new(keys.clone()));
@@ -2249,16 +2666,25 @@ mod tests {
         };
 
         // Patch version 6 (exactly local + 1)
-        let patch = wa::SyncdPatch {
-            version: buffa::MessageField::some(wa::SyncdVersion { version: Some(6) }),
-            mutations: vec![wa::SyncdMutation {
-                operation: Some(wa::syncd_mutation::SyncdOperation::SET.into()),
-                record: buffa::MessageField::some(record),
-            }],
-            key_id: buffa::MessageField::some(wa::KeyId {
-                id: Some(key_id.clone()),
-            }),
-            ..Default::default()
+        let patch = {
+            let mut proto = wa::SyncdPatch::default();
+            proto.version = waproto::protobuf::MessageField::some({
+                let mut proto = wa::SyncdVersion::default();
+                proto.version = Some(6);
+                proto
+            });
+            proto.mutations = vec![{
+                let mut proto = wa::SyncdMutation::default();
+                proto.operation = Some(wa::syncd_mutation::SyncdOperation::SET.into());
+                proto.record = waproto::protobuf::MessageField::some(record);
+                proto
+            }];
+            proto.key_id = waproto::protobuf::MessageField::some({
+                let mut proto = wa::KeyId::default();
+                proto.id = Some(key_id.clone());
+                proto
+            });
+            proto
         };
 
         let get_keys = |_: &[u8]| Ok(Arc::new(keys.clone()));
@@ -2291,16 +2717,25 @@ mod tests {
         let mut state = HashState::default();
 
         // Patch version 42 — should be accepted since no prior state
-        let patch = wa::SyncdPatch {
-            version: buffa::MessageField::some(wa::SyncdVersion { version: Some(42) }),
-            mutations: vec![wa::SyncdMutation {
-                operation: Some(wa::syncd_mutation::SyncdOperation::SET.into()),
-                record: buffa::MessageField::some(record),
-            }],
-            key_id: buffa::MessageField::some(wa::KeyId {
-                id: Some(key_id.clone()),
-            }),
-            ..Default::default()
+        let patch = {
+            let mut proto = wa::SyncdPatch::default();
+            proto.version = waproto::protobuf::MessageField::some({
+                let mut proto = wa::SyncdVersion::default();
+                proto.version = Some(42);
+                proto
+            });
+            proto.mutations = vec![{
+                let mut proto = wa::SyncdMutation::default();
+                proto.operation = Some(wa::syncd_mutation::SyncdOperation::SET.into());
+                proto.record = waproto::protobuf::MessageField::some(record);
+                proto
+            }];
+            proto.key_id = waproto::protobuf::MessageField::some({
+                let mut proto = wa::KeyId::default();
+                proto.id = Some(key_id.clone());
+                proto
+            });
+            proto
         };
 
         let get_keys = |_: &[u8]| Ok(Arc::new(keys.clone()));
@@ -2354,6 +2789,96 @@ mod tests {
             mutation_summary(&mutations),
             "SET contact×2, SET archive×2, SET pin"
         );
+    }
+
+    #[test]
+    fn bounded_mutation_summary_matches_full_sort() {
+        use std::fmt::Write;
+        use wa::syncd_mutation::SyncdOperation::{REMOVE, SET};
+
+        // Keep the former complete-sort algorithm as an independent ordering
+        // oracle, including the sum of every count beyond the visible prefix.
+        fn full_sort(mutations: &[Mutation]) -> String {
+            let mut counts: HashMap<MutationSummary<'_>, (usize, usize)> = HashMap::new();
+            for (position, mutation) in mutations.iter().enumerate() {
+                let entry = counts
+                    .entry(MutationSummary::of(mutation))
+                    .or_insert((0, position));
+                entry.0 += 1;
+            }
+            let mut counts: Vec<_> = counts.into_iter().collect();
+            counts.sort_by(|a, b| b.1.0.cmp(&a.1.0).then_with(|| a.1.1.cmp(&b.1.1)));
+            let shown = counts.len().min(MUTATION_SUMMARY_ENTRY_CAP);
+            let mut out = String::new();
+            for (i, (summary, (count, _))) in counts[..shown].iter().enumerate() {
+                if i > 0 {
+                    out.push_str(", ");
+                }
+                let _ = write!(out, "{summary}");
+                if *count > 1 {
+                    let _ = write!(out, "×{count}");
+                }
+            }
+            let hidden: usize = counts[shown..].iter().map(|(_, (count, _))| count).sum();
+            if hidden > 0 {
+                if !out.is_empty() {
+                    out.push_str(", ");
+                }
+                let _ = write!(out, "… +{hidden} more");
+            }
+            out
+        }
+
+        let commands = [
+            Some("archive"),
+            Some("pin_v1"),
+            Some("mute"),
+            Some("contact"),
+            Some("star"),
+            Some("call_log"),
+            Some("label_edit"),
+            Some("quick_reply"),
+            Some("clearChat"),
+            Some("deleteChat"),
+            Some("lock"),
+            Some("markChatAsRead"),
+            Some("deleteMessageForMe"),
+            Some("nct_salt_sync"),
+            Some("userStatusMute"),
+            Some("synthetic_unknown\ncommand"),
+            Some(""),
+            None,
+        ];
+        let keys: Vec<_> = commands
+            .iter()
+            .flat_map(|command| [(*command, SET), (*command, REMOVE)])
+            .collect();
+        assert_eq!(mutation_summary(&[]), full_sort(&[]));
+        for profile in 0..3 {
+            for rotation in 0..8 {
+                let mut mutations = Vec::new();
+                // Interleave commands so first appearance and frequency rank
+                // disagree, including ties on both sides of the twelfth item.
+                for round in 0..7 {
+                    for offset in 0..keys.len() {
+                        let index = (offset + rotation) % keys.len();
+                        let repeats = match profile {
+                            0 => 1,
+                            1 => index % 7 + 1,
+                            _ => 7 - index % 7,
+                        };
+                        if round < repeats {
+                            let (command, operation) = keys[index];
+                            mutations.push(summary_mutation(command, operation));
+                        }
+                    }
+                }
+                for _ in 0..2 {
+                    assert_eq!(mutation_summary(&mutations), full_sort(&mutations));
+                    mutations.reverse();
+                }
+            }
+        }
     }
 
     /// Past the entry cap the tail folds into `… +N more`.

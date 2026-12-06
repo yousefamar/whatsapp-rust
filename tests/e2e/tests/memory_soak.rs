@@ -14,6 +14,7 @@ use wacore::types::events::Event;
 use whatsapp_rust::Jid;
 use whatsapp_rust::client::MemoryReport;
 use whatsapp_rust::features::{GroupCreateOptions, GroupParticipantOptions};
+use whatsapp_rust::waproto::protobuf::MessageField as ProtoMessageField;
 use whatsapp_rust::waproto::whatsapp as wa;
 
 /// Read an env var as usize, falling back to the given default.
@@ -204,21 +205,24 @@ fn analyze_growth(label: &str, snapshots: &[Snapshot]) {
 }
 
 fn make_text_msg(text: &str) -> wa::Message {
-    wa::Message {
-        conversation: Some(text.to_string()),
-        ..Default::default()
+    {
+        let mut proto_contract_fixture = wa::Message::default();
+        proto_contract_fixture.conversation = Some(text.to_string());
+        proto_contract_fixture
     }
 }
 
 /// Build a larger message (~2KB) with extended text to stress the recent_messages cache.
 fn make_large_msg(round: usize) -> wa::Message {
     let body = format!("large-msg-r{round}-{}", "X".repeat(2000));
-    wa::Message {
-        extended_text_message: buffa::MessageField::some(wa::message::ExtendedTextMessage {
-            text: Some(body),
-            ..Default::default()
-        }),
-        ..Default::default()
+    {
+        let mut proto_contract_fixture = wa::Message::default();
+        proto_contract_fixture.extended_text_message = ProtoMessageField::some({
+            let mut proto_contract_fixture = wa::message::ExtendedTextMessage::default();
+            proto_contract_fixture.text = Some(body);
+            proto_contract_fixture
+        });
+        proto_contract_fixture
     }
 }
 
@@ -355,14 +359,12 @@ async fn test_heavy_group_soak() -> anyhow::Result<()> {
     let g1 = client_a
         .client
         .groups()
-        .create_group(GroupCreateOptions {
-            subject: "Soak Group 1".to_string(),
-            participants: vec![
+        .create_group(
+            GroupCreateOptions::new("Soak Group 1").with_participants(vec![
                 GroupParticipantOptions::new(jid_b.clone()),
                 GroupParticipantOptions::new(jid_c.clone()),
-            ],
-            ..Default::default()
-        })
+            ]),
+        )
         .await?
         .metadata
         .id;
@@ -381,11 +383,10 @@ async fn test_heavy_group_soak() -> anyhow::Result<()> {
     let g2 = client_a
         .client
         .groups()
-        .create_group(GroupCreateOptions {
-            subject: "Soak Group 2".to_string(),
-            participants: vec![GroupParticipantOptions::new(jid_b.clone())],
-            ..Default::default()
-        })
+        .create_group(
+            GroupCreateOptions::new("Soak Group 2")
+                .with_participant(GroupParticipantOptions::new(jid_b.clone())),
+        )
         .await?
         .metadata
         .id;
@@ -500,14 +501,12 @@ async fn test_heavy_mixed_soak() -> anyhow::Result<()> {
     let group_jid = client_a
         .client
         .groups()
-        .create_group(GroupCreateOptions {
-            subject: "Soak Mixed Group".to_string(),
-            participants: vec![
+        .create_group(
+            GroupCreateOptions::new("Soak Mixed Group").with_participants(vec![
                 GroupParticipantOptions::new(jid_b.clone()),
                 GroupParticipantOptions::new(jid_c.clone()),
-            ],
-            ..Default::default()
-        })
+            ]),
+        )
         .await?
         .metadata
         .id;

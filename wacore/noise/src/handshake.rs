@@ -84,7 +84,7 @@ fn verify_cert_step(
 #[derive(Debug, Error)]
 pub enum HandshakeError {
     #[error("Protobuf decoding error: {0}")]
-    ProtoDecode(#[from] buffa::DecodeError),
+    ProtoDecode(#[from] waproto::protobuf::DecodeError),
     #[error("Handshake response is missing required parts")]
     IncompleteResponse,
     #[error("Crypto operation failed: {0}")]
@@ -137,12 +137,14 @@ enum ChainAcceptance {
 impl HandshakeUtils {
     /// Creates a ClientHello message with the given ephemeral key only (XX).
     pub fn build_client_hello(ephemeral_key: &[u8]) -> HandshakeMessage {
-        HandshakeMessage {
-            client_hello: buffa::MessageField::some(wa::handshake_message::ClientHello {
-                ephemeral: Some(ephemeral_key.to_vec()),
-                ..Default::default()
-            }),
-            ..Default::default()
+        {
+            let mut proto = HandshakeMessage::default();
+            proto.client_hello = waproto::protobuf::MessageField::some({
+                let mut proto = wa::handshake_message::ClientHello::default();
+                proto.ephemeral = Some(ephemeral_key.to_vec());
+                proto
+            });
+            proto
         }
     }
 
@@ -153,14 +155,16 @@ impl HandshakeUtils {
         encrypted_static: Vec<u8>,
         encrypted_payload: Vec<u8>,
     ) -> HandshakeMessage {
-        HandshakeMessage {
-            client_hello: buffa::MessageField::some(wa::handshake_message::ClientHello {
-                ephemeral: Some(ephemeral_key.to_vec()),
-                r#static: Some(encrypted_static),
-                payload: Some(encrypted_payload),
-                ..Default::default()
-            }),
-            ..Default::default()
+        {
+            let mut proto = HandshakeMessage::default();
+            proto.client_hello = waproto::protobuf::MessageField::some({
+                let mut proto = wa::handshake_message::ClientHello::default();
+                proto.ephemeral = Some(ephemeral_key.to_vec());
+                proto.r#static = Some(encrypted_static);
+                proto.payload = Some(encrypted_payload);
+                proto
+            });
+            proto
         }
     }
 
@@ -330,13 +334,15 @@ impl HandshakeUtils {
         encrypted_pubkey: Vec<u8>,
         encrypted_payload: Vec<u8>,
     ) -> HandshakeMessage {
-        HandshakeMessage {
-            client_finish: buffa::MessageField::some(wa::handshake_message::ClientFinish {
-                r#static: Some(encrypted_pubkey),
-                payload: Some(encrypted_payload),
-                ..Default::default()
-            }),
-            ..Default::default()
+        {
+            let mut proto = HandshakeMessage::default();
+            proto.client_finish = waproto::protobuf::MessageField::some({
+                let mut proto = wa::handshake_message::ClientFinish::default();
+                proto.r#static = Some(encrypted_pubkey);
+                proto.payload = Some(encrypted_payload);
+                proto
+            });
+            proto
         }
     }
 }
@@ -832,8 +838,8 @@ impl XxFallbackHandshakeState {
 #[allow(clippy::disallowed_methods)]
 mod tests {
     use super::*;
-    use buffa::Message;
     use wacore_binary::consts::WA_CONN_HEADER;
+    use waproto::protobuf::Message;
     use waproto::whatsapp as wa;
 
     /// A self-contained Noise responder used to exercise the initiator-side
@@ -847,7 +853,7 @@ mod tests {
     impl TestResponder {
         fn new() -> (Self, [u8; 32]) {
             let kp = KeyPair::generate(&mut rand::rng());
-            let server_static_pub: [u8; 32] = kp.public_key.public_key_bytes().try_into().unwrap();
+            let server_static_pub: [u8; 32] = *kp.public_key.public_key_bytes();
             let cert_chain_bytes = crate::test_util::build_cert_chain_bytes(&server_static_pub);
             (
                 Self {
@@ -859,11 +865,7 @@ mod tests {
         }
 
         fn server_static_pub(&self) -> [u8; 32] {
-            self.identity_kp
-                .public_key
-                .public_key_bytes()
-                .try_into()
-                .expect("X25519 pub key is always 32 bytes")
+            *self.identity_kp.public_key.public_key_bytes()
         }
     }
 
@@ -884,7 +886,7 @@ mod tests {
         noise.authenticate(&client_eph_pub);
 
         let server_eph = KeyPair::generate(&mut rand::rng());
-        let server_eph_pub: [u8; 32] = server_eph.public_key.public_key_bytes().try_into().unwrap();
+        let server_eph_pub: [u8; 32] = *server_eph.public_key.public_key_bytes();
         noise.authenticate(&server_eph_pub);
 
         noise
@@ -905,14 +907,16 @@ mod tests {
             .encrypt(&responder.cert_chain_bytes)
             .expect("enc cert");
 
-        let server_hello = HandshakeMessage {
-            server_hello: buffa::MessageField::some(wa::handshake_message::ServerHello {
-                ephemeral: Some(server_eph_pub.to_vec()),
-                r#static: Some(encrypted_static),
-                payload: Some(encrypted_payload),
-                ..Default::default()
-            }),
-            ..Default::default()
+        let server_hello = {
+            let mut proto = HandshakeMessage::default();
+            proto.server_hello = waproto::protobuf::MessageField::some({
+                let mut proto = wa::handshake_message::ServerHello::default();
+                proto.ephemeral = Some(server_eph_pub.to_vec());
+                proto.r#static = Some(encrypted_static);
+                proto.payload = Some(encrypted_payload);
+                proto
+            });
+            proto
         };
         let bytes = server_hello.encode_to_vec();
         (bytes, noise, server_eph, client_eph_pub)
@@ -984,7 +988,7 @@ mod tests {
 
         // Now build ServerHello (<- e, ee, se, payload).
         let server_eph = KeyPair::generate(&mut rand::rng());
-        let server_eph_pub: [u8; 32] = server_eph.public_key.public_key_bytes().try_into().unwrap();
+        let server_eph_pub: [u8; 32] = *server_eph.public_key.public_key_bytes();
         noise.authenticate(&server_eph_pub);
         // ee
         noise
@@ -996,14 +1000,16 @@ mod tests {
             .unwrap();
         let encrypted_cert = noise.encrypt(&responder.cert_chain_bytes).unwrap();
 
-        let server_hello = HandshakeMessage {
-            server_hello: buffa::MessageField::some(wa::handshake_message::ServerHello {
-                ephemeral: Some(server_eph_pub.to_vec()),
-                r#static: None,
-                payload: Some(encrypted_cert),
-                ..Default::default()
-            }),
-            ..Default::default()
+        let server_hello = {
+            let mut proto = HandshakeMessage::default();
+            proto.server_hello = waproto::protobuf::MessageField::some({
+                let mut proto = wa::handshake_message::ServerHello::default();
+                proto.ephemeral = Some(server_eph_pub.to_vec());
+                proto.r#static = None;
+                proto.payload = Some(encrypted_cert);
+                proto
+            });
+            proto
         };
         server_hello.encode_to_vec()
     }
@@ -1030,7 +1036,7 @@ mod tests {
         noise.authenticate(&client_eph_pub);
 
         let server_eph = KeyPair::generate(&mut rand::rng());
-        let server_eph_pub: [u8; 32] = server_eph.public_key.public_key_bytes().try_into().unwrap();
+        let server_eph_pub: [u8; 32] = *server_eph.public_key.public_key_bytes();
         noise.authenticate(&server_eph_pub);
         noise
             .mix_shared_secret(server_eph.private_key.serialize(), &client_eph_pub)
@@ -1048,14 +1054,16 @@ mod tests {
 
         let encrypted_cert = noise.encrypt(&responder.cert_chain_bytes).unwrap();
 
-        let server_hello = HandshakeMessage {
-            server_hello: buffa::MessageField::some(wa::handshake_message::ServerHello {
-                ephemeral: Some(server_eph_pub.to_vec()),
-                r#static: Some(encrypted_static),
-                payload: Some(encrypted_cert),
-                ..Default::default()
-            }),
-            ..Default::default()
+        let server_hello = {
+            let mut proto = HandshakeMessage::default();
+            proto.server_hello = waproto::protobuf::MessageField::some({
+                let mut proto = wa::handshake_message::ServerHello::default();
+                proto.ephemeral = Some(server_eph_pub.to_vec());
+                proto.r#static = Some(encrypted_static);
+                proto.payload = Some(encrypted_cert);
+                proto
+            });
+            proto
         };
         let bytes = server_hello.encode_to_vec();
         (bytes, noise, server_eph)

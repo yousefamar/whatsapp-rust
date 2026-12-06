@@ -2,12 +2,76 @@
 use anyhow::{Context, Result, ensure};
 use clap::Subcommand;
 use serde_json::{Value, json};
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use xtask_support::{capture, write};
 
 #[derive(Subcommand)]
 pub enum Task {
+    /// Adapt the shared retention harness to the checked-out base interfaces.
+    AdaptRetentionHarness {
+        #[arg(long)]
+        root: Option<PathBuf>,
+    },
+    /// Compare process-isolated connected retention against matched baseline executables.
+    SessionRetention {
+        #[arg(long)]
+        base_executable: PathBuf,
+        #[arg(long)]
+        head_executable: PathBuf,
+        #[arg(long)]
+        base_revision: String,
+        #[arg(long)]
+        head_revision: String,
+        #[arg(long, default_value_t = 3)]
+        repeats: usize,
+        #[arg(long, default_value = ".retention-out")]
+        out_dir: PathBuf,
+    },
+    /// Prove SDK and host-contract removals fail downstream compilation.
+    CompatibilityControls {
+        #[arg(long, value_enum)]
+        lane: super::consumers::Lane,
+        #[arg(long)]
+        toolchain: String,
+    },
+    /// Check declared compatibility profiles and the approved immutable baseline.
+    Compatibility {
+        #[arg(long)]
+        release: bool,
+        #[arg(long, value_enum)]
+        lane: super::consumers::Lane,
+        #[arg(long)]
+        toolchain: String,
+        /// Delegate only preparing native/MSRV checkout consumers to their CI owner.
+        #[arg(long, value_enum, default_value = "local")]
+        preparing_consumers: super::compatibility::PreparingConsumers,
+        /// Cargo build job limit for locally executed checkout consumers.
+        #[arg(long)]
+        checkout_build_jobs: Option<NonZeroUsize>,
+    },
+    /// Verify the exact-head API host result after delegated preparing qualification.
+    CompatibilityOwnerResult {
+        #[arg(long, value_enum)]
+        lane: super::consumers::Lane,
+        #[arg(long)]
+        toolchain: String,
+        #[arg(long, value_enum, default_value = "local")]
+        preparing_consumers: super::compatibility::PreparingConsumers,
+    },
+    /// Qualify existing consumers against packaged crates outside this checkout.
+    PackageConsumers {
+        #[arg(long, value_enum)]
+        lane: super::consumers::Lane,
+        #[arg(long)]
+        toolchain: String,
+    },
+    /// Registered standalone API hosts and drift detection.
+    Consumers {
+        #[command(subcommand)]
+        task: super::consumers::Task,
+    },
     /// Additional first-party workflow tasks, including release preflight and reports.
     Workflow {
         #[command(subcommand)]
@@ -17,6 +81,8 @@ pub enum Task {
     TestWaprotoFeatures,
     /// Run combined compatible features for each package, keeping the first failure.
     TestFeaturePackages { packages: Vec<String> },
+    /// Check each feature of every package independently, keeping the first failure.
+    CheckFeaturePackages { packages: Vec<String> },
     /// Publishable workspace crates as a JSON array.
     FeatureMatrixCrates {
         #[arg(long)]
@@ -43,6 +109,12 @@ pub enum Task {
         out_dir: PathBuf,
         #[arg(long)]
         skip_build: bool,
+        /// Measure the linked binary and dependency count without bloat/llvm-lines.
+        #[arg(long)]
+        gate_only: bool,
+        /// Reviewed PR head, distinct from a locally reconstructed merge commit.
+        #[arg(long)]
+        event_head: Option<String>,
     },
     /// Write the size gate and report; budget failure stays in gate.txt for the workflow.
     BinarySizeReport {
@@ -176,6 +248,66 @@ fn timed_report(
 
 pub fn run(root: &Path, task: Task) -> Result<u8> {
     match task {
+        Task::AdaptRetentionHarness { root: target } => {
+            super::retention_harness::run(target.as_deref().unwrap_or(root))?
+        }
+        Task::SessionRetention {
+            base_executable,
+            head_executable,
+            base_revision,
+            head_revision,
+            repeats,
+            out_dir,
+        } => {
+            super::session_retention::run(
+                root,
+                super::session_retention::Options {
+                    base_executable,
+                    head_executable,
+                    base_revision,
+                    head_revision,
+                    repeats,
+                    out_dir,
+                },
+            )?;
+        }
+        Task::Consumers { task } => return super::consumers::run(root, task, None),
+        Task::CompatibilityControls { lane, toolchain } => {
+            super::compatibility::controls(root, lane, &toolchain)?;
+            return Ok(0);
+        }
+        Task::Compatibility {
+            release,
+            lane,
+            toolchain,
+            preparing_consumers,
+            checkout_build_jobs,
+        } => {
+            return super::compatibility::run(
+                root,
+                release,
+                lane,
+                &toolchain,
+                preparing_consumers,
+                checkout_build_jobs,
+            );
+        }
+        Task::PackageConsumers { lane, toolchain } => {
+            return super::package_consumers::run(root, lane, &toolchain);
+        }
+        Task::CompatibilityOwnerResult {
+            lane,
+            toolchain,
+            preparing_consumers,
+        } => {
+            super::compatibility::verify_preparing_consumers(
+                root,
+                lane,
+                &toolchain,
+                preparing_consumers,
+            )?;
+            return Ok(0);
+        }
         Task::Workflow { task } => super::workflow::run_task(root, task)?,
         Task::TestWaprotoFeatures => {
             let mut status = 0;
@@ -220,6 +352,30 @@ pub fn run(root: &Path, task: Task) -> Result<u8> {
             }
             return Ok(status);
         }
+        Task::CheckFeaturePackages { packages } => {
+            ensure!(!packages.is_empty(), "at least one package is required");
+            let mut status = 0;
+            for package in packages {
+                println!("::group::Feature check ({package})");
+                let result = Command::new("cargo")
+                    .args([
+                        "hack",
+                        "check",
+                        "--each-feature",
+                        "--no-dev-deps",
+                        "-p",
+                        &package,
+                    ])
+                    .current_dir(root)
+                    .status();
+                println!("::endgroup::");
+                let rc = xtask_support::exit_code(result?);
+                if status == 0 {
+                    status = rc;
+                }
+            }
+            return Ok(status);
+        }
         Task::FeatureMatrixCrates {
             github_output: output,
         } => {
@@ -237,11 +393,29 @@ pub fn run(root: &Path, task: Task) -> Result<u8> {
                 })
                 .collect::<Result<Vec<_>>>()?;
             names.sort();
-            let text = serde_json::to_string(&names)?;
             if output {
-                github_output("crates", &text)?;
+                // Each crate keeps its own cargo-hack invocation. These
+                // shorter checks can share a runner and its artifact cache.
+                let (short, separate): (Vec<_>, Vec<_>) = names.into_iter().partition(|name| {
+                    matches!(
+                        name.as_str(),
+                        "wacore-appstate"
+                            | "wacore-binary"
+                            | "wacore-derive"
+                            | "wacore-libsignal"
+                            | "wacore-noise"
+                    )
+                });
+                let mut shards: Vec<_> = separate
+                    .into_iter()
+                    .map(|name| json!({ "name": name, "crates": [&name] }))
+                    .collect();
+                if !short.is_empty() {
+                    shards.push(json!({ "name": "wacore support", "crates": short }));
+                }
+                github_output("shards", &serde_json::to_string(&shards)?)?;
             } else {
-                println!("{text}");
+                println!("{}", serde_json::to_string(&names)?);
             }
         }
         Task::TestFeatures { package } => {
@@ -252,7 +426,9 @@ pub fn run(root: &Path, task: Task) -> Result<u8> {
         Task::MeasureBinarySize {
             out_dir,
             skip_build,
-        } => super::size::measure(root, &out_dir, skip_build)?,
+            gate_only,
+            event_head,
+        } => super::size::measure(root, &out_dir, skip_build, gate_only, event_head.as_deref())?,
         Task::BinarySizeReport {
             head,
             base,
@@ -273,6 +449,28 @@ pub fn run(root: &Path, task: Task) -> Result<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn plugins_declare_the_workspace_license_for_downstream_audits() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let meta = metadata(&root).unwrap();
+        let packages = meta["packages"].as_array().unwrap();
+        let sdk = packages
+            .iter()
+            .find(|p| p["name"] == "whatsapp-rust")
+            .unwrap();
+        let license = sdk["license"].as_str().unwrap();
+        let plugins_dir = Path::new(meta["workspace_root"].as_str().unwrap()).join("plugins");
+        let plugins: Vec<_> = packages
+            .iter()
+            .filter(|p| Path::new(p["manifest_path"].as_str().unwrap()).starts_with(&plugins_dir))
+            .collect();
+        assert!(!plugins.is_empty());
+        for plugin in plugins {
+            // publish = false does not exempt a dependency from downstream license audits.
+            assert_eq!(plugin["license"], license, "{}", plugin["name"]);
+        }
+    }
+
     #[test]
     fn security_and_backend_features_cannot_join_the_native_suite() {
         let meta = json!({"packages":[{"name":"sample","features":{"default":[],"danger-skip-cert":[],"tracing":[],"tracing-pii":[],"js":[],"alpha":[]}}]});

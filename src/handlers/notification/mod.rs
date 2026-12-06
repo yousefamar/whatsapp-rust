@@ -1,11 +1,12 @@
+#[cfg(test)]
 use super::traits::StanzaHandler;
 use crate::client::Client;
 use crate::types::events::Event;
+#[cfg(test)]
 use async_trait::async_trait;
 use log::debug;
 use std::sync::Arc;
 use wacore::stanza::wire_tags::NotificationType;
-use wacore::stanza::wire_tags::StanzaTag;
 use wacore_binary::OwnedNodeRef;
 
 /// Handler for `<notification>` stanzas.
@@ -16,32 +17,112 @@ use wacore_binary::OwnedNodeRef;
 /// - Account sync notifications (push name updates)
 /// - Device notifications (device add/remove/update)
 #[derive(Default)]
-pub struct NotificationHandler;
+pub(crate) struct NotificationHandler;
 
+#[cfg(test)]
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 impl StanzaHandler for NotificationHandler {
-    fn tag(&self) -> &'static str {
-        StanzaTag::Notification.as_str()
-    }
-
     async fn handle(
         &self,
         client: Arc<Client>,
         node: Arc<OwnedNodeRef>,
-        _cancelled: &mut bool,
+        cancelled: &mut bool,
     ) -> bool {
-        handle_notification_impl(&client, node).await;
+        let generation = client
+            .connection_generation
+            .load(std::sync::atomic::Ordering::Acquire);
+        let shutdown = client.connection_shutdown_signal();
+        if shutdown.is_fired()
+            || Self::capture_group(&client, &node, &shutdown, generation)
+                .await
+                .is_err()
+        {
+            *cancelled = true;
+            return true;
+        }
+        *cancelled |= !Self::handle_scoped(&client, node, &shutdown, generation).await;
         true
     }
+}
+
+impl NotificationHandler {
+    /// The node dispatcher calls this before interceptors so a claim still records the notification.
+    pub(crate) async fn capture_group(
+        client: &Client,
+        node: &Arc<OwnedNodeRef>,
+        shutdown: &wacore::runtime::ShutdownSignal,
+        generation: u64,
+    ) -> Result<Option<u64>, ()> {
+        let Some(hook) = client.group_notification_durability_hook.get() else {
+            return Ok(None);
+        };
+        if node.get().attrs().optional_string("type").as_deref()
+            != Some(NotificationType::WGp2.as_str())
+        {
+            return Ok(None);
+        }
+        let scope = crate::client::NotificationScope::new(generation, shutdown);
+        let Some(result) = scope
+            .run(client, hook.on_notification(Arc::clone(node)))
+            .await
+        else {
+            return Err(());
+        };
+        if result.is_err() {
+            log::warn!("Group notification capture failed; ACK withheld");
+            return Err(());
+        }
+        // Capture can outlive the socket that received this envelope. Its
+        // durable record remains useful, but old effects must not mutate the
+        // replacement connection or ACK its notification queue.
+        if shutdown.is_fired()
+            || client
+                .connection_generation
+                .load(std::sync::atomic::Ordering::Acquire)
+                != generation
+        {
+            debug!(
+                "Group notification capture completed on a retired connection; effects withheld"
+            );
+            return Err(());
+        }
+        Ok(Some(generation))
+    }
+    pub(crate) async fn handle_scoped(
+        client: &Arc<Client>,
+        node: Arc<OwnedNodeRef>,
+        shutdown: &wacore::runtime::ShutdownSignal,
+        generation: u64,
+    ) -> bool {
+        if shutdown.is_fired() {
+            false
+        } else {
+            handle_notification_scoped(client, node, shutdown, generation).await
+        }
+    }
+}
+
+#[cfg(test)]
+async fn handle_notification_impl(client: &Arc<Client>, node: Arc<OwnedNodeRef>) {
+    let shutdown = client.connection_shutdown_signal();
+    handle_notification_scoped(
+        client,
+        node,
+        &shutdown,
+        client
+            .connection_generation
+            .load(std::sync::atomic::Ordering::Acquire),
+    )
+    .await;
 }
 
 /// Dispatch notification by type.
 ///
 /// Every asynchronous arm is `Box::pin`ned. Awaiting a plain async fn inlines
-/// its state machine into this one, and `async_trait` boxes *this* future on
-/// every inbound `<notification>` — so without the indirection that one
-/// allocation is sized for the union of all the arms, and a
+/// its state machine into this one, retained by both the node dispatcher and
+/// the boxed router handler. Without the indirection their futures carry the
+/// union of all the arms, and a
 /// `<notification type="picture">` pays for `handle_devices_notification`'s
 /// locals. Measured on `benches/inbound_stanza`, a `<notification
 /// type="picture">` allocated 2306 bytes before — of which a single 2272-byte
@@ -53,7 +134,12 @@ impl StanzaHandler for NotificationHandler {
     feature = "tracing",
     tracing::instrument(name = "wa.notif.dispatch", level = "debug", skip_all)
 )]
-async fn handle_notification_impl(client: &Arc<Client>, node: Arc<OwnedNodeRef>) {
+async fn handle_notification_scoped(
+    client: &Arc<Client>,
+    node: Arc<OwnedNodeRef>,
+    shutdown: &wacore::runtime::ShutdownSignal,
+    generation: u64,
+) -> bool {
     let nr = node.get();
     let notification_type = nr.attrs().optional_string("type");
 
@@ -67,9 +153,16 @@ async fn handle_notification_impl(client: &Arc<Client>, node: Arc<OwnedNodeRef>)
         Some(NotificationType::AccountSync) => {
             Box::pin(handle_account_sync_notification(client, nr)).await
         }
-        Some(NotificationType::Devices) => Box::pin(handle_devices_notification(client, nr)).await,
+        Some(NotificationType::Devices) => {
+            if !Box::pin(handle_devices_notification(client, nr)).await {
+                return false;
+            }
+        }
         Some(NotificationType::LinkCodeCompanionReg) => {
-            Box::pin(crate::pair_code::handle_pair_code_notification(client, nr)).await;
+            Box::pin(crate::pair_code::handle_pair_code_notification_scoped(
+                client, nr, shutdown,
+            ))
+            .await;
         }
         Some(NotificationType::CompanionRegRefresh) => {
             Box::pin(handle_companion_reg_refresh(client, nr)).await
@@ -86,7 +179,8 @@ async fn handle_notification_impl(client: &Arc<Client>, node: Arc<OwnedNodeRef>)
             Box::pin(handle_contacts_notification(client, nr)).await
         }
         Some(NotificationType::WGp2) => {
-            Box::pin(handle_group_notification(client, Arc::clone(&node))).await
+            let scope = crate::client::NotificationScope::new(generation, shutdown);
+            return Box::pin(handle_group_notification(client, Arc::clone(&node), scope)).await;
         }
         Some(NotificationType::DisappearingMode) => {
             handle_disappearing_mode_notification(client, nr)
@@ -111,7 +205,7 @@ async fn handle_notification_impl(client: &Arc<Client>, node: Arc<OwnedNodeRef>)
                 ))
                 .await
             {
-                return;
+                return true;
             }
             let other = notification_type.as_deref().unwrap_or_default();
             debug!("Unhandled notification type '{other}', dispatching raw event");
@@ -121,6 +215,7 @@ async fn handle_notification_impl(client: &Arc<Client>, node: Arc<OwnedNodeRef>)
                 .dispatch(Event::Notification(Arc::clone(&node)));
         }
     }
+    true
 }
 
 mod companion_reg;
@@ -128,6 +223,7 @@ mod device;
 mod groups;
 mod privacy_business;
 mod profile;
+mod scheduled;
 
 use companion_reg::*;
 // `pub(crate)` re-export keeps `crate::handlers::notification::handle_local_identity_change`
@@ -136,6 +232,11 @@ pub(crate) use device::*;
 use groups::*;
 use privacy_business::*;
 use profile::*;
+
+#[cfg(test)]
+mod durability_tests;
+#[cfg(test)]
+mod reachout_tests;
 
 #[cfg(test)]
 mod tests {
@@ -249,7 +350,7 @@ mod tests {
 
     #[tokio::test]
     async fn groups_dirty_invalidates_the_named_groups_and_names_no_group_update() {
-        use wacore::client::context::GroupInfo;
+        use wacore::client::context::GroupRoutingInfo;
         use wacore::types::message::AddressingMode;
 
         let (client, collector) = client_with_collector().await;
@@ -270,7 +371,7 @@ mod tests {
             cache
                 .insert(
                     jid.clone(),
-                    Arc::new(GroupInfo::new(
+                    Arc::new(GroupRoutingInfo::new(
                         vec!["12025550101@s.whatsapp.net".parse().unwrap()],
                         AddressingMode::Pn,
                     )),
@@ -1251,6 +1352,7 @@ mod tests {
             GroupNotificationAction::ChangeNumber {
                 new_owner,
                 sub_group_suggestions,
+                ..
             } => {
                 assert_eq!(
                     new_owner.as_ref().map(|j| j.user.as_str()),
@@ -1407,6 +1509,23 @@ mod tests {
             events
         );
 
+        let identity = events
+            .iter()
+            .find_map(|e| match &**e {
+                Event::IdentityChange(e) => Some(e),
+                _ => None,
+            })
+            .unwrap();
+        let json = serde_json::to_value(identity).unwrap();
+        assert_eq!(
+            json["previous_identity_key"],
+            serde_json::json!(vec![7; 32])
+        );
+        assert!(
+            json.get("current_identity_key").is_none(),
+            "the server push carries no replacement key"
+        );
+
         // Device registry cache should be invalidated
         assert!(
             client
@@ -1474,7 +1593,7 @@ mod tests {
         client.subscribe_handler(collector.clone()).detach();
 
         let sender: Jid = "5511777777777@s.whatsapp.net".parse().unwrap();
-        handle_local_identity_change(&client, sender).await;
+        handle_local_identity_change(&client, sender, None).await;
 
         let events = collector.events();
         // The event is dispatched last (after clear_device_record +
@@ -1495,6 +1614,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn local_identity_event_keeps_the_exact_replaced_public_keys() {
+        use wacore::libsignal::protocol::{IdentityKey, PublicKey};
+        let client = create_test_client().await;
+        let collector = Arc::new(TestEventCollector::default());
+        client.subscribe_handler(collector.clone()).detach();
+        let previous = IdentityKey::new(PublicKey::from_djb_public_key_bytes(&[11; 32]).unwrap());
+        let current = IdentityKey::new(PublicKey::from_djb_public_key_bytes(&[22; 32]).unwrap());
+        handle_local_identity_change(&client, Jid::pn("15551234567"), Some((previous, current)))
+            .await;
+        let events = collector.events();
+        let event = events
+            .iter()
+            .find_map(|e| match &**e {
+                Event::IdentityChange(e) => Some(e),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(event.previous_identity_key, Some([11; 32]));
+        assert_eq!(event.current_identity_key, Some([22; 32]));
+        assert!(event.implicit);
+    }
+
+    #[tokio::test]
     async fn test_local_identity_change_skips_self() {
         let client = create_test_client().await;
         let collector = Arc::new(TestEventCollector::default());
@@ -1508,7 +1650,7 @@ mod tests {
             .await;
 
         let sender: Jid = "5511999999999@s.whatsapp.net".parse().unwrap();
-        handle_local_identity_change(&client, sender).await;
+        handle_local_identity_change(&client, sender, None).await;
 
         assert!(
             collector.events().is_empty(),
@@ -1523,7 +1665,7 @@ mod tests {
         client.subscribe_handler(collector.clone()).detach();
 
         let sender: Jid = "5511777777777:5@s.whatsapp.net".parse().unwrap();
-        handle_local_identity_change(&client, sender).await;
+        handle_local_identity_change(&client, sender, None).await;
 
         assert!(
             collector.events().is_empty(),
@@ -1570,6 +1712,44 @@ mod tests {
             .await
             .unwrap();
         assert!(has_identity.is_none(), "identity key should be deleted");
+    }
+
+    #[tokio::test]
+    async fn identity_change_resets_a_status_only_legacy_identity_and_session() {
+        use wacore::libsignal::protocol::SessionRecord;
+        use wacore::types::jid::JidExt;
+        let client = create_test_client().await;
+        let peer = Jid::pn("15550000002");
+        let status =
+            wacore::types::jid::status_session_address(&peer.to_protocol_address()).unwrap();
+        client
+            .signal_cache
+            .put_session(&status, SessionRecord::new_fresh())
+            .await;
+        client.signal_cache.put_identity(&status, &[7; 32]).await;
+        let node = NodeBuilder::new("notification")
+            .attr("type", "encrypt")
+            .attr("from", peer)
+            .attr("id", "STATUS-IDENTITY-RESET")
+            .children([NodeBuilder::new("identity").build()])
+            .build();
+        handle_notification_impl(&client, node_to_arc(node)).await;
+        let backend = client.persistence_manager.backend();
+        assert!(
+            !client
+                .signal_cache
+                .has_session(&status, &*backend)
+                .await
+                .unwrap()
+        );
+        assert!(
+            client
+                .signal_cache
+                .get_identity(&status, &*backend)
+                .await
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[tokio::test]

@@ -1,9 +1,9 @@
 use crate::stanza::BusinessSubscription;
+use crate::time::Timestamp;
 use crate::types::call::{CallEndedElsewhere, IncomingCall, MissedCall};
 use crate::types::message::MessageInfo;
-use crate::types::presence::{ChatPresence, ChatPresenceMedia, ReceiptType};
+use crate::types::presence::{ChatActivity, PresenceStatus, ReceiptType};
 use bytes::Bytes;
-use chrono::{DateTime, Duration, Utc};
 use portable_atomic::{AtomicU64, Ordering};
 use serde::Serialize;
 use std::borrow::Cow;
@@ -204,6 +204,28 @@ impl Serialize for LazyHistorySync {
     }
 }
 
+// One declaration owns the enum and its authoritative public enumeration.
+macro_rules! event_kinds {
+    ($(#[$enum_attr:meta])* pub enum $name:ident {
+        $($(#[$variant_attr:meta])* $variant:ident,)*
+    }) => {
+        $(#[$enum_attr])*
+        pub enum $name {
+            $($(#[$variant_attr])* $variant,)*
+        }
+
+        impl $name {
+            /// All declared kinds in discriminant order, including retired slots.
+            ///
+            /// Hosts can walk this list to test their handling or registration
+            /// coverage when upgrading. New kinds are appended; matches still
+            /// require a wildcard because this enum is non-exhaustive.
+            pub const ALL: &'static [Self] = &[$(Self::$variant,)*];
+        }
+    };
+}
+
+event_kinds! {
 /// Discriminant for each [`Event`] variant, used to express handler interest
 /// without materializing the event. One per `Event` variant; the value doubles
 /// as a bit index in [`EventInterest`], so there can be at most 128 kinds.
@@ -292,9 +314,20 @@ pub enum EventKind {
     ClientExpirationChanged,
     OfflineSyncInterrupted,
     LockChatUpdate,
-    // When adding a variant, mind the 128-kind ceiling below (EventInterest packs
-    // each discriminant as a bit in a u128) and keep the guard pointing at the
-    // last variant.
+    FavoriteStickerUpdate,
+    RemoveRecentStickerUpdate,
+    FavoritesUpdate,
+    StatusPrivacyUpdate,
+    ReachoutTimelockUpdate,
+    CallLogHistory,
+    UnarchiveChatsSettingUpdate,
+    LabelSublistUpdate,
+    CompanionCodeRequest,
+    FullHistorySyncOnDemandResponse,
+    ScheduledMessageRevealed,
+    ScheduledMessagePosted,
+    // Append new kinds here. The list and capacity guard are generated/derived.
+}
 }
 
 impl EventKind {
@@ -305,7 +338,19 @@ impl EventKind {
 
 // Build-time tripwire: a new variant that would overflow EventInterest's bitmask
 // fails compilation instead of silently corrupting the mask at runtime.
-const _: () = assert!((EventKind::LockChatUpdate as u8) < EventKind::CAPACITY);
+const _: () = {
+    let kinds = EventKind::ALL;
+    assert!(!kinds.is_empty());
+    assert!(kinds.len() <= EventKind::CAPACITY as usize);
+    let last = kinds[kinds.len() - 1] as usize;
+    assert!(last < EventKind::CAPACITY as usize);
+    assert!(last == kinds.len() - 1);
+    let mut i = 0;
+    while i < kinds.len() {
+        assert!(kinds[i] as usize == i);
+        i += 1;
+    }
+};
 
 /// A set of [`EventKind`]s a handler wants delivered. Producers can query the
 /// aggregate interest before building expensive payloads, and dispatch avoids
@@ -355,7 +400,15 @@ impl EventInterest {
     }
 }
 
+/// Host-implementable synchronous delivery on the core bus dispatch path.
+///
+/// The bus calls each interested registration inline, outside its table lock.
+/// Implementations must return promptly: enqueue with a non-blocking operation
+/// or schedule host-owned work rather than waiting for space, I/O or user code.
+/// Async callback adapters are separate; this trait does not spawn or await work.
 pub trait EventHandler: crate::sync_marker::MaybeSendSync {
+    /// Observe one bus fact. Any queued/spawned work and its cancellation policy
+    /// belong to the implementation, not to the bus or Subscription.
     fn handle_event(&self, event: Arc<Event>);
 
     /// Registration-time interest hint used by
@@ -402,7 +455,17 @@ pub struct ChannelEventStats {
 }
 
 impl ChannelEventHandler {
+    /// Bounded by default: 256 waiting events, dropping newest on overflow.
+    /// This replaces the historical unlimited default; use [`Self::unbounded`]
+    /// only when the host supplies its own memory/consumer lifetime bound.
+    /// See [`Self::stats`] for enqueue, full and closed outcomes.
     pub fn new() -> (Arc<Self>, async_channel::Receiver<Arc<Event>>) {
+        Self::with_capacity(256)
+    }
+
+    /// Explicitly unlimited mailbox. Slow or absent consumers can retain every
+    /// event indefinitely; dispatch still never waits for the receiver.
+    pub fn unbounded() -> (Arc<Self>, async_channel::Receiver<Arc<Event>>) {
         let (tx, rx) = async_channel::unbounded();
         (Arc::new(Self::from_sender(tx)), rx)
     }
@@ -575,6 +638,8 @@ impl CoreEventBusInner {
 ///
 /// Dropping it removes the handler. A dispatch that already cloned the old
 /// snapshot may still complete once, while later dispatches cannot see it.
+/// Removal does not retract channel-enqueued events or cancel work a handler
+/// already spawned. Adapter-specific cancellation/lifetime policies still apply.
 #[must_use = "dropping the subscription immediately unregisters the event handler"]
 pub struct Subscription {
     bus: std::sync::Weak<CoreEventBusInner>,
@@ -856,6 +921,15 @@ pub struct IdentityChange {
     /// decrypt (mirrors WA Web `saveIdentity` -> `handleNewIdentity`), `false`
     /// when triggered by the server's `<identity/>` notification.
     pub implicit: bool,
+    /// Previous raw Curve25519 public identity key, without the Signal type byte.
+    /// Absent when a custom store reports a change without retaining the keys,
+    /// or a storage error prevented reading the prior key.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub previous_identity_key: Option<[u8; 32]>,
+    /// Replacement raw public key. Server identity notifications contain no new
+    /// key, so this is absent until a subsequent key fetch or local replacement.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub current_identity_key: Option<[u8; 32]>,
 }
 
 /// Type of business status update.
@@ -912,8 +986,8 @@ pub struct BusinessStatusUpdate {
     /// The business account whose status changed.
     pub jid: Jid,
     pub update_type: BusinessUpdateType,
-    #[serde(with = "chrono::serde::ts_seconds")]
-    pub timestamp: DateTime<Utc>,
+    #[serde(with = "crate::time::serde_seconds")]
+    pub timestamp: Timestamp,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target_jid: Option<Jid>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -942,8 +1016,8 @@ pub struct DisappearingModeChanged {
     pub duration: u32,
     /// When the setting was changed.
     /// Consumers should only apply this if it's newer than their stored value.
-    #[serde(with = "chrono::serde::ts_seconds")]
-    pub setting_timestamp: DateTime<Utc>,
+    #[serde(with = "crate::time::serde_seconds")]
+    pub setting_timestamp: Timestamp,
 }
 
 /// An event dispatched by the client to registered handlers.
@@ -1204,10 +1278,76 @@ pub enum Event {
 
     /// A chat was locked or unlocked on a linked device (`lock` syncd
     /// mutation, `LockChatAction.locked`).
+    LockChatUpdate(LockChatUpdate),
+
+    /// A sticker was added to or removed from favorites on a linked device
+    /// (`favoriteSticker` syncd mutation, `StickerAction.isFavorite`).
+    FavoriteStickerUpdate(FavoriteStickerUpdate),
+
+    /// A sticker was removed from the recent-stickers list on a linked device
+    /// (`removeRecentSticker` syncd mutation).
+    RemoveRecentStickerUpdate(RemoveRecentStickerUpdate),
+
+    /// The favorite chats list changed on a linked device (`favorites` syncd
+    /// mutation, `FavoritesAction.favorites`).
     ///
     /// Last, like every new variant: a binary `Serialize` format writes the
     /// variant index, so inserting in the middle renumbers everything after it.
-    LockChatUpdate(LockChatUpdate),
+    FavoritesUpdate(FavoritesUpdate),
+    StatusPrivacyUpdate(StatusPrivacyUpdate),
+
+    /// The server pushed account reachout restriction state. The raw
+    /// [`Event::MexNotification`] is also delivered to interested consumers.
+    ReachoutTimelockUpdate(ReachoutTimelockUpdate),
+
+    /// One call record from a successfully processed pairing-history chunk.
+    /// Distinct from the app-state mutation envelope in [`Event::CallLogSync`].
+    CallLogHistory(CallLogHistory),
+
+    /// The account's "Keep chats archived" setting changed on a linked device
+    /// (`setting_unarchiveChats` syncd mutation,
+    /// `UnarchiveChatsSetting.unarchiveChats`).
+    UnarchiveChatsSettingUpdate(UnarchiveChatsSettingUpdate),
+
+    /// A chat's sublist entry was upserted or removed (`label_sublist`).
+    LabelSublistUpdate(LabelSublistUpdate),
+    CompanionCodeRequest(CompanionCodeRequest),
+
+    /// The primary phone answered a full history sync request
+    /// (`FULL_HISTORY_SYNC_ON_DEMAND` peer data operation).
+    FullHistorySyncOnDemandResponse(FullHistorySyncOnDemandResponse),
+    /// The server released the key for an incoming scheduled message.
+    ScheduledMessageRevealed(Box<ScheduledMessageRevealed>),
+    /// The server reported the outcome of publishing an outgoing scheduled message.
+    ScheduledMessagePosted(ScheduledMessagePosted),
+}
+
+/// Match this notification to a retained envelope by reveal key ID and chat.
+#[derive(Debug, Clone, Serialize, bon::Builder)]
+#[non_exhaustive]
+pub struct ScheduledMessageRevealed {
+    pub reveal_key_id: wacore_binary::CompactString,
+    #[serde(skip)]
+    pub reveal_key: crate::scheduled::ScheduledRevealKey,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chat: Option<Jid>,
+    /// Unix seconds when the notification includes the scheduled time.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scheduled_at: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, bon::Builder)]
+#[non_exhaustive]
+pub struct ScheduledMessagePosted {
+    pub reveal_key_id: wacore_binary::CompactString,
+    /// Server status. Unknown values are retained verbatim.
+    pub status: wacore_binary::CompactString,
+}
+
+impl ScheduledMessagePosted {
+    pub fn was_posted(&self) -> bool {
+        self.status == "SUCCESS"
+    }
 }
 
 /// Payload for [`Event::PairPasskeyRequest`].
@@ -1249,6 +1389,30 @@ pub struct MexNotification {
     pub payload: serde_json::Value,
 }
 
+/// The same concrete state returned by the typed account reachout query.
+/// Optional fields and unknown enforcement strings are preserved without
+/// normalizing the server's deadline or inventing defaults.
+pub use crate::iq::mex_operations::fetch_reachout_timelock::Xwa2FetchAccountReachoutTimelock as ReachoutTimelock;
+
+/// Payload for [`Event::ReachoutTimelockUpdate`].
+///
+/// Emitted for `NotificationUserReachoutTimelockUpdate`, before its raw MEX
+/// twin. This reports state, not an automatic outgoing-message enforcement
+/// policy. In particular, `state.is_active == Some(false)` reports a lifted
+/// restriction; `None` makes no assertion about whether it is active.
+#[derive(Debug, Clone, Serialize, bon::Builder)]
+#[non_exhaustive]
+pub struct ReachoutTimelockUpdate {
+    /// Decoded using the pull query's state type and deserializer.
+    pub state: ReachoutTimelock,
+    /// Source of the notification, if present.
+    pub from: Option<Jid>,
+    /// Transport stanza ID, if present.
+    pub stanza_id: Option<String>,
+    /// Verbatim backlog marker, if present; not coerced to a boolean.
+    pub offline: Option<String>,
+}
+
 impl Event {
     /// The [`EventKind`] discriminant for this event, used by the bus to test
     /// handler interest before materializing the event.
@@ -1264,6 +1428,8 @@ impl Event {
             Event::PairingCodeRefresh(_) => EventKind::PairingCodeRefresh,
             Event::PairingCodeError(_) => EventKind::PairingCodeError,
             Event::PairingQrCodesExhausted(_) => EventKind::PairingQrCodesExhausted,
+            Event::CompanionCodeRequest(_) => EventKind::CompanionCodeRequest,
+            Event::FullHistorySyncOnDemandResponse(_) => EventKind::FullHistorySyncOnDemandResponse,
             Event::QrScannedWithoutMultidevice(_) => EventKind::QrScannedWithoutMultidevice,
             Event::ClientOutdated(_) => EventKind::ClientOutdated,
             Event::Messages(_) => EventKind::Messages,
@@ -1302,9 +1468,17 @@ impl Event {
             Event::ContactRemoved(_) => EventKind::ContactRemoved,
             Event::EncDecryptFailed(_) => EventKind::EncDecryptFailed,
             Event::CallLogSync(_) => EventKind::CallLogSync,
+            Event::CallLogHistory(_) => EventKind::CallLogHistory,
+            Event::UnarchiveChatsSettingUpdate(_) => EventKind::UnarchiveChatsSettingUpdate,
+            Event::LabelSublistUpdate(_) => EventKind::LabelSublistUpdate,
             Event::ClientExpirationChanged(_) => EventKind::ClientExpirationChanged,
             Event::OfflineSyncInterrupted(_) => EventKind::OfflineSyncInterrupted,
             Event::LockChatUpdate(_) => EventKind::LockChatUpdate,
+            Event::FavoriteStickerUpdate(_) => EventKind::FavoriteStickerUpdate,
+            Event::RemoveRecentStickerUpdate(_) => EventKind::RemoveRecentStickerUpdate,
+            Event::FavoritesUpdate(_) => EventKind::FavoritesUpdate,
+            Event::StatusPrivacyUpdate(_) => EventKind::StatusPrivacyUpdate,
+            Event::ReachoutTimelockUpdate(_) => EventKind::ReachoutTimelockUpdate,
             Event::HistorySync(_) => EventKind::HistorySync,
             Event::OfflineSyncPreview(_) => EventKind::OfflineSyncPreview,
             Event::OfflineSyncCompleted(_) => EventKind::OfflineSyncCompleted,
@@ -1326,6 +1500,8 @@ impl Event {
             Event::PairPasskeyConfirmation(_) => EventKind::PairPasskeyConfirmation,
             Event::PairPasskeyError(_) => EventKind::PairPasskeyError,
             Event::ServerAck(_) => EventKind::ServerAck,
+            Event::ScheduledMessageRevealed(_) => EventKind::ScheduledMessageRevealed,
+            Event::ScheduledMessagePosted(_) => EventKind::ScheduledMessagePosted,
         }
     }
 
@@ -1376,6 +1552,43 @@ pub struct InboundMessage {
     /// threading link, so it surfaces here. Boxed: rare.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub comment_target: Option<Box<wa::MessageKey>>,
+}
+
+impl InboundMessage {
+    /// A retained ciphertext can be opened with the corresponding reveal notification.
+    pub fn scheduled_message(&self) -> Option<crate::scheduled::ScheduledMessage<'_>> {
+        crate::scheduled::ScheduledMessage::from_message(&self.message)
+    }
+
+    /// The inline schedule, when its reveal key ID matches the decrypted envelope.
+    pub fn scheduled_metadata(&self) -> Option<&crate::scheduled::ScheduledMessageMetadata> {
+        let metadata = self.info.meta_info.as_ref()?.scheduled.as_deref()?;
+        (metadata.reveal_key_id == self.scheduled_message()?.reveal_key_id()).then_some(metadata)
+    }
+
+    /// Borrow addressing and origin metadata, without cloning either protobuf.
+    pub fn message_ref(
+        &self,
+    ) -> Result<super::message_ref::MessageRef<'_>, super::message_ref::MessageRefError> {
+        self.try_into()
+    }
+
+    /// Newsletter envelopes retain independent optional client/server ids.
+    /// Generic live envelopes do not establish author ownership, so `from_me`
+    /// remains unknown rather than promoting the parser's default `false`.
+    pub fn newsletter_ref(
+        &self,
+    ) -> Result<super::message_ref::NewsletterMessageRef<'_>, super::message_ref::MessageRefError>
+    {
+        use super::message_ref::{MessageId, NewsletterMessageRef, ServerMessageId};
+        NewsletterMessageRef::new(
+            &self.info.source.chat,
+            (!self.info.id.is_empty())
+                .then(|| MessageId::new(self.info.id.as_str()))
+                .transpose()?,
+            self.info.newsletter_server_id.map(ServerMessageId::new),
+        )
+    }
 }
 
 /// How a [`MessageBatch`] was delivered. This describes the delivery shape,
@@ -1444,8 +1657,8 @@ impl<'a> IntoIterator for &'a MessageBatch {
     }
 }
 
-/// A newsletter live update notification, typically containing updated
-/// reaction counts for one or more messages.
+/// A newsletter live update notification: the current counters (reactions,
+/// forwards, poll tallies) of one or more messages.
 #[derive(Debug, Clone, Serialize, bon::Builder)]
 #[non_exhaustive]
 pub struct NewsletterLiveUpdate {
@@ -1455,11 +1668,33 @@ pub struct NewsletterLiveUpdate {
 }
 
 /// A single message entry in a newsletter live update.
+///
+/// Carries the children a captured `<live_updates>` notification showed on a
+/// `<message>`: `<forwards_count>` and `<reactions>` on every one, `<votes>`
+/// on polls only, and never `<meta>` or `<plaintext>`. The other history
+/// counters (views, responses) were not seen live and are not modelled here.
 #[derive(Debug, Clone, Serialize, bon::Builder)]
 #[non_exhaustive]
 pub struct NewsletterLiveUpdateMessage {
     pub server_id: u64,
     pub reactions: Vec<NewsletterLiveUpdateReaction>,
+    /// Per-option poll tallies. Empty on a message that is not a poll.
+    #[builder(default)]
+    pub votes: Vec<NewsletterLiveUpdatePollVote>,
+    /// How many times the message was forwarded. `None` when the node is
+    /// absent, which is not the same as a count of zero.
+    pub forwards_count: Option<u64>,
+}
+
+impl NewsletterLiveUpdateMessage {
+    /// Counter updates identify content by server id only, not client id.
+    pub fn message_ref<'a>(
+        &self,
+        chat: &'a Jid,
+    ) -> Result<super::message_ref::NewsletterMessageRef<'a>, super::message_ref::MessageRefError>
+    {
+        super::message_ref::NewsletterMessageRef::new(chat, None, Some(self.server_id.into()))
+    }
 }
 
 /// A reaction count in a newsletter live update.
@@ -1467,6 +1702,16 @@ pub struct NewsletterLiveUpdateMessage {
 #[non_exhaustive]
 pub struct NewsletterLiveUpdateReaction {
     pub code: String,
+    pub count: u64,
+}
+
+/// A poll option's tally in a newsletter live update, keyed the same way as
+/// the history tallies: by the SHA-256 of the option name
+/// ([`crate::poll::compute_option_hash`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, bon::Builder)]
+#[non_exhaustive]
+pub struct NewsletterLiveUpdatePollVote {
+    pub option_hash: [u8; 32],
     pub count: u64,
 }
 
@@ -1507,6 +1752,31 @@ pub struct PairingCode {
     /// The 8-character pairing code to display.
     pub code: String,
     /// Approximate validity duration (~180 seconds).
+    pub timeout: std::time::Duration,
+}
+
+/// An identifier for a primary-side request in this process. It is not a
+/// pairing reference or authorization token and cannot survive a reconnect.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct CompanionCodeRequestId(crate::pair_code::PairCodeClaim);
+
+impl CompanionCodeRequestId {
+    pub fn fresh() -> Self {
+        Self(crate::pair_code::PairCodeClaim::next())
+    }
+}
+
+/// A companion asked this primary to approve a code. The host obtains the code
+/// from the user and submits this ID to its primary link API. No reference,
+/// Noise key, wrapped key or code is exposed in the event.
+#[derive(Debug, Clone, Serialize, bon::Builder)]
+#[non_exhaustive]
+pub struct CompanionCodeRequest {
+    pub request_id: CompanionCodeRequestId,
+    pub platform: Option<crate::companion_reg::CompanionQrPlatform>,
+    pub display: Option<String>,
+    /// Remaining local admission window, not a service expiry guarantee.
     pub timeout: std::time::Duration,
 }
 
@@ -1769,7 +2039,8 @@ pub struct TemporaryBan {
     /// a ban stanza missing `code`/`expire`, or carrying one that does not,
     /// surfaces as [`Event::ConnectFailure`] instead, the way WA Web rejects it
     /// rather than inventing a zero.
-    pub expire: Duration,
+    #[serde(serialize_with = "crate::time::serialize_duration")]
+    pub expire: std::time::Duration,
     /// The server's `message` attribute, when present.
     pub message: Option<String>,
     /// Support/appeal link the official UI opens for the ban.
@@ -2285,9 +2556,16 @@ pub struct UndecryptableMessage {
 #[derive(Debug, Clone, Serialize, bon::Builder)]
 #[non_exhaustive]
 pub struct Receipt {
+    /// `sender` identifies the receipt actor, not the author of the referenced
+    /// message. For Status, `chat` stays `status@broadcast`, `sender` comes from
+    /// `participant`, and an explicit `recipient` names the post author.
+    /// `is_from_me` on Status describes our receipt, not our post; own reads and
+    /// plays use the corresponding self receipt type. An absent/invalid Status
+    /// participant retains the broadcast sender fallback without a sender alias.
+    /// Missing aliases and post authors are not filled from cached identities.
     pub source: crate::types::message::MessageSource,
     pub message_ids: Vec<MessageId>,
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: Timestamp,
     pub r#type: ReceiptType,
     /// True when the receipt carried the `offline` attribute, i.e. it was drained
     /// from the server's offline queue on reconnect rather than delivered live.
@@ -2312,18 +2590,27 @@ pub struct ServerAck {
     /// Server timestamp from the ack's `t` attribute, when present. For a
     /// message ack this is the authoritative send timestamp (whatsmeow reads
     /// the same attribute into `SendResponse.Timestamp`).
-    pub timestamp: Option<DateTime<Utc>>,
+    pub timestamp: Option<Timestamp>,
     /// Nack code (e.g. `"479"`) when the server rejected the stanza; `None`
     /// for a plain ack.
     pub error: Option<String>,
+}
+
+impl ServerAck {
+    /// The acknowledged operation's id, not its target content id. Check class,
+    /// chat and `error` separately; an ACK does not prove recipient delivery.
+    pub fn stanza_id(
+        &self,
+    ) -> Result<super::message_ref::StanzaId, super::message_ref::MessageRefError> {
+        super::message_ref::StanzaId::new(&self.id)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, bon::Builder)]
 #[non_exhaustive]
 pub struct ChatPresenceUpdate {
     pub source: crate::types::message::MessageSource,
-    pub state: ChatPresence,
-    pub media: ChatPresenceMedia,
+    pub state: ChatActivity,
 }
 
 #[derive(Debug, Clone, Serialize, bon::Builder)]
@@ -2331,8 +2618,9 @@ pub struct ChatPresenceUpdate {
 pub struct PresenceUpdate {
     /// The contact whose presence changed.
     pub from: Jid,
-    pub unavailable: bool,
-    pub last_seen: Option<DateTime<Utc>>,
+    /// Global availability, directly reusable with `client.presence().set` in the SDK.
+    pub status: PresenceStatus,
+    pub last_seen: Option<Timestamp>,
 }
 
 #[derive(Debug, Clone, Serialize, bon::Builder)]
@@ -2344,7 +2632,7 @@ pub struct PictureUpdate {
     /// (the admin who changed it). `None` for personal picture updates.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub author: Option<Jid>,
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: Timestamp,
     /// Whether the picture was removed (true) or set/updated (false).
     pub removed: bool,
     /// The server-assigned picture ID (from `<set id="..."/>`). `None` for deletions.
@@ -2358,7 +2646,7 @@ pub struct UserAboutUpdate {
     /// The contact whose about text changed.
     pub jid: Jid,
     pub status: String,
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: Timestamp,
 }
 
 /// A contact's profile changed (server notification).
@@ -2374,7 +2662,7 @@ pub struct UserAboutUpdate {
 pub struct ContactUpdated {
     /// The contact whose profile was updated.
     pub jid: Jid,
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: Timestamp,
 }
 
 /// A contact changed their phone number.
@@ -2401,7 +2689,7 @@ pub struct ContactNumberChanged {
     /// New LID (if provided by server).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub new_lid: Option<Jid>,
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: Timestamp,
 }
 
 /// Server requests a full contact re-sync.
@@ -2411,8 +2699,8 @@ pub struct ContactNumberChanged {
 #[non_exhaustive]
 pub struct ContactSyncRequested {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub after: Option<DateTime<Utc>>,
-    pub timestamp: DateTime<Utc>,
+    pub after: Option<Timestamp>,
+    pub timestamp: Timestamp,
 }
 
 /// Group update notification.
@@ -2449,7 +2737,7 @@ pub struct GroupUpdate {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub participant_country_code: Option<String>,
     /// When the change occurred
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: Timestamp,
     /// Whether the group uses LID addressing mode
     pub is_lid_addressing_mode: bool,
     /// Whether participant identity information was incomplete in the source stanza.
@@ -2469,7 +2757,11 @@ pub struct GroupUpdate {
 pub struct ContactUpdate {
     /// The chat/contact this sync action applies to.
     pub jid: Jid,
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: Timestamp,
+    /// The timestamp the mutation itself carried. `None` when it carried none,
+    /// or one outside `Timestamp`'s range: `timestamp` then holds a fallback
+    /// (the Unix epoch or the dispatch time), not an instant the server sent.
+    pub action_timestamp: Option<Timestamp>,
     pub action: Box<wa::sync_action_value::ContactAction>,
     pub from_full_sync: bool,
 }
@@ -2479,7 +2771,11 @@ pub struct ContactUpdate {
 pub struct PinUpdate {
     /// The chat being pinned or unpinned.
     pub jid: Jid,
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: Timestamp,
+    /// The timestamp the mutation itself carried. `None` when it carried none,
+    /// or one outside `Timestamp`'s range: `timestamp` then holds a fallback
+    /// (the Unix epoch or the dispatch time), not an instant the server sent.
+    pub action_timestamp: Option<Timestamp>,
     pub action: Box<wa::sync_action_value::PinAction>,
     pub from_full_sync: bool,
 }
@@ -2489,7 +2785,11 @@ pub struct PinUpdate {
 pub struct MuteUpdate {
     /// The chat being muted or unmuted.
     pub jid: Jid,
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: Timestamp,
+    /// The timestamp the mutation itself carried. `None` when it carried none,
+    /// or one outside `Timestamp`'s range: `timestamp` then holds a fallback
+    /// (the Unix epoch or the dispatch time), not an instant the server sent.
+    pub action_timestamp: Option<Timestamp>,
     pub action: Box<wa::sync_action_value::MuteAction>,
     pub from_full_sync: bool,
 }
@@ -2500,7 +2800,11 @@ pub struct LockChatUpdate {
     /// The chat being locked or unlocked (chat lock, the hidden
     /// "locked chats" folder on the primary device).
     pub jid: Jid,
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: Timestamp,
+    /// The timestamp the mutation itself carried. `None` when it carried none,
+    /// or one outside `Timestamp`'s range: `timestamp` then holds a fallback
+    /// (the Unix epoch or the dispatch time), not an instant the server sent.
+    pub action_timestamp: Option<Timestamp>,
     pub action: Box<wa::sync_action_value::LockChatAction>,
     pub from_full_sync: bool,
 }
@@ -2510,7 +2814,11 @@ pub struct LockChatUpdate {
 pub struct ArchiveUpdate {
     /// The chat being archived or unarchived.
     pub jid: Jid,
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: Timestamp,
+    /// The timestamp the mutation itself carried. `None` when it carried none,
+    /// or one outside `Timestamp`'s range: `timestamp` then holds a fallback
+    /// (the Unix epoch or the dispatch time), not an instant the server sent.
+    pub action_timestamp: Option<Timestamp>,
     pub action: Box<wa::sync_action_value::ArchiveChatAction>,
     pub from_full_sync: bool,
 }
@@ -2525,7 +2833,11 @@ pub struct StarUpdate {
     pub participant_jid: Option<Jid>,
     pub message_id: String,
     pub from_me: bool,
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: Timestamp,
+    /// The timestamp the mutation itself carried. `None` when it carried none,
+    /// or one outside `Timestamp`'s range: `timestamp` then holds a fallback
+    /// (the Unix epoch or the dispatch time), not an instant the server sent.
+    pub action_timestamp: Option<Timestamp>,
     pub action: Box<wa::sync_action_value::StarAction>,
     pub from_full_sync: bool,
 }
@@ -2535,7 +2847,11 @@ pub struct StarUpdate {
 pub struct MarkChatAsReadUpdate {
     /// The chat being marked as read or unread.
     pub jid: Jid,
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: Timestamp,
+    /// The timestamp the mutation itself carried. `None` when it carried none,
+    /// or one outside `Timestamp`'s range: `timestamp` then holds a fallback
+    /// (the Unix epoch or the dispatch time), not an instant the server sent.
+    pub action_timestamp: Option<Timestamp>,
     pub action: Box<wa::sync_action_value::MarkChatAsReadAction>,
     pub from_full_sync: bool,
 }
@@ -2547,7 +2863,14 @@ pub struct DeleteChatUpdate {
     pub jid: Jid,
     /// From the index, not the proto — DeleteChatAction only has messageRange.
     pub delete_media: bool,
-    pub timestamp: DateTime<Utc>,
+    /// When the mutation was made, not which messages it covers: that bound is
+    /// `action.message_range`, and WA Web's `WAWebDeleteChatSync` deletes by it
+    /// without reading this timestamp.
+    pub timestamp: Timestamp,
+    /// The timestamp the mutation itself carried. `None` when it carried none,
+    /// or one outside `Timestamp`'s range: `timestamp` then holds a fallback
+    /// (the Unix epoch or the dispatch time), not an instant the server sent.
+    pub action_timestamp: Option<Timestamp>,
     pub action: Box<wa::sync_action_value::DeleteChatAction>,
     pub from_full_sync: bool,
 }
@@ -2562,7 +2885,14 @@ pub struct ClearChatUpdate {
     pub delete_starred: bool,
     /// From the index, not the proto.
     pub delete_media: bool,
-    pub timestamp: DateTime<Utc>,
+    /// When the mutation was made, not which messages it covers: that bound is
+    /// `action.message_range`. WA Web's `WAWebClearChatSync` reads the
+    /// timestamp only to keep messages starred after it.
+    pub timestamp: Timestamp,
+    /// The timestamp the mutation itself carried. `None` when it carried none,
+    /// or one outside `Timestamp`'s range: `timestamp` then holds a fallback
+    /// (the Unix epoch or the dispatch time), not an instant the server sent.
+    pub action_timestamp: Option<Timestamp>,
     pub action: Box<wa::sync_action_value::ClearChatAction>,
     pub from_full_sync: bool,
 }
@@ -2575,7 +2905,11 @@ pub struct UserStatusMuteUpdate {
     pub jid: Jid,
     /// `true` = status muted, `false` = unmuted.
     pub muted: bool,
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: Timestamp,
+    /// The timestamp the mutation itself carried. `None` when it carried none,
+    /// or one outside `Timestamp`'s range: `timestamp` then holds a fallback
+    /// (the Unix epoch or the dispatch time), not an instant the server sent.
+    pub action_timestamp: Option<Timestamp>,
     pub action: Box<wa::sync_action_value::UserStatusMuteAction>,
     pub from_full_sync: bool,
 }
@@ -2588,7 +2922,11 @@ pub struct DeleteMessageForMeUpdate {
     pub participant_jid: Option<Jid>,
     pub message_id: String,
     pub from_me: bool,
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: Timestamp,
+    /// The timestamp the mutation itself carried. `None` when it carried none,
+    /// or one outside `Timestamp`'s range: `timestamp` then holds a fallback
+    /// (the Unix epoch or the dispatch time), not an instant the server sent.
+    pub action_timestamp: Option<Timestamp>,
     pub action: Box<wa::sync_action_value::DeleteMessageForMeAction>,
     pub from_full_sync: bool,
 }
@@ -2600,7 +2938,15 @@ pub struct DeleteMessageForMeUpdate {
 pub struct LabelEditUpdate {
     /// The label identifier (the index key, not a JID).
     pub label_id: String,
-    pub timestamp: DateTime<Utc>,
+    /// Legacy action time: the Unix epoch when absent, local dispatch time
+    /// when the carried value is outside `Timestamp`'s range.
+    pub timestamp: Timestamp,
+    /// The mutation's timestamp in milliseconds, converted without a fallback.
+    /// `None` when absent or outside `Timestamp`'s range; explicit zero is
+    /// `Some` of the Unix epoch. This is not a server receipt time and does
+    /// not classify a mutation as replayed or live. See `from_full_sync` for
+    /// whether the event was dispatched during a full sync.
+    pub action_timestamp: Option<Timestamp>,
     pub action: Box<wa::sync_action_value::LabelEditAction>,
     pub from_full_sync: bool,
 }
@@ -2614,9 +2960,74 @@ pub struct LabelAssociationUpdate {
     pub label_id: String,
     /// The chat the label was associated with or removed from.
     pub chat_jid: Jid,
-    pub timestamp: DateTime<Utc>,
+    /// Legacy action time: the Unix epoch when absent, local dispatch time
+    /// when the carried value is outside `Timestamp`'s range.
+    pub timestamp: Timestamp,
+    /// The mutation's timestamp in milliseconds, converted without a fallback.
+    /// `None` when absent or outside `Timestamp`'s range; explicit zero is
+    /// `Some` of the Unix epoch. This is not a server receipt time and does
+    /// not classify a mutation as replayed or live. See `from_full_sync` for
+    /// whether the event was dispatched during a full sync.
+    pub action_timestamp: Option<Timestamp>,
     pub action: Box<wa::sync_action_value::LabelAssociationAction>,
     pub from_full_sync: bool,
+}
+
+/// A change to the entry keyed by `(predefined_id, chat_jid)` in a sublist.
+/// This does not assign or remove the parent label and does not reorder lists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
+pub enum LabelSublistChange {
+    /// Replace the entry's sublist ID, including when it already exists.
+    /// Unknown numeric IDs are retained; zero is a value, not a removal.
+    Upsert { sub_list_id: i32 },
+    /// Delete the entry. The wire does not carry its previous sublist ID.
+    Remove,
+}
+
+/// An inbound `label_sublist` mutation, distinct from [`LabelAssociationUpdate`].
+///
+/// Apply this as an upsert or removal keyed by `(predefined_id, chat_jid)` to
+/// make repeated delivery idempotent. It describes the received mutation, not
+/// a comparison against a stored previous value; delivery is not exactly once.
+/// The SDK keeps no sublist membership store and does not synthesize removals
+/// when a parent label is deleted or a snapshot omits an entry.
+///
+/// WhatsApp Web's AI handoff/responding filters use thread-control state;
+/// this event alone does not describe membership of those computed lists.
+#[derive(Debug, Clone, Serialize, bon::Builder)]
+#[non_exhaustive]
+pub struct LabelSublistUpdate {
+    /// Signed decimal ID from `index[1]`, in `LabelEditAction.predefined_id`'s
+    /// numeric namespace. This is neither the label's ID nor its `ListType`.
+    /// Unknown IDs are retained without filtering against known definitions.
+    pub predefined_id: i32,
+    /// JID from `index[2]`, preserving PN/LID identity without guessing a mapping.
+    pub chat_jid: Jid,
+    pub change: LabelSublistChange,
+    /// Carried milliseconds converted without a fallback. `None` means absent
+    /// or outside `Timestamp`'s range; explicit zero is `Some` of the Unix epoch.
+    /// This is not a server receipt time or a replay/live classifier.
+    pub action_timestamp: Option<Timestamp>,
+    /// Whether dispatch came from a full sync. `false` can also describe
+    /// recovery/replay and does not guarantee a live change.
+    pub from_full_sync: bool,
+}
+
+/// The primary phone's answer to a `FULL_HISTORY_SYNC_ON_DEMAND` peer data
+/// operation (`PeerDataOperationResult.fullHistorySyncOnDemandRequestResponse`).
+/// The primary delivers any shared history separately as [`Event::HistorySync`].
+#[derive(Debug, Clone, Serialize, bon::Builder)]
+#[non_exhaustive]
+pub struct FullHistorySyncOnDemandResponse {
+    /// `requestMetadata.requestId` as echoed by the primary.
+    pub request_id: Option<String>,
+    /// Stanza ID of the peer message this answers.
+    pub stanza_id: Option<String>,
+    /// `None` when absent or a code this client does not know.
+    pub response_code: Option<
+        wa::message::peer_data_operation_request_response_message::peer_data_operation_result::FullHistorySyncOnDemandResponseCode,
+    >,
 }
 
 /// A label was associated with or removed from a single message on a linked
@@ -2631,7 +3042,15 @@ pub struct MessageLabelAssociationUpdate {
     pub chat_jid: Jid,
     /// The labelled message's id.
     pub message_id: String,
-    pub timestamp: DateTime<Utc>,
+    /// Legacy action time: the Unix epoch when absent, local dispatch time
+    /// when the carried value is outside `Timestamp`'s range.
+    pub timestamp: Timestamp,
+    /// The mutation's timestamp in milliseconds, converted without a fallback.
+    /// `None` when absent or outside `Timestamp`'s range; explicit zero is
+    /// `Some` of the Unix epoch. This is not a server receipt time and does
+    /// not classify a mutation as replayed or live. See `from_full_sync` for
+    /// whether the event was dispatched during a full sync.
+    pub action_timestamp: Option<Timestamp>,
     pub action: Box<wa::sync_action_value::LabelAssociationAction>,
     pub from_full_sync: bool,
 }
@@ -2646,8 +3065,68 @@ pub struct MessageLabelAssociationUpdate {
 pub struct QuickReplyUpdate {
     /// The quick reply's identifier (the index key, not a JID).
     pub id: String,
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: Timestamp,
     pub action: Box<wa::sync_action_value::QuickReplyAction>,
+    pub from_full_sync: bool,
+}
+
+/// A sticker was favorited or unfavorited on a linked device
+/// (`favoriteSticker`). Unfavoriting is the same `Set` with
+/// `action.is_favorite == Some(false)`; the event is only emitted when the
+/// flag is present.
+#[derive(Debug, Clone, Serialize, bon::Builder)]
+#[non_exhaustive]
+pub struct FavoriteStickerUpdate {
+    /// WA Web's sticker `filehash` (the index key): the base64 SHA-256 of the
+    /// decrypted sticker file.
+    pub filehash: String,
+    pub timestamp: Timestamp,
+    /// `is_favorite` plus the media fields (`direct_path`, `media_key`,
+    /// `file_enc_sha256`, `mimetype`, `width`, `height`) needed to download a
+    /// newly favorited sticker.
+    pub action: Box<wa::sync_action_value::StickerAction>,
+    pub from_full_sync: bool,
+}
+
+/// A sticker was removed from the recent-stickers list on a linked device
+/// (`removeRecentSticker`).
+#[derive(Debug, Clone, Serialize, bon::Builder)]
+#[non_exhaustive]
+pub struct RemoveRecentStickerUpdate {
+    /// WA Web's sticker `filehash` (the index key).
+    pub filehash: String,
+    pub timestamp: Timestamp,
+    /// `last_sticker_sent_ts`: WA Web drops its recent entry only when that
+    /// entry is not newer than this, and unconditionally when it is `None`.
+    pub action: Box<wa::sync_action_value::RemoveRecentStickerAction>,
+    pub from_full_sync: bool,
+}
+
+/// The favorite chats list changed on a linked device (`favorites`).
+///
+/// Each mutation carries the whole list, not a delta: it replaces whatever
+/// the application held before, and an empty list means no favorites.
+#[derive(Debug, Clone, Serialize, bon::Builder)]
+#[non_exhaustive]
+pub struct FavoritesUpdate {
+    pub timestamp: Timestamp,
+    /// `favorites`, in the order the phone shows them; each entry's `id` is
+    /// a chat JID string.
+    pub action: Box<wa::sync_action_value::FavoritesAction>,
+    pub from_full_sync: bool,
+}
+
+/// The account's status audience changed on a linked device (`status_privacy`).
+/// Carries the full syncd action, including modes this client does not yet
+/// interpret. A consumer must not treat an unknown mode as "all contacts".
+#[derive(Debug, Clone, Serialize, bon::Builder)]
+#[non_exhaustive]
+pub struct StatusPrivacyUpdate {
+    /// Dispatch time when the action carried no valid timestamp.
+    pub timestamp: Timestamp,
+    /// Timestamp on the mutation, if it was present and representable.
+    pub action_timestamp: Option<Timestamp>,
+    pub action: Box<wa::sync_action_value::StatusPrivacyAction>,
     pub from_full_sync: bool,
 }
 
@@ -2659,8 +3138,25 @@ pub struct DisableLinkPreviewsUpdate {
     /// `true` when link previews are now disabled. Only emitted when the wire
     /// carried the flag; WA Web treats an absent one as a malformed mutation.
     pub previews_disabled: bool,
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: Timestamp,
     pub action: Box<wa::sync_action_value::PrivacySettingDisableLinkPreviewsAction>,
+    pub from_full_sync: bool,
+}
+
+/// The account-wide "Keep chats archived" setting changed on a linked device
+/// (`setting_unarchiveChats`).
+///
+/// The wire flag is the inverse of the phone's switch: `unarchive_chats` is
+/// `true` when "Keep chats archived" is off, so a new message moves its chat
+/// out of the archive.
+#[derive(Debug, Clone, Serialize, bon::Builder)]
+#[non_exhaustive]
+pub struct UnarchiveChatsSettingUpdate {
+    /// `true` when a new message should unarchive its chat. Only emitted when
+    /// the wire carried the flag.
+    pub unarchive_chats: bool,
+    pub timestamp: Timestamp,
+    pub action: Box<wa::sync_action_value::UnarchiveChatsSetting>,
     pub from_full_sync: bool,
 }
 
@@ -2674,14 +3170,18 @@ pub struct DisableLinkPreviewsUpdate {
 pub struct ContactRemoved {
     /// The contact that is no longer saved.
     pub jid: Jid,
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: Timestamp,
+    /// The timestamp the mutation itself carried. `None` when it carried none,
+    /// or one outside `Timestamp`'s range: `timestamp` then holds a fallback
+    /// (the Unix epoch or the dispatch time), not an instant the server sent.
+    pub action_timestamp: Option<Timestamp>,
     pub from_full_sync: bool,
 }
 
 /// A call placed or received on the primary device, synced through app state.
 ///
-/// The only channel that carries a call the companion never saw signalling for:
-/// a call placed on the phone puts nothing on this socket, so
+/// Together with [`CallLogHistory`], carries calls the companion never saw
+/// signalling for: a call placed on the phone puts nothing on this socket, so
 /// [`Event::IncomingCall`] and friends cannot see it.
 #[derive(Debug, Clone, Serialize, bon::Builder)]
 #[non_exhaustive]
@@ -2712,16 +3212,63 @@ pub struct CallLogSync {
     /// whether a record predates the device, so it is worth having; it is not a
     /// time to file the call under. A mutation that arrives without one falls
     /// back to the moment it was received, as every other app-state event does.
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: Timestamp,
     pub record: Box<wa::CallLogRecord>,
     pub from_full_sync: bool,
+}
+
+/// A call record from the phone's pairing-time compressed history (field 13).
+///
+/// The record is shared with [`CallLogSync`], but history has no mutation index,
+/// mutation write time or app-state full-sync flag. This event is delivered in
+/// record wire order after the chunk's internal harvest and legacy
+/// [`Event::HistorySync`], so the new burst cannot displace that chunk in a
+/// bounded mailbox. Local retention limits may suppress all typed calls for an
+/// over-budget chunk; the raw lazy history remains available for recovery.
+/// It promises neither cross-chunk ordering nor dedup:
+/// replayed chunks can emit the same calls again. Consumers may upsert using
+/// the record's optional call identifier and creator.
+///
+/// ```
+/// use wacore::types::events::{CallLogHistory, Event, EventInterest, EventKind};
+/// let interest = EventInterest::of(&[EventKind::CallLogHistory]);
+/// assert!(interest.wants(EventKind::CallLogHistory));
+/// fn placed(event: &Event) -> Option<bool> {
+///     match event {
+///         Event::CallLogHistory(call) => call.from_me,
+///         _ => None,
+///     }
+/// }
+/// let event = Event::CallLogHistory(CallLogHistory::builder().record(Box::default()).build());
+/// assert_eq!(placed(&event), None);
+/// ```
+#[derive(Debug, Clone, Serialize, bon::Builder)]
+#[non_exhaustive]
+pub struct CallLogHistory {
+    /// Who started the call, parsed only from `record.call_creator_jid`.
+    /// Absent or unparseable creators stay unknown; raw text stays in `record`.
+    pub call_creator_jid: Option<Jid>,
+    /// Whether this account placed the call, comparing the creator against
+    /// the chunk's fixed canonical PN/LID snapshot. `None` for an unknown
+    /// creator or when neither account identity is available.
+    /// `record.is_incoming` is never used to invent a direction.
+    pub from_me: Option<bool>,
+    /// The call's own `record.start_time` (Unix seconds), not a mutation's
+    /// write time. `None` when absent or out of range, without a now fallback.
+    pub timestamp: Option<Timestamp>,
+    /// All observed optional fields, outcomes and participants, unmodified.
+    pub record: Box<wa::CallLogRecord>,
+    /// History notification's sync type, not app-state full-sync provenance.
+    pub sync_type: Option<i32>,
+    /// History notification's chunk order, if supplied by the phone.
+    pub chunk_order: Option<u32>,
 }
 
 #[cfg(test)]
 #[allow(clippy::disallowed_methods)]
 mod tests {
     use super::*;
-    use buffa::Message;
+    use waproto::protobuf::Message;
     use waproto::whatsapp as wa;
 
     /// A new kind must go at the end. The discriminant doubles as an
@@ -2754,6 +3301,36 @@ mod tests {
         assert_eq!(EventKind::ClientExpirationChanged as u8, 69);
         assert_eq!(EventKind::OfflineSyncInterrupted as u8, 70);
         assert_eq!(EventKind::LockChatUpdate as u8, 71);
+        assert_eq!(EventKind::FavoriteStickerUpdate as u8, 72);
+        assert_eq!(EventKind::RemoveRecentStickerUpdate as u8, 73);
+        assert_eq!(EventKind::FavoritesUpdate as u8, 74);
+        assert_eq!(EventKind::StatusPrivacyUpdate as u8, 75);
+        assert_eq!(EventKind::ReachoutTimelockUpdate as u8, 76);
+        assert_eq!(EventKind::CallLogHistory as u8, 77);
+        assert_eq!(EventKind::UnarchiveChatsSettingUpdate as u8, 78);
+        assert_eq!(EventKind::LabelSublistUpdate as u8, 79);
+        assert_eq!(EventKind::CompanionCodeRequest as u8, 80);
+        assert_eq!(EventKind::FullHistorySyncOnDemandResponse as u8, 81);
+        assert_eq!(EventKind::ScheduledMessageRevealed as u8, 82);
+        assert_eq!(EventKind::ScheduledMessagePosted as u8, 83);
+    }
+
+    #[test]
+    fn event_kind_list_is_discriminant_ordered() {
+        assert_eq!(EventKind::ALL.len(), 84);
+        assert_eq!(
+            EventKind::ALL.last(),
+            Some(&EventKind::ScheduledMessagePosted)
+        );
+        assert!(EventKind::ALL.len() <= EventKind::CAPACITY as usize);
+        for (i, &kind) in EventKind::ALL.iter().enumerate() {
+            assert_eq!(kind as u8 as usize, i);
+            assert!(EventInterest::ALL.wants(kind));
+            assert!(EventInterest::of(&[kind]).wants(kind));
+        }
+        // ALL deliberately includes unknown/future bits, not just known kinds.
+        assert_eq!(EventInterest::ALL.0, u128::MAX);
+        assert_ne!(EventInterest::of(EventKind::ALL), EventInterest::ALL);
     }
 
     /// Every rejection a consumer can be handed must survive being persisted
@@ -2795,7 +3372,7 @@ mod tests {
     /// The number is not sacred; the order of magnitude is. Raising it means a
     /// new variant just made every event bigger, and the fix is almost always
     /// to box that variant's payload rather than to edit this line.
-    /// Budget: rebaseline per [layout asserts](../../../agent_docs/layout_asserts.md).
+    /// Budget: rebaseline per [layout asserts](../../../agent_docs/testing.md).
     #[test]
     fn event_stays_under_its_size_ceiling() {
         const CEILING: usize = 272;
@@ -2811,7 +3388,7 @@ mod tests {
     fn group_update_builder_defaults_additive_scalar_fields() {
         let update = GroupUpdate::builder()
             .group_jid("120363000000000001@g.us".parse().unwrap())
-            .timestamp(DateTime::<Utc>::UNIX_EPOCH)
+            .timestamp(Timestamp::UNIX_EPOCH)
             .is_lid_addressing_mode(false)
             .action(Box::new(
                 crate::stanza::groups::GroupNotificationAction::Unlocked,
@@ -2875,10 +3452,11 @@ mod tests {
     fn make_compressed_history_sync(conversations: Vec<wa::Conversation>) -> (Bytes, usize) {
         use flate2::{Compression, write::ZlibEncoder};
         use std::io::Write;
-        let hs = wa::HistorySync {
-            sync_type: wa::history_sync::HistorySyncType::InitialBootstrap,
-            conversations,
-            ..Default::default()
+        let hs = {
+            let mut proto = wa::HistorySync::default();
+            proto.sync_type = wa::history_sync::HistorySyncType::InitialBootstrap;
+            proto.conversations = conversations;
+            proto
         };
         let raw = hs.encode_to_vec();
         let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
@@ -2893,9 +3471,10 @@ mod tests {
 
     #[test]
     fn lazy_history_sync_get_decodes() {
-        let lazy = lazy_from(vec![wa::Conversation {
-            id: "chat@s.whatsapp.net".into(),
-            ..Default::default()
+        let lazy = lazy_from(vec![{
+            let mut proto = wa::Conversation::default();
+            proto.id = "chat@s.whatsapp.net".into();
+            proto
         }]);
 
         let hs = lazy.get().expect("should decode");
@@ -2905,9 +3484,10 @@ mod tests {
 
     #[test]
     fn lazy_history_sync_caches_decode() {
-        let lazy = lazy_from(vec![wa::Conversation {
-            id: "test@g.us".into(),
-            ..Default::default()
+        let lazy = lazy_from(vec![{
+            let mut proto = wa::Conversation::default();
+            proto.id = "test@g.us".into();
+            proto
         }]);
 
         let first = lazy.get().expect("first decode");
@@ -2946,9 +3526,10 @@ mod tests {
 
     #[test]
     fn lazy_history_sync_decompress_yields_raw_proto() {
-        let lazy = lazy_from(vec![wa::Conversation {
-            id: "raw@s.whatsapp.net".into(),
-            ..Default::default()
+        let lazy = lazy_from(vec![{
+            let mut proto = wa::Conversation::default();
+            proto.id = "raw@s.whatsapp.net".into();
+            proto
         }]);
 
         // Consumer can partial-decode from the inflated bytes.
@@ -2963,9 +3544,10 @@ mod tests {
 
     #[test]
     fn lazy_history_sync_everything_keeps_working_after_get() {
-        let lazy = lazy_from(vec![wa::Conversation {
-            id: "kept@s.whatsapp.net".into(),
-            ..Default::default()
+        let lazy = lazy_from(vec![{
+            let mut proto = wa::Conversation::default();
+            proto.id = "kept@s.whatsapp.net".into();
+            proto
         }]);
 
         assert_eq!(
@@ -2988,13 +3570,15 @@ mod tests {
     #[test]
     fn lazy_history_sync_stream_iterates_conversations() {
         let lazy = lazy_from(vec![
-            wa::Conversation {
-                id: "first@s.whatsapp.net".into(),
-                ..Default::default()
+            {
+                let mut proto = wa::Conversation::default();
+                proto.id = "first@s.whatsapp.net".into();
+                proto
             },
-            wa::Conversation {
-                id: "second@s.whatsapp.net".into(),
-                ..Default::default()
+            {
+                let mut proto = wa::Conversation::default();
+                proto.id = "second@s.whatsapp.net".into();
+                proto
             },
         ]);
 
@@ -3018,9 +3602,10 @@ mod tests {
 
     #[test]
     fn lazy_history_sync_clone_is_cheap_and_redecodes() {
-        let lazy = lazy_from(vec![wa::Conversation {
-            id: "cloned@s.whatsapp.net".into(),
-            ..Default::default()
+        let lazy = lazy_from(vec![{
+            let mut proto = wa::Conversation::default();
+            proto.id = "cloned@s.whatsapp.net".into();
+            proto
         }]);
 
         // Decode on the original; the clone shares the compressed buffer (no
@@ -3063,9 +3648,10 @@ mod tests {
     fn lazy_history_sync_undersized_cap_fails_loud() {
         // A decompressed_size below the real inflated size trips the inflate
         // cap instead of silently over-allocating past the producer's count.
-        let (compressed, raw_len) = make_compressed_history_sync(vec![wa::Conversation {
-            id: "capped@s.whatsapp.net".into(),
-            ..Default::default()
+        let (compressed, raw_len) = make_compressed_history_sync(vec![{
+            let mut proto = wa::Conversation::default();
+            proto.id = "capped@s.whatsapp.net".into();
+            proto
         }]);
         let lazy = LazyHistorySync::new(compressed, raw_len - 1, 0, None, None);
         assert!(lazy.decompress().is_err());
@@ -3074,21 +3660,26 @@ mod tests {
 
     #[test]
     fn lazy_history_sync_preserves_messages() {
-        let conv = wa::Conversation {
-            id: "chat@s.whatsapp.net".into(),
-            messages: vec![wa::HistorySyncMsg {
-                message: wa::WebMessageInfo {
-                    key: wa::MessageKey {
-                        id: Some("msg-0".to_string()),
-                        ..Default::default()
+        let conv = {
+            let mut proto = wa::Conversation::default();
+            proto.id = "chat@s.whatsapp.net".into();
+            proto.messages = vec![{
+                let mut proto = wa::HistorySyncMsg::default();
+                proto.message = {
+                    let mut proto = wa::WebMessageInfo::default();
+                    proto.key = {
+                        let mut proto = wa::MessageKey::default();
+                        proto.id = Some("msg-0".to_string());
+                        proto
                     }
-                    .into(),
-                    ..Default::default()
+                    .into();
+                    proto
                 }
-                .into(),
-                msg_order_id: Some(0),
-            }],
-            ..Default::default()
+                .into();
+                proto.msg_order_id = Some(0);
+                proto
+            }];
+            proto
         };
         let lazy = lazy_from(vec![conv]);
 
@@ -3523,4 +4114,66 @@ mod tests {
             "the removed subscription receives no future event"
         );
     }
+
+    #[test]
+    fn channel_default_is_bounded_and_unlimited_is_explicit() {
+        let (handler, receiver) = ChannelEventHandler::new();
+        assert_eq!(receiver.capacity(), Some(256));
+        for _ in 0..300 {
+            handler.handle_event(Arc::new(Event::Connected(Connected::builder().build())));
+        }
+        assert_eq!(receiver.len(), 256);
+        assert_eq!(handler.stats().enqueued, 256);
+        assert_eq!(handler.stats().dropped_full, 44);
+        let (unlimited, receiver) = ChannelEventHandler::unbounded();
+        assert_eq!(receiver.capacity(), None);
+        for _ in 0..300 {
+            unlimited.handle_event(Arc::new(Event::Connected(Connected::builder().build())));
+        }
+        assert_eq!(receiver.len(), 300);
+        assert_eq!(unlimited.stats().dropped_full, 0);
+    }
+
+    #[test]
+    fn channel_zero_capacity_is_one_and_never_rendezvous() {
+        let (handler, receiver) = ChannelEventHandler::with_capacity(0);
+        assert_eq!(receiver.capacity(), Some(1));
+        for _ in 0..2 {
+            handler.handle_event(Arc::new(Event::Connected(Connected::builder().build())));
+        }
+        assert_eq!(receiver.len(), 1);
+        assert_eq!(handler.stats().enqueued, 1);
+        assert_eq!(handler.stats().dropped_full, 1);
+    }
+
+    #[test]
+    fn identity_change_serializes_existing_fields_before_keys() {
+        let event = IdentityChange::builder()
+            .user(Jid::pn("15550001000"))
+            .lid_user(Jid::lid("100000000000001"))
+            .implicit(true)
+            .previous_identity_key([11; 32])
+            .current_identity_key([22; 32])
+            .build();
+        let ciborium::Value::Map(fields) = ciborium::Value::serialized(&event).unwrap() else {
+            panic!("event must serialize as a struct");
+        };
+        let names: Vec<_> = fields
+            .iter()
+            .map(|(name, _)| name.as_text().unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "user",
+                "lid_user",
+                "implicit",
+                "previous_identity_key",
+                "current_identity_key"
+            ]
+        );
+    }
 }
+
+#[doc(hidden)]
+pub mod app_state;

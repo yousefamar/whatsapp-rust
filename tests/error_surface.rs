@@ -253,6 +253,31 @@ fn assert_source_is<T: StdError + 'static>(err: &(dyn StdError + 'static), what:
     );
 }
 
+#[test]
+fn group_normalization_errors_preserve_display_and_typed_sources() {
+    use wacore::stanza::groups::actions_normalized::GroupActionParseError;
+    use wacore::stanza::groups::create_normalized::CreateParseError;
+    use wacore::stanza::groups::normalized::GroupParseError;
+    use wacore::stanza::groups::suggestions_normalized::SuggestionParseError;
+
+    let parse = GroupActionParseError::from(GroupParseError::Field("id"));
+    assert_eq!(parse.to_string(), "missing or invalid id");
+    assert_source_is::<GroupParseError>(&parse, "GroupActionParseError::Parse");
+
+    let create = GroupActionParseError::from(CreateParseError::Field("subject"));
+    assert_eq!(create.to_string(), "missing or invalid subject");
+    assert_source_is::<CreateParseError>(&create, "GroupActionParseError::Create");
+
+    let suggestion = GroupActionParseError::from(SuggestionParseError::Field("owner"));
+    assert_eq!(suggestion.to_string(), "missing or invalid owner");
+    assert_source_is::<SuggestionParseError>(&suggestion, "GroupActionParseError::Suggestion");
+
+    let envelope = GroupParseError::Action(Box::new(create));
+    assert_eq!(envelope.to_string(), "missing or invalid subject");
+    assert_source_is::<Box<GroupActionParseError>>(&envelope, "GroupParseError::Action");
+    assert_source_is::<CreateParseError>(envelope.source().unwrap(), "nested create error");
+}
+
 // ── Every wrapping variant keeps its typed source ───────────────────────────
 
 /// One sample per public variant that wraps a typed error. Complements
@@ -268,10 +293,7 @@ fn wrapping_variants_preserve_their_typed_source() {
     assert_source_is::<IqError>(&CommunityError::Iq(rejected(403)), "CommunityError::Iq");
     assert_source_is::<IqError>(&TcTokenError::Iq(rejected(403)), "TcTokenError::Iq");
 
-    let mex = || MexError::ExtensionError {
-        code: 1,
-        message: "denied".to_string(),
-    };
+    let mex = || MexError::Request(rejected(403));
     assert_source_is::<MexError>(&GroupError::Mex(mex()), "GroupError::Mex");
     assert_source_is::<MexError>(&CommunityError::Mex(mex()), "CommunityError::Mex");
     assert_source_is::<MexError>(&NewsletterError::Mex(mex()), "NewsletterError::Mex");
@@ -285,7 +307,7 @@ fn wrapping_variants_preserve_their_typed_source() {
         "NewsletterError::Client",
     );
     assert_source_is::<ClientError>(
-        &MediaReuploadError::Client(client()),
+        &MediaReuploadError::Client(client().into()),
         "MediaReuploadError::Client",
     );
     assert_source_is::<ClientError>(
@@ -430,7 +452,7 @@ fn server_rejection_is_recovered_the_same_way_in_every_domain() {
         // Nested two domains deep.
         Box::new(CommunityError::Group(GroupError::Iq(rejected(403)))),
         // Reached through the shared cross-crate carrier instead of an IqError.
-        Box::new(GroupError::Internal(anyhow::Error::new(ServerErrorCode {
+        Box::new(GroupError::Internal(Box::new(ServerErrorCode {
             code: 403,
             text: "forbidden".to_string(),
             error_type: None,
@@ -459,7 +481,9 @@ fn http_status_is_recovered_wherever_it_comes_from() {
 
     // Nested one layer deeper, inside a domain error carrying the same anyhow.
     let nested = GroupError::Internal(
-        anyhow::Error::new(HttpStatusError { status: 429 }).context("Upload failed 429"),
+        anyhow::Error::new(HttpStatusError { status: 429 })
+            .context("Upload failed 429")
+            .into(),
     );
     assert_eq!(http_status_of(&nested), Some(429));
 
@@ -531,14 +555,19 @@ fn the_wacore_iq_error_answers_identically() {
     assert!(CoreIqError::NotConnected.is_transport_unavailable());
 }
 
-/// `Internal(anyhow)` is not a dead end: the head of the `anyhow` chain is
-/// exposed as `source()` and stays downcastable.
+/// `Internal(Box<dyn StdError + Send + Sync>)` is not a dead end: the inner
+/// error is exposed as `source()` and stays downcastable (and an `anyhow::Error`
+/// converted with `.into()` stays walkable via `sources()`).
 #[test]
 fn internal_anyhow_still_exposes_its_head() {
-    let err = GroupError::Internal(anyhow::Error::new(rejected(403)));
-    let source = StdError::source(&err).expect("anyhow head is exposed");
+    let err = GroupError::Internal(Box::new(rejected(403)));
+    let source = StdError::source(&err).expect("inner error is exposed");
     assert!(source.downcast_ref::<IqError>().is_some());
     assert_eq!(code_of(&err), Some(403));
+
+    let via_anyhow =
+        GroupError::Internal(anyhow::Error::new(rejected(403)).context("wrapped").into());
+    assert_eq!(code_of(&via_anyhow), Some(403));
 }
 
 // ── Categories are recovered, never invented ────────────────────────────────
@@ -547,10 +576,30 @@ fn internal_anyhow_still_exposes_its_head() {
 /// the IQ `code` attribute. Reporting it as a server rejection would make the
 /// number mean two things.
 #[test]
-fn mex_extension_error_is_not_reported_as_a_server_rejection() {
-    let err = GroupError::Mex(MexError::ExtensionError {
+fn mex_graphql_error_is_not_reported_as_a_server_rejection() {
+    use whatsapp_rust::wacore::iq::{
+        mex::{MexDoc, MexFatalError, MexQuerySpec},
+        spec::IqSpec,
+    };
+    let spec = MexQuerySpec::new(
+        MexDoc {
+            name: "ConsumerQuery",
+            id: "123456789",
+        },
+        &(),
+    )
+    .unwrap();
+    let node = NodeBuilder::new("iq")
+        .children([NodeBuilder::new("result")
+            .bytes(br#"{"errors":[{"message":"denied","extensions":{"error_code":403}}]}"#.to_vec())
+            .build()])
+        .build();
+    let parse = spec.parse_response(&node.as_node_ref()).unwrap_err();
+    assert!(matches!(&parse, wacore::iq::mex::MexQueryError::Fatal(fatal) if fatal.code == 403));
+    let err = GroupError::Mex(MexError::GraphQl {
         code: 403,
         message: "denied".to_string(),
+        source: Box::new(IqError::ParseError(Box::new(parse))),
     });
     assert_eq!(err.server_rejection(), None);
     // It is still recoverable by type, just not under a category it does not
@@ -558,8 +607,20 @@ fn mex_extension_error_is_not_reported_as_a_server_rejection() {
     let source = StdError::source(&err).expect("source preserved");
     assert!(matches!(
         source.downcast_ref::<MexError>(),
-        Some(MexError::ExtensionError { code: 403, .. })
+        Some(MexError::GraphQl { code: 403, .. })
     ));
+    let iq = source.source().unwrap().downcast_ref::<IqError>().unwrap();
+    let fatal = iq
+        .sources()
+        .find_map(|cause| cause.downcast_ref::<MexFatalError>())
+        .unwrap();
+    assert_eq!(fatal.query, "ConsumerQuery");
+    assert_eq!(fatal.message, "denied");
+    // A real IQ refusal inside MEX remains a server rejection.
+    assert_eq!(
+        code_of(&GroupError::Mex(MexError::Request(rejected(403)))),
+        Some(403)
+    );
 }
 
 /// An IQ `code` and an HTTP status are different layers. A stanza the chat

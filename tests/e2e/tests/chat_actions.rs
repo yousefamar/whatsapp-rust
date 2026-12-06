@@ -191,9 +191,10 @@ async fn test_star_message() -> anyhow::Result<()> {
     client_a.wait_for_app_state_sync().await?;
 
     // A sends a message to B (we only need the msg_id for starring)
-    let msg = wa::Message {
-        conversation: Some("Star this message!".to_string()),
-        ..Default::default()
+    let msg = {
+        let mut proto_contract_fixture = wa::Message::default();
+        proto_contract_fixture.conversation = Some("Star this message!".to_string());
+        proto_contract_fixture
     };
     let msg_id = client_a
         .client
@@ -208,7 +209,12 @@ async fn test_star_message() -> anyhow::Result<()> {
     client_a
         .client
         .chat_actions()
-        .star_message(&jid_b, None, &msg_id, true)
+        .star_message(&whatsapp_rust::MessageRef::new(
+            &jid_b,
+            msg_id.clone(),
+            None,
+            true,
+        )?)
         .await?;
     info!("Successfully starred message {msg_id}");
 
@@ -229,9 +235,10 @@ async fn test_unstar_message() -> anyhow::Result<()> {
     client_a.wait_for_app_state_sync().await?;
 
     // A sends a message
-    let msg = wa::Message {
-        conversation: Some("Star then unstar".to_string()),
-        ..Default::default()
+    let msg = {
+        let mut proto_contract_fixture = wa::Message::default();
+        proto_contract_fixture.conversation = Some("Star then unstar".to_string());
+        proto_contract_fixture
     };
     let msg_id = client_a
         .client
@@ -244,14 +251,24 @@ async fn test_unstar_message() -> anyhow::Result<()> {
     client_a
         .client
         .chat_actions()
-        .star_message(&jid_b, None, &msg_id, true)
+        .star_message(&whatsapp_rust::MessageRef::new(
+            &jid_b,
+            msg_id.clone(),
+            None,
+            true,
+        )?)
         .await?;
     info!("Starred message {msg_id}");
 
     client_a
         .client
         .chat_actions()
-        .unstar_message(&jid_b, None, &msg_id, true)
+        .unstar_message(&whatsapp_rust::MessageRef::new(
+            &jid_b,
+            msg_id.clone(),
+            None,
+            true,
+        )?)
         .await?;
     info!("Successfully unstarred message {msg_id}");
 
@@ -372,9 +389,10 @@ async fn test_delete_message_for_me() -> anyhow::Result<()> {
 
     client_a.wait_for_app_state_sync().await?;
 
-    let msg = wa::Message {
-        conversation: Some("Delete me locally".to_string()),
-        ..Default::default()
+    let msg = {
+        let mut proto_contract_fixture = wa::Message::default();
+        proto_contract_fixture.conversation = Some("Delete me locally".to_string());
+        proto_contract_fixture
     };
     let msg_id = client_a
         .client
@@ -386,7 +404,11 @@ async fn test_delete_message_for_me() -> anyhow::Result<()> {
     client_a
         .client
         .chat_actions()
-        .delete_message_for_me(&jid_b, None, &msg_id, true, true, None)
+        .delete_message_for_me(
+            &whatsapp_rust::MessageRef::new(&jid_b, msg_id.clone(), None, true)?,
+            true,
+            None,
+        )
         .await?;
     info!("Deleted message {msg_id} for me");
 

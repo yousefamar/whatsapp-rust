@@ -7,7 +7,7 @@
 
 use std::time::Duration;
 
-use log::{error, info};
+use log::{error, info, warn};
 use whatsapp_rust::pair_code::PairCodeOptions;
 use whatsapp_rust::prelude::*;
 
@@ -46,7 +46,7 @@ fn main() {
             writeln!(
                 buf,
                 "{} [{:<5}] [{}] - {}",
-                wacore::time::now_utc().format("%H:%M:%S"),
+                wacore::time::now_utc().display_hms(),
                 record.level(),
                 record.target(),
                 record.args()
@@ -54,13 +54,19 @@ fn main() {
         })
         .init();
 
-    let rt = tokio::runtime::Builder::new_multi_thread()
+    let mut runtime = tokio::runtime::Builder::new_multi_thread();
+    if std::env::var_os("TOKIO_WORKER_THREADS").is_none() {
+        // The demo drives one session, so use a small default and honor Tokio's override.
+        let available = std::thread::available_parallelism().map_or(1, |count| count.get());
+        runtime.worker_threads(available.min(2));
+    }
+    let rt = runtime
         .enable_all()
         .build()
         .expect("Failed to build tokio runtime");
 
     rt.block_on(async {
-        let store = match SqliteStore::new("whatsapp.db").await {
+        let store = match SqliteStore::open("whatsapp.db").await {
             Ok(store) => store,
             Err(e) => {
                 error!("Failed to create SQLite backend: {}", e);
@@ -113,6 +119,15 @@ fn main() {
                 if text == PING_TRIGGER {
                     handle_text_ping(&ctx).await;
                 } else if let Some(args) = text.strip_prefix(SEND_TRIGGER) {
+                    // Only the linked account may relay: otherwise any contact could
+                    // make it message arbitrary JIDs on its behalf.
+                    if !ctx.info.source.is_from_me {
+                        warn!(
+                            "Ignoring {SEND_TRIGGER} from {}: not sent by this account",
+                            ctx.info.source.sender
+                        );
+                        return;
+                    }
                     handle_send_command(&ctx, args).await;
                 }
             });
@@ -163,7 +178,8 @@ fn main() {
                 // container, skipping the graceful flush below.
                 _ = shutdown_signal() => {
                     info!("Received shutdown signal, shutting down...");
-                    handle.shutdown().await;
+                    let report = handle.shutdown().await;
+                    log::info!("Shutdown outcome: {report:?}");
                 }
             }
             stop_mem_logger();
@@ -199,12 +215,14 @@ async fn handle_text_ping(ctx: &MessageContext) {
         duration, sent.message_id
     );
 
-    let edit = wa::Message {
-        extended_text_message: MessageField::some(wa::message::ExtendedTextMessage {
-            text: Some(format!("{PONG_TEXT}\n`{duration}`")),
-            ..Default::default()
-        }),
-        ..Default::default()
+    let edit = {
+        let mut proto = wa::Message::default();
+        proto.extended_text_message = MessageField::some({
+            let mut proto = wa::message::ExtendedTextMessage::default();
+            proto.text = Some(format!("{PONG_TEXT}\n`{duration}`"));
+            proto
+        });
+        proto
     };
     if let Err(e) = ctx.edit_message(sent.message_id.clone(), edit).await {
         error!("Failed to edit message {}: {}", sent.message_id, e);
@@ -212,6 +230,7 @@ async fn handle_text_ping(ctx: &MessageContext) {
 }
 
 /// Handles `🦀send <jid> <text>`, relaying text to an arbitrary group or DM JID.
+/// Callers must have checked that the command came from the linked account.
 async fn handle_send_command(ctx: &MessageContext, args: &str) {
     let Some((target, text)) = args.trim_start().split_once(char::is_whitespace) else {
         error!("Usage: {SEND_TRIGGER} <jid> <text>");
@@ -261,23 +280,27 @@ fn build_media_pong(message: &wa::Message) -> Option<wa::Message> {
     if let Some(img) = base.image_message.as_option()
         && img.caption.as_deref() == Some(PING_TRIGGER)
     {
-        return Some(wa::Message {
-            image_message: MessageField::some(wa::message::ImageMessage {
-                caption: Some(PONG_TEXT.to_string()),
-                ..img.clone()
-            }),
-            ..Default::default()
+        return Some({
+            let mut proto = wa::Message::default();
+            proto.image_message = MessageField::some({
+                let mut proto = img.clone();
+                proto.caption = Some(PONG_TEXT.to_string());
+                proto
+            });
+            proto
         });
     }
     if let Some(vid) = base.video_message.as_option()
         && vid.caption.as_deref() == Some(PING_TRIGGER)
     {
-        return Some(wa::Message {
-            video_message: MessageField::some(wa::message::VideoMessage {
-                caption: Some(PONG_TEXT.to_string()),
-                ..vid.clone()
-            }),
-            ..Default::default()
+        return Some({
+            let mut proto = wa::Message::default();
+            proto.video_message = MessageField::some({
+                let mut proto = vid.clone();
+                proto.caption = Some(PONG_TEXT.to_string());
+                proto
+            });
+            proto
         });
     }
     None

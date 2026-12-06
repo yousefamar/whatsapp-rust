@@ -32,42 +32,44 @@ pub fn run(root: &Path, slow: bool) -> Result<()> {
             check: true,
         },
     )?;
-    for filter in ["voip::", "iq::"] {
+    // One libtest invocation selects the same union of gates without a
+    // second Cargo/build-script pass over the large generated dependencies.
+    xtask_support::run(
+        std::process::Command::new(&cargo)
+            .args([
+                "test",
+                "--locked",
+                "-p",
+                "wacore",
+                "--features",
+                "voip-mlow",
+                "--lib",
+                "--",
+                "voip::",
+                "iq::",
+            ])
+            .current_dir(root),
+    )?;
+    if slow {
         xtask_support::run(
             std::process::Command::new(&cargo)
                 .args([
-                    "test",
+                    "nextest",
+                    "run",
+                    "--release",
                     "--locked",
                     "-p",
-                    "wacore",
-                    "--features",
-                    "voip-mlow",
-                    "--lib",
-                    filter,
+                    "oracle-core",
+                    "--test",
+                    "signaling",
+                    "--test",
+                    "video_offer",
+                    "--profile=oracle",
+                    "--run-ignored=only",
+                    "--test-threads=1",
                 ])
                 .current_dir(root),
         )?;
-    }
-    if slow {
-        for target in ["signaling", "video_offer"] {
-            xtask_support::run(
-                std::process::Command::new(&cargo)
-                    .args([
-                        "test",
-                        "--release",
-                        "--locked",
-                        "-p",
-                        "oracle-core",
-                        "--test",
-                        target,
-                        "--",
-                        "--ignored",
-                        "--nocapture",
-                        "--test-threads=1",
-                    ])
-                    .current_dir(root),
-            )?;
-        }
     }
     println!("VoIP conformance gates passed");
     Ok(())

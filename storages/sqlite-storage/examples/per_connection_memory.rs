@@ -14,8 +14,8 @@
 //!     --example per_connection_memory -- compile-options
 //! ```
 //!
-//! * `pools` — one `SqliteStore::new_for_device` per session (today's shape).
-//! * `handles` — one store, then `share_for_device` per session (one pool).
+//! * `pools` — one `SqliteDatabase::open` per session (independent pools).
+//! * `handles` — one database, then `SqliteDatabase::store` per session.
 //! * `warm` — every session scans the seeded table first, filling its page
 //!   cache to the `cache_kib` cap. Without it each session only does the small
 //!   reads an idle session does, which is the realistic steady state.
@@ -33,32 +33,36 @@
 // The numbers *are* this binary's output; there is no logger to route them
 // through, and a measurement harness whose result lands in a log filter would
 // be worse than useless.
-#![allow(clippy::print_stdout)]
+#![allow(clippy::print_stdout, clippy::print_stderr)]
 
 use std::time::Duration;
 
 use diesel::prelude::*;
 use wacore::store::traits::SignalStore as _;
-use whatsapp_rust_sqlite_storage::{SqliteStore, SqliteStoreConfig};
+use whatsapp_rust_sqlite_storage::{SqliteDatabaseConfig, SqliteStore};
 
 /// Rows of ~1 KiB each: enough database that a full scan can fill a 512 KiB
 /// page cache several times over, so the cap is what bounds a warm connection.
 const SEED_ROWS: usize = 4_000;
 const ROW_BYTES: usize = 1_024;
 
-fn rss_bytes() -> u64 {
-    // smaps_rollup rather than statm: it reports `Rss:` already in kB, so the
-    // reading does not depend on knowing the kernel's page size (which is not
-    // always 4 KiB, and which std cannot report without libc).
-    let rollup =
-        std::fs::read_to_string("/proc/self/smaps_rollup").expect("/proc/self/smaps_rollup");
-    let kib: u64 = rollup
-        .lines()
-        .find_map(|line| line.strip_prefix("Rss:"))
-        .and_then(|value| value.split_whitespace().next())
-        .and_then(|n| n.parse().ok())
-        .expect("Rss: line");
-    kib * 1024
+fn rss_bytes() -> Option<u64> {
+    #[cfg(target_os = "linux")]
+    {
+        let rollup =
+            std::fs::read_to_string("/proc/self/smaps_rollup").expect("/proc/self/smaps_rollup");
+        let kib: u64 = rollup
+            .lines()
+            .find_map(|line| line.strip_prefix("Rss:"))
+            .and_then(|value| value.split_whitespace().next())
+            .and_then(|n| n.parse().ok())
+            .expect("Rss: line");
+        Some(kib * 1024)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
 }
 
 fn db_err(e: diesel::result::Error) -> wacore::store::error::StoreError {
@@ -67,7 +71,10 @@ fn db_err(e: diesel::result::Error) -> wacore::store::error::StoreError {
 
 /// Seed a database large enough that page caches have something to hold.
 async fn seed(url: &str) {
-    let store = SqliteStore::new_for_device(url, 1).await.expect("open");
+    let store = whatsapp_rust_sqlite_storage::SqliteDatabase::open(url, Default::default())
+        .await
+        .expect("open")
+        .store(1);
     let record = vec![0x5au8; ROW_BYTES];
     for chunk in (0..SEED_ROWS).collect::<Vec<_>>().chunks(200) {
         let batch: Vec<_> = chunk
@@ -144,19 +151,20 @@ async fn write_burst(stores: Vec<SqliteStore>) -> (Duration, Duration, Duration)
 /// the second is not measured against the pages, WAL and rows the first left
 /// behind — which would confound the comparison with run order.
 async fn writes(dir: &std::path::Path, sessions: usize, read_pool_size: u32) {
-    let config = || SqliteStoreConfig {
+    let config = || SqliteDatabaseConfig {
         read_pool_size,
         ..Default::default()
     };
     let url = |name: &str| dir.join(name).to_string_lossy().into_owned();
 
     let shared_url = url("writes_handles.db");
-    let base = SqliteStore::with_config_for_device(&shared_url, 1, config())
+    let base = whatsapp_rust_sqlite_storage::SqliteDatabase::open(&shared_url, config())
         .await
-        .expect("open");
+        .expect("open")
+        .store(1);
     let mut fleet = vec![base.clone()];
     for device_id in 2..=sessions {
-        fleet.push(base.share_for_device(device_id as i32));
+        fleet.push(base.database().store(device_id as i32));
     }
     let (total, fastest, slowest) = write_burst(fleet).await;
     println!(
@@ -168,9 +176,10 @@ async fn writes(dir: &std::path::Path, sessions: usize, read_pool_size: u32) {
     let mut separate = Vec::new();
     for device_id in 1..=sessions {
         separate.push(
-            SqliteStore::with_config_for_device(&separate_url, device_id as i32, config())
+            whatsapp_rust_sqlite_storage::SqliteDatabase::open(&separate_url, config())
                 .await
-                .expect("open"),
+                .expect("open")
+                .store(device_id as i32),
         );
     }
     let (total, fastest, slowest) = write_burst(separate).await;
@@ -181,7 +190,7 @@ async fn writes(dir: &std::path::Path, sessions: usize, read_pool_size: u32) {
 }
 
 async fn compile_options(url: &str) {
-    let store = SqliteStore::new(url).await.expect("open");
+    let store = SqliteStore::open(url).await.expect("open");
     #[derive(QueryableByName)]
     struct Opt {
         #[diesel(sql_type = diesel::sql_types::Text)]
@@ -217,12 +226,13 @@ async fn main() {
     // and mode 0o700 keeps it that way regardless of umask. Between them,
     // nobody else on the machine can pre-place or swap the database, WAL and
     // shm files this then writes.
+    #[cfg(unix)]
     use std::os::unix::fs::DirBuilderExt as _;
     let dir = std::env::temp_dir().join(format!("wa_percon_{}", std::process::id()));
-    std::fs::DirBuilder::new()
-        .mode(0o700)
-        .create(&dir)
-        .expect("exclusive scratch directory");
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    builder.mode(0o700);
+    builder.create(&dir).expect("exclusive scratch directory");
     // A guard, not a tail cleanup: two of the modes below return early.
     struct ScratchDir(std::path::PathBuf);
     impl Drop for ScratchDir {
@@ -244,7 +254,7 @@ async fn main() {
     }
 
     seed(&url).await;
-    let config = || SqliteStoreConfig {
+    let config = || SqliteDatabaseConfig {
         cache_size_kib: cache_kib,
         ..Default::default()
     };
@@ -252,21 +262,28 @@ async fn main() {
     // Settle: the seeding store is dropped, and its connection with it, so the
     // baseline is the process without any session on this database.
     tokio::time::sleep(Duration::from_millis(200)).await;
-    let before = rss_bytes();
+    let Some(before) = rss_bytes() else {
+        eprintln!(
+            "memory measurements via smaps_rollup are only supported on Linux; mode '{mode}' is unavailable on this platform"
+        );
+        return;
+    };
 
     let mut stores: Vec<SqliteStore> = Vec::with_capacity(sessions);
     let mut after_first = before;
     for n in 0..sessions {
         let device_id = n as i32 + 1;
         let store = match (mode, stores.first()) {
-            ("pools", _) => SqliteStore::with_config_for_device(&url, device_id, config())
+            ("pools", _) => whatsapp_rust_sqlite_storage::SqliteDatabase::open(&url, config())
                 .await
-                .expect("open"),
+                .expect("open")
+                .store(device_id),
             // The first handle is a real store; the rest hang off it.
-            ("handles", None) => SqliteStore::with_config_for_device(&url, device_id, config())
+            ("handles", None) => whatsapp_rust_sqlite_storage::SqliteDatabase::open(&url, config())
                 .await
-                .expect("open"),
-            ("handles", Some(base)) => base.share_for_device(device_id),
+                .expect("open")
+                .store(device_id),
+            ("handles", Some(base)) => base.database().store(device_id),
             (other, _) => panic!("unknown mode {other}"),
         };
         touch(&store).await;
@@ -281,12 +298,12 @@ async fn main() {
             // in this reading, so subtracting it takes the discount out of the
             // per-session figure instead of hiding in it.
             tokio::time::sleep(Duration::from_millis(200)).await;
-            after_first = rss_bytes();
+            after_first = rss_bytes().unwrap_or(before);
         }
     }
 
     tokio::time::sleep(Duration::from_millis(200)).await;
-    let after = rss_bytes();
+    let after = rss_bytes().unwrap_or(before);
     let delta = after.saturating_sub(before);
     let marginal = after.saturating_sub(after_first);
     let others = sessions.saturating_sub(1);

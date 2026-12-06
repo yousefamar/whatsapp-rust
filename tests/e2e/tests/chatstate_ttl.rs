@@ -2,7 +2,7 @@ use e2e_tests::{TestClient, text_msg};
 use log::info;
 use wacore::types::events::Event;
 
-/// Requires mock server with CHATSTATE_TTL_SECS=3 (so TTL expires before the ~5s reconnect).
+/// Requires mock server with CHATSTATE_TTL_SECS=3.
 #[tokio::test]
 async fn test_expired_chatstate_not_delivered() -> anyhow::Result<()> {
     let _ = env_logger::builder().is_test(true).try_init();
@@ -14,15 +14,14 @@ async fn test_expired_chatstate_not_delivered() -> anyhow::Result<()> {
 
     info!("B={jid_b}");
 
-    // reconnect() uses RECONNECT_BACKOFF_STEP to create a ~5s offline window.
-    // With CHATSTATE_TTL_SECS=3, the chatstate expires at 3s and B reconnects
-    // at ~5s, so the drain filters it out.
-    client_b.client.reconnect().await;
-    info!("B disconnected (will auto-reconnect after backoff)");
-    client_b.wait_for_disconnected(5).await?;
+    client_b.go_offline().await?;
 
     client_a.client.chatstate().send_composing(&jid_b).await?;
     info!("A sent typing indicator to offline B");
+
+    // Expiry is the behavior under test. Hold the pause past the mock's TTL;
+    // production reconnect backoff must not determine this offline window.
+    tokio::time::sleep(std::time::Duration::from_secs(4)).await;
 
     // Queued behind the chatstate, and the barrier for the assertion below: the
     // server drains B's queue in order, so an unexpired chatstate would come out
@@ -33,6 +32,8 @@ async fn test_expired_chatstate_not_delivered() -> anyhow::Result<()> {
         .client
         .send_message(jid_b.clone(), text_msg(after_ttl))
         .await?;
+
+    client_b.come_back_online();
 
     client_b
         .assert_no_event_before(
@@ -53,31 +54,64 @@ async fn test_expired_chatstate_not_delivered() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Holds B offline only for as long as the send takes, so the window stays
-/// well under the TTL (3s with CHATSTATE_TTL_SECS=3).
+/// Holds B offline while a fresh chatstate is queued, then reconnects
+/// within its TTL (CHATSTATE_TTL_SECS=3).
 #[tokio::test]
 async fn test_fresh_chatstate_delivered_on_reconnect() -> anyhow::Result<()> {
     let _ = env_logger::builder().is_test(true).try_init();
 
-    let client_a = TestClient::connect("e2e_off_chatstate_fresh_a").await?;
+    let mut client_a = TestClient::connect("e2e_off_chatstate_fresh_a").await?;
     let mut client_b = TestClient::connect("e2e_off_chatstate_fresh_b").await?;
 
     let jid_b = client_b.jid().await;
+    let presence_from_b = client_b.client.lid().expect("paired LID").to_non_ad();
 
     info!("B={jid_b}");
 
-    // `go_offline` makes the offline window a fact, and closing it right after
-    // the send keeps the window well within the 3s TTL. `reconnect_immediately`
-    // could not: its teardown is awaited inside the call, so the run loop was
-    // often back online before the harness could observe the drop, and the
-    // chatstate then went through the ordinary online path instead of the
-    // offline queue this test is about.
+    // Explicitly announce the availability transition: the mock does not
+    // broadcast unavailable presence when a companion socket closes.
+    client_b.client.presence().set_available().await?;
+    client_a.client.presence().subscribe(&jid_b).await?;
+    client_a
+        .wait_for_event(5, |event| {
+            matches!(event,
+                Event::Presence(update) if update.from == presence_from_b
+                    && update.status == wacore::types::presence::PresenceStatus::Available
+            )
+        })
+        .await?;
+    client_b.client.presence().set_unavailable().await?;
+    client_a
+        .wait_for_event(5, |event| {
+            matches!(event,
+                Event::Presence(update) if update.from == presence_from_b
+                    && update.status == wacore::types::presence::PresenceStatus::Unavailable
+            )
+        })
+        .await?;
     client_b.go_offline().await?;
-    info!("B disconnected (held offline until the chatstate is queued)");
+    // Await server traffic after the socket close before sending the fresh
+    // chatstate; the local disconnected flag alone is not a receive barrier.
+    client_a
+        .client
+        .execute(wacore::iq::keepalive::KeepaliveSpec::with_timeout(
+            std::time::Duration::from_secs(2),
+        ))
+        .await?;
+    info!("B remains paused during the chatstate send");
 
     client_a.client.chatstate().send_composing(&jid_b).await?;
     info!("A sent typing indicator to offline B");
 
+    // Sending a chatstate only completes the local transport write. A reply
+    // to a following IQ establishes a receive barrier on A's connection
+    // before B reconnects and the server drains its offline queue.
+    client_a
+        .client
+        .execute(wacore::iq::keepalive::KeepaliveSpec::with_timeout(
+            std::time::Duration::from_secs(2),
+        ))
+        .await?;
     client_b.come_back_online();
 
     let event = client_b

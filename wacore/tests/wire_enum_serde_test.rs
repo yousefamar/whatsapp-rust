@@ -19,15 +19,80 @@ use wacore::iq::usync::{
 use wacore::stanza::business::BusinessNotificationType;
 use wacore::stanza::devices::DeviceNotificationType;
 use wacore::stanza::groups::{GroupNotificationAction, MembershipRequestMethod};
-use wacore::types::call::CallAction;
+use wacore::types::call::{CallAction, CallActionTag, VideoState};
 use wacore::types::events::{
     BusinessUpdateType, ConnectFailureReason, DecryptFailMode, DeviceListUpdateType, TempBanReason,
     UnavailableType,
+};
+use wacore::types::group_call::{
+    CallLinkMedia, GroupCallEncRekey, GroupCallUpdate, ScreenShare, ScreenShareState, WaitingRoom,
 };
 use wacore::types::lid_pn::LearningSource;
 use wacore::types::message::{AddressingMode, EditAttribute, MessageCategory};
 use wacore_binary::builder::NodeBuilder;
 use wacore_binary::jid::Jid;
+
+mod tag_contract {
+    #[derive(wacore::WireEnum)]
+    #[wire(tag = "type")]
+    enum Closed {
+        #[wire = "known"]
+        #[wire_alias = "legacy"]
+        Known,
+    }
+
+    #[derive(wacore::WireEnum)]
+    #[wire(tag = "type")]
+    #[non_exhaustive]
+    pub(crate) enum Open {
+        #[wire = "known"]
+        #[wire_alias = "legacy"]
+        Known,
+        #[wire_fallback]
+        Unknown { tag: String },
+    }
+
+    #[test]
+    fn tag_contract_does_not_change_wire_aliases_fallback_or_serde() {
+        let closed = ClosedTag::try_from("legacy").unwrap();
+        // Intentionally exhaustive: closed source enums keep closed tags.
+        let canonical = match closed {
+            ClosedTag::Known => "known",
+        };
+        assert_eq!(Closed::Known.wire_tag(), canonical);
+        assert_eq!(Closed::Known.tag_name(), canonical);
+        assert_eq!(serde_json::to_value(closed).unwrap(), "known");
+        assert!(ClosedTag::try_from("future").is_err());
+        assert_eq!(OpenTag::from("legacy"), OpenTag::Known);
+        assert_eq!(Open::Known.wire_tag(), canonical);
+        assert_eq!(Open::Known.tag_name(), canonical);
+
+        let unknown = OpenTag::from("future");
+        assert_eq!(unknown, OpenTag::Unknown("future".into()));
+        assert_eq!(serde_json::to_value(&unknown).unwrap(), "future");
+        assert_eq!(
+            serde_json::from_str::<OpenTag>("\"future\"").unwrap(),
+            unknown
+        );
+        let action = Open::Unknown {
+            tag: "future".into(),
+        };
+        assert_eq!(action.wire_tag(), "future");
+        assert_eq!(action.tag_name(), "future");
+        assert_eq!(
+            serde_json::to_value(action).unwrap(),
+            serde_json::json!({"type": "future"})
+        );
+    }
+}
+
+#[test]
+fn closed_wire_enum_reports_the_unknown_value() {
+    let error = DeviceNotificationType::try_from("future").unwrap_err();
+    assert_eq!(error.enum_name, "DeviceNotificationType");
+    assert_eq!(error.value, "future");
+    assert_eq!(error.to_string(), "unknown DeviceNotificationType: future");
+}
 
 fn assert_roundtrip<T>(values: &[T])
 where
@@ -40,16 +105,183 @@ where
     }
 }
 
-#[allow(deprecated)]
 #[test]
-fn call_action_kind_remains_a_source_compatible_wire_tag_alias() {
-    let action = CallAction::OfferNotice {
-        call_id: "TEST-CALL-ID".to_string(),
-        call_creator: Jid::new("111111111111111", wacore_binary::jid::Server::Lid),
-        is_video: false,
-        is_group: true,
-    };
-    assert_eq!(action.action_kind(), action.wire_tag());
+fn call_actions_keep_exact_wire_tags_and_string_discriminators() {
+    let creator = Jid::new("111111111111111", wacore_binary::jid::Server::Lid);
+    let id = "TEST-CALL-ID".to_owned();
+    let actions = [
+        (
+            CallAction::Offer {
+                call_id: id.clone(),
+                call_creator: creator.clone(),
+                caller_pn: None,
+                caller_country_code: None,
+                device_class: None,
+                joinable: false,
+                is_video: false,
+                audio: vec![],
+                group_jid: None,
+            },
+            "offer",
+            CallActionTag::Offer,
+        ),
+        (
+            CallAction::OfferNotice {
+                call_id: id.clone(),
+                call_creator: creator.clone(),
+                is_video: false,
+                is_group: true,
+            },
+            "offer_notice",
+            CallActionTag::OfferNotice,
+        ),
+        (
+            CallAction::PreAccept {
+                call_id: id.clone(),
+                call_creator: creator.clone(),
+                audio: vec![],
+            },
+            "preaccept",
+            CallActionTag::PreAccept,
+        ),
+        (
+            CallAction::Accept {
+                call_id: id.clone(),
+                call_creator: creator.clone(),
+                audio: vec![],
+            },
+            "accept",
+            CallActionTag::Accept,
+        ),
+        (
+            CallAction::Reject {
+                call_id: id.clone(),
+                call_creator: creator.clone(),
+                reason: None,
+            },
+            "reject",
+            CallActionTag::Reject,
+        ),
+        (
+            CallAction::Terminate {
+                call_id: id.clone(),
+                call_creator: creator.clone(),
+                reason: None,
+                duration: None,
+                audio_duration: None,
+            },
+            "terminate",
+            CallActionTag::Terminate,
+        ),
+        (
+            CallAction::Transport {
+                call_id: id.clone(),
+                call_creator: creator.clone(),
+                p2p_cand_round: None,
+                transport_message_type: None,
+            },
+            "transport",
+            CallActionTag::Transport,
+        ),
+        (
+            CallAction::RelayLatency {
+                call_id: id.clone(),
+                call_creator: creator.clone(),
+            },
+            "relaylatency",
+            CallActionTag::RelayLatency,
+        ),
+        (
+            CallAction::VideoState {
+                call_id: id.clone(),
+                call_creator: creator.clone(),
+                state: VideoState::Stopped,
+                orientation: None,
+                dec: None,
+            },
+            "video",
+            CallActionTag::VideoState,
+        ),
+        (
+            CallAction::GroupUpdate {
+                update: Box::new(
+                    GroupCallUpdate::builder()
+                        .call_id(id.clone())
+                        .call_creator(creator.clone())
+                        .transaction_id(1)
+                        .media("audio".to_owned())
+                        .connected_limit(8)
+                        .joinable(true)
+                        .av_upgradable(false)
+                        .rekey_requested(false)
+                        .participants(vec![])
+                        .build(),
+                ),
+            },
+            "group_update",
+            CallActionTag::GroupUpdate,
+        ),
+        (
+            CallAction::EncRekey {
+                rekey: Box::new(
+                    GroupCallEncRekey::builder()
+                        .call_id(id.clone())
+                        .call_creator(creator.clone())
+                        .transaction_id(1)
+                        .key_generation(2)
+                        .encryption_type("pkmsg".to_owned())
+                        .encryption_version(2)
+                        .ciphertext(vec![1, 2])
+                        .build(),
+                ),
+            },
+            "enc_rekey",
+            CallActionTag::EncRekey,
+        ),
+        (
+            CallAction::WaitingRoomUpdate {
+                room: Box::new(
+                    WaitingRoom::builder()
+                        .call_id(id.clone())
+                        .call_creator(creator.clone())
+                        .link_token("TEST-TOKEN".to_owned())
+                        .media(CallLinkMedia::Audio)
+                        .enabled(true)
+                        .is_admin(false)
+                        .users(vec![])
+                        .build(),
+                ),
+            },
+            "waiting_room_update",
+            CallActionTag::WaitingRoomUpdate,
+        ),
+        (
+            CallAction::RaiseHand {
+                call_id: id.clone(),
+                call_creator: creator.clone(),
+                raised: true,
+            },
+            "user_action",
+            CallActionTag::RaiseHand,
+        ),
+        (
+            CallAction::ScreenShare {
+                call_id: id,
+                call_creator: creator,
+                screen_share: ScreenShare::new(ScreenShareState::Started, Some(7)),
+            },
+            "screen_share",
+            CallActionTag::ScreenShare,
+        ),
+    ];
+    for (action, wire, tag) in actions {
+        assert_eq!(action.wire_tag(), wire);
+        assert_eq!(tag.as_str(), wire);
+        assert_eq!(CallActionTag::try_from(wire).unwrap(), tag);
+        assert_eq!(serde_json::to_value(&action).unwrap()["type"], wire);
+    }
+    assert!(CallActionTag::try_from("PreAccept").is_err());
+    assert!(CallActionTag::try_from("future_call_action").is_err());
 }
 
 /// `serde_json` discards the field count handed to `serialize_struct`, so a
@@ -378,13 +610,15 @@ fn temp_ban_reason_serializes_as_int_and_roundtrips() {
 #[test]
 fn group_notification_action_serializes_every_field_present() {
     assert_eq!(
-        serde_json::to_value(GroupNotificationAction::Subject {
-            subject: "Team".into(),
-            subject_owner: Some("271060335329480@lid".parse::<Jid>().unwrap()),
-            subject_owner_pn: Some("12025550111@s.whatsapp.net".parse::<Jid>().unwrap()),
-            subject_owner_username: Some("team-admin".into()),
-            subject_time: Some(1_704_067_200),
-        })
+        serde_json::to_value(
+            GroupNotificationAction::subject()
+                .subject("Team".into())
+                .subject_owner("271060335329480@lid".parse::<Jid>().unwrap())
+                .subject_owner_pn("12025550111@s.whatsapp.net".parse::<Jid>().unwrap())
+                .subject_owner_username("team-admin".into())
+                .subject_time(1_704_067_200)
+                .build()
+        )
         .unwrap(),
         json!({
             "type": "subject",
@@ -409,20 +643,24 @@ fn group_notification_action_serializes_every_field_present() {
     );
 
     assert_eq!(
-        serde_json::to_value(GroupNotificationAction::Ephemeral {
-            expiration: 86_400,
-            trigger: Some(2),
-        })
+        serde_json::to_value(
+            GroupNotificationAction::ephemeral()
+                .expiration(86_400)
+                .trigger(2)
+                .build()
+        )
         .unwrap(),
         json!({ "type": "ephemeral", "expiration": 86_400, "trigger": 2 })
     );
 
     assert_eq!(
-        serde_json::to_value(GroupNotificationAction::CreatedMembershipRequests {
-            request_method: MembershipRequestMethod::NonAdminAdd,
-            parent_group_jid: Some("555000222@g.us".parse::<Jid>().unwrap()),
-            requests: vec![],
-        })
+        serde_json::to_value(
+            GroupNotificationAction::created_membership_requests()
+                .request_method(MembershipRequestMethod::NonAdminAdd)
+                .parent_group_jid("555000222@g.us".parse::<Jid>().unwrap())
+                .requests(vec![])
+                .build()
+        )
         .unwrap(),
         json!({
             "type": "created_membership_requests",
@@ -442,36 +680,32 @@ fn group_notification_action_serializes_every_field_present() {
 #[test]
 fn group_notification_action_omits_none_fields() {
     assert_eq!(
-        serde_json::to_value(GroupNotificationAction::Subject {
-            subject: "Team".into(),
-            subject_owner: None,
-            subject_owner_pn: None,
-            subject_owner_username: None,
-            subject_time: None,
-        })
+        serde_json::to_value(
+            GroupNotificationAction::subject()
+                .subject("Team".into())
+                .build()
+        )
         .unwrap(),
         json!({ "type": "subject", "subject": "Team" })
     );
 
     // Every field optional: only the discriminator survives.
     assert_eq!(
-        serde_json::to_value(GroupNotificationAction::Locked { threshold: None }).unwrap(),
+        serde_json::to_value(GroupNotificationAction::locked().build()).unwrap(),
         json!({ "type": "locked" })
     );
     assert_eq!(
-        serde_json::to_value(GroupNotificationAction::Locked {
-            threshold: Some("admin".into()),
-        })
+        serde_json::to_value(
+            GroupNotificationAction::locked()
+                .threshold("admin".into())
+                .build()
+        )
         .unwrap(),
         json!({ "type": "locked", "threshold": "admin" })
     );
 
     assert_eq!(
-        serde_json::to_value(GroupNotificationAction::Ephemeral {
-            expiration: 0,
-            trigger: None,
-        })
-        .unwrap(),
+        serde_json::to_value(GroupNotificationAction::ephemeral().expiration(0).build()).unwrap(),
         json!({ "type": "ephemeral", "expiration": 0 })
     );
 }
@@ -485,28 +719,33 @@ fn group_notification_action_skips_unit_and_skipped_fields() {
 
     let raw = NodeBuilder::new("link").attr("link_type", "sub").build();
     assert_eq!(
-        serde_json::to_value(GroupNotificationAction::Link {
-            link_type: "sub".into(),
-            raw: raw.clone(),
-        })
+        serde_json::to_value(
+            GroupNotificationAction::link()
+                .link_type("sub".into())
+                .raw(raw.clone())
+                .build()
+        )
         .unwrap(),
         json!({ "type": "link", "link_type": "sub" })
     );
     assert_eq!(
-        serde_json::to_value(GroupNotificationAction::Unlink {
-            unlink_type: "sub".into(),
-            unlink_reason: None,
-            raw,
-        })
+        serde_json::to_value(
+            GroupNotificationAction::unlink()
+                .unlink_type("sub".into())
+                .raw(raw)
+                .build()
+        )
         .unwrap(),
         json!({ "type": "unlink", "unlink_type": "sub" })
     );
 
     // Fallback: the captured tag IS the discriminator, never an extra field.
     assert_eq!(
-        serde_json::to_value(GroupNotificationAction::Unknown {
-            tag: "future_tag".into(),
-        })
+        serde_json::to_value(
+            GroupNotificationAction::unknown()
+                .tag("future_tag".into())
+                .build()
+        )
         .unwrap(),
         json!({ "type": "future_tag" })
     );
@@ -519,42 +758,34 @@ fn group_notification_action_declares_exact_field_count() {
     let raw = NodeBuilder::new("link").attr("link_type", "sub").build();
     let samples = vec![
         // Mixed constant + optional, both present and absent.
-        GroupNotificationAction::Subject {
-            subject: "Team".into(),
-            subject_owner: Some("271060335329480@lid".parse::<Jid>().unwrap()),
-            subject_owner_pn: Some("12025550111@s.whatsapp.net".parse::<Jid>().unwrap()),
-            subject_owner_username: Some("team-admin".into()),
-            subject_time: Some(1_704_067_200),
-        },
-        GroupNotificationAction::Subject {
-            subject: "Team".into(),
-            subject_owner: None,
-            subject_owner_pn: None,
-            subject_owner_username: None,
-            subject_time: Some(1_704_067_200),
-        },
-        GroupNotificationAction::Subject {
-            subject: "Team".into(),
-            subject_owner: None,
-            subject_owner_pn: None,
-            subject_owner_username: None,
-            subject_time: None,
-        },
+        GroupNotificationAction::subject()
+            .subject("Team".into())
+            .subject_owner("271060335329480@lid".parse::<Jid>().unwrap())
+            .subject_owner_pn("12025550111@s.whatsapp.net".parse::<Jid>().unwrap())
+            .subject_owner_username("team-admin".into())
+            .subject_time(1_704_067_200)
+            .build(),
+        GroupNotificationAction::subject()
+            .subject("Team".into())
+            .subject_time(1_704_067_200)
+            .build(),
+        GroupNotificationAction::subject()
+            .subject("Team".into())
+            .build(),
         // Only-optional, only-skipped, unit and fallback variants.
-        GroupNotificationAction::Locked {
-            threshold: Some("admin".into()),
-        },
-        GroupNotificationAction::Locked { threshold: None },
-        GroupNotificationAction::Create { raw: raw.clone() },
-        GroupNotificationAction::Unlink {
-            unlink_type: "sub".into(),
-            unlink_reason: None,
-            raw,
-        },
+        GroupNotificationAction::locked()
+            .threshold("admin".into())
+            .build(),
+        GroupNotificationAction::locked().build(),
+        GroupNotificationAction::create().raw(raw.clone()).build(),
+        GroupNotificationAction::unlink()
+            .unlink_type("sub".into())
+            .raw(raw)
+            .build(),
         GroupNotificationAction::Unlocked,
-        GroupNotificationAction::Unknown {
-            tag: "future_tag".into(),
-        },
+        GroupNotificationAction::unknown()
+            .tag("future_tag".into())
+            .build(),
     ];
 
     for action in &samples {
@@ -664,4 +895,45 @@ fn connect_failure_reason_serializes_as_int_and_roundtrips() {
         let back: ConnectFailureReason = serde_json::from_value(json).unwrap();
         assert_eq!(back, value);
     }
+}
+
+#[test]
+fn derived_protocol_node_reports_typed_parse_failures() {
+    use wacore::protocol::{ProtocolNode, ProtocolNodeError};
+
+    #[derive(Debug, wacore::ProtocolNode)]
+    #[protocol(tag = "fixture")]
+    struct Fixture {
+        #[attr(name = "id", u32)]
+        id: u32,
+        #[attr(name = "kind", string_enum)]
+        kind: DeviceNotificationType,
+    }
+
+    let wrong = NodeBuilder::new("other").build();
+    assert!(matches!(
+        Fixture::try_from_node_ref(&wrong.as_node_ref()),
+        Err(ProtocolNodeError::UnexpectedTag {
+            expected: "fixture",
+            ..
+        })
+    ));
+    let missing = NodeBuilder::new("fixture").build();
+    assert!(matches!(
+        Fixture::try_from_node_ref(&missing.as_node_ref()),
+        Err(ProtocolNodeError::MissingAttribute { name: "id" })
+    ));
+    let overflow = NodeBuilder::new("fixture").attr("id", "4294967296").build();
+    assert!(matches!(
+        Fixture::try_from_node_ref(&overflow.as_node_ref()),
+        Err(ProtocolNodeError::AttributeOverflow { name: "id" })
+    ));
+    let unknown = NodeBuilder::new("fixture")
+        .attr("id", "1")
+        .attr("kind", "future")
+        .build();
+    assert!(matches!(
+        Fixture::try_from_node_ref(&unknown.as_node_ref()),
+        Err(ProtocolNodeError::UnknownWireValue(error)) if error.value == "future"
+    ));
 }

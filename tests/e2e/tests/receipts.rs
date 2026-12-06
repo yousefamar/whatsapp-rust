@@ -105,6 +105,7 @@ async fn test_delivery_receipt_offline_reconnect() -> anyhow::Result<()> {
 
     let jid_b = client_b.jid().await;
 
+    client_b.take_primary_offline().await?;
     client_b.go_offline().await?;
     info!("B is offline");
 
@@ -174,6 +175,11 @@ async fn test_read_receipt_queued_for_offline_sender() -> anyhow::Result<()> {
     client_b.wait_for_text("Read while I'm away", 15).await?;
     info!("B received message");
 
+    let mut raw_read = client_a.client.wait_for_node(
+        NodeFilter::tag("receipt")
+            .attr("id", msg_id.to_string())
+            .attr("type", "read"),
+    );
     // Drain A's delivery receipt before going offline
     let _ = client_a
         .wait_for_event(10, |e| {
@@ -188,6 +194,17 @@ async fn test_read_receipt_queued_for_offline_sender() -> anyhow::Result<()> {
     client_a.go_offline().await?;
     info!("A is offline");
 
+    let mut sent_read = client_b.client.wait_for_sent_node(
+        NodeFilter::tag("receipt")
+            .attr("id", msg_id.to_string())
+            .attr("type", "read"),
+    );
+    let mut read_ack = client_b.client.wait_for_node(
+        NodeFilter::tag("ack")
+            .attr("class", "receipt")
+            .attr("id", msg_id.to_string())
+            .attr("type", "read"),
+    );
     client_b
         .client
         .mark_as_read(&jid_a, None, &[msg_id.as_str()])
@@ -196,8 +213,19 @@ async fn test_read_receipt_queued_for_offline_sender() -> anyhow::Result<()> {
 
     // A reconnects and gets the queued read receipt
     client_a.come_back_online();
-    client_a
+    let mut target_receipts = [0_u64; 3];
+    let result = client_a
         .wait_for_event(30, |e| {
+            if let Event::Receipt(receipt) = e
+                && receipt.message_ids.iter().any(|id| *id == msg_id)
+            {
+                match receipt.r#type {
+                    ReceiptType::Delivered => target_receipts[0] += 1,
+                    ReceiptType::Read => target_receipts[1] += 1,
+                    ReceiptType::ReadSelf => target_receipts[2] += 1,
+                    _ => {}
+                }
+            }
             matches!(
                 e,
                 Event::Receipt(r)
@@ -205,7 +233,19 @@ async fn test_read_receipt_queued_for_offline_sender() -> anyhow::Result<()> {
                     && r.r#type == ReceiptType::Read
             )
         })
-        .await?;
+        .await;
+    if let Err(error) = result {
+        return Err(error.context(format!(
+            "offline read trace: sent_read={}, typed_ack={}, raw_read={}, \
+             target_delivered={}, target_read={}, target_read_self={}",
+            sent_read.try_recv().ok().flatten().is_some(),
+            read_ack.try_recv().ok().flatten().is_some(),
+            raw_read.try_recv().ok().flatten().is_some(),
+            target_receipts[0],
+            target_receipts[1],
+            target_receipts[2]
+        )));
+    }
     info!("A received queued read receipt after reconnect");
 
     client_a.disconnect().await;
@@ -275,6 +315,7 @@ async fn test_no_delivery_receipt_for_fully_offline() -> anyhow::Result<()> {
     // Nothing reconnects B afterwards, so the assert_no_event window below is
     // what actually establishes "never came back" — disconnect() only has to get
     // B off the socket, and it logs a WARN if its own wait times out.
+    client_b.take_primary_offline().await?;
     client_b.disconnect().await;
     info!("B fully disconnected");
 
@@ -318,11 +359,10 @@ async fn test_group_delivery_receipt() -> anyhow::Result<()> {
     let group_jid = client_a
         .client
         .groups()
-        .create_group(GroupCreateOptions {
-            subject: "Receipt Test Group".to_string(),
-            participants: vec![GroupParticipantOptions::new(jid_b.clone())],
-            ..Default::default()
-        })
+        .create_group(
+            GroupCreateOptions::new("Receipt Test Group")
+                .with_participant(GroupParticipantOptions::new(jid_b.clone())),
+        )
         .await?
         .metadata
         .id;
@@ -379,20 +419,19 @@ async fn test_delivery_receipts_flushed_on_disconnect() -> anyhow::Result<()> {
         let id = client_a.client.generate_message_id();
         let receipt_waiter = client_b
             .client
-            .wait_for_sent_node(NodeFilter::tag("receipt").attr("id", id.clone()));
+            .wait_for_sent_node(NodeFilter::tag("receipt").attr("id", id.as_str()));
         let text = format!("flush burst {i}");
         let returned_id = client_a
             .client
-            .send_message_with_options(
-                jid_b.clone(),
-                text_msg(&text),
-                SendOptions::default().with_message_id(id.clone()),
+            .send(
+                whatsapp_rust::SendRequest::new(&jid_b, text_msg(&text))
+                    .with_options(SendOptions::default().with_message_id(id.clone())),
             )
             .await?
             .message_id;
         assert_eq!(returned_id, id);
-        receipt_waiters.push((id.clone(), receipt_waiter));
-        msg_ids.push(id);
+        receipt_waiters.push((id.as_str().to_owned(), receipt_waiter));
+        msg_ids.push(id.into_string());
     }
     info!("A sent {N} messages: {msg_ids:?}");
 
@@ -454,7 +493,7 @@ async fn test_disconnect_is_fast_with_no_pending_receipts() -> anyhow::Result<()
     let client = TestClient::connect("e2e_rcpt_cold_disconnect").await?;
 
     let start = wacore::time::Instant::now();
-    client.client.disconnect().await;
+    let _ = client.client.shutdown().await;
     let elapsed = start.elapsed();
 
     info!("cold disconnect took {elapsed:?}");
@@ -493,7 +532,7 @@ async fn test_disconnect_is_fast_with_pending_receipts() -> anyhow::Result<()> {
         .await?;
 
     let start = wacore::time::Instant::now();
-    client_b.client.disconnect().await;
+    let _ = client_b.client.shutdown().await;
     let elapsed = start.elapsed();
 
     info!("hot disconnect with {N} pending receipts took {elapsed:?}");

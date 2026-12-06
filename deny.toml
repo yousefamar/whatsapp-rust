@@ -12,19 +12,10 @@ exclude-dev = true
 
 [advisories]
 version = 2
-# Vulnerabilities are fixed by upgrading. An exception is allowed only when
+# Vulnerabilities are fixed by upgrading. A vulnerability exception requires
 # the affected operation is structurally unreachable in this workspace and no
 # fixed dependency exists; the exact boundary must be recorded beside it.
-ignore = [
-    # OxiTLS exposes RSA signing for server/private-key users. wa-fetch is an
-    # HTTP client with no client certificate or private key, so the Marvin
-    # private-key timing path is unreachable. No fixed pure-Rust RSA release
-    # exists; replacing the provider would reintroduce C/assembly TLS.
-    "RUSTSEC-2023-0071",
-    # Compile-time macro dependency of OxiTLS. It contributes no runtime code,
-    # and the current provider has no replacement release without it.
-    "RUSTSEC-2024-0436",
-]
+ignore = []
 
 [licenses]
 version = 2
@@ -48,10 +39,16 @@ allow = [
 ]
 confidence-threshold = 0.8
 
+# fluent-uri's alloc helper. Verified the official 0.2.4 crate's LICENSE
+# (MIT No Attribution) and SPDX metadata; keep this allowance version-scoped.
+[[licenses.exceptions]]
+name = "borrow-or-share"
+version = "=0.2.4"
+allow = ["MIT-0"]
+
 [licenses.private]
-# Workspace members marked `publish = false` (e2e-tests, bench-integration,
-# the metrics plugin, voip-cli) carry no license field by design. They are
-# outside the default-members graph today; this keeps them out if that changes.
+# Skip private workspace members in this audit. This does not provide license
+# metadata to downstream consumers that depend on those members.
 ignore = true
 
 [bans]
@@ -62,6 +59,15 @@ wildcards = "deny"
 allow-wildcard-paths = true
 
 skip = [
+    # scheduled-thread-pool 0.2.8 uses parking_lot 0.13. Tokio 1.54.1,
+    # r2d2 0.8.10 and dhat 0.3.3 still require the incompatible 0.12 line;
+    # changing our direct dependency cannot unify those upstream ranges.
+    # Keep only the exact older versions exempt until those parents migrate.
+    { name = "parking_lot", version = "=0.12.5" },
+    { name = "lock_api", version = "=0.4.14" },
+    { name = "parking_lot_core", version = "=0.9.12" },
+    { name = "redox_syscall", version = "=0.5.18" },
+
     # Current Wasmtime/Cranelift and OxiTLS sit on adjacent RustCrypto
     # generations. Both are host-tool-only and cannot be unified from this
     # workspace until their upstream dependency ranges converge.
@@ -115,6 +121,9 @@ skip = [
     { name = "darling_core", version = "=0.21.3" },
     { name = "darling_macro", version = "=0.21.3" },
     { name = "syn", version = "=2.0.119" },
+    # asn1-rs-derive/zerofrom-derive use the Syn 2 ABI; yoke-derive 0.8.4
+    # uses synstructure 0.14/Syn 3. Keep this build-only split explicit.
+    { name = "synstructure", version = "=0.13.2" },
     { name = "thiserror", version = "=1.0.69" },
     { name = "thiserror-impl", version = "=1.0.69" },
     { name = "winnow", version = "=0.7.15" },
@@ -141,14 +150,11 @@ skip = [
     { name = "hashbrown", version = "=0.16.1" },
     { name = "windows-sys", version = "=0.52.0" },
 
-    # Host-oracle tooling moved to the wasm-tools 0.258 / zstd 0.14 line while
-    # Wasmtime 48 and the pinned unwasm-core still pin 0.254 / 0.13. Only the
-    # host-tooling audit sees both lines; the shipped graph never links either
-    # duplicate. Collapses when Wasmtime and unwasm move up.
-    { name = "wasm-encoder", version = "=0.254.0" },
-    { name = "wasmparser", version = "=0.254.0" },
-    { name = "zstd", version = "=0.13.3" },
-    { name = "zstd-safe", version = "=7.3.0" },
+    # Host-oracle tooling and pinned Wasmtime/unwasm use different wasm-tools
+    # lines. Only the host-tooling audit sees both; the shipped graph links
+    # neither duplicate. Collapses when Wasmtime and unwasm move up.
+    { name = "wasm-encoder", version = "=0.254.2" },
+    { name = "wasmparser", version = "=0.254.2" },
 ]
 
 [sources]

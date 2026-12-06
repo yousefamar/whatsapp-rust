@@ -8,7 +8,7 @@ use std::borrow::Cow;
 
 /// Borrowed-or-inline string for decoded nodes. Short owned values (≤24 bytes)
 /// are stored inline via `CompactString`, avoiding heap allocation.
-#[derive(Clone, yoke::Yokeable)]
+#[derive(Clone, yoke_derive::Yokeable)]
 pub enum NodeStr<'a> {
     Borrowed(&'a str),
     Owned(CompactString),
@@ -402,7 +402,7 @@ impl FromIterator<(Cow<'static, str>, NodeValue)> for Attrs {
 /// entirely. The boxed slice is allocated once with exact size from the decoder.
 ///
 /// Covariant in `'a` (both Box and slices are covariant), compatible with yoke::Yokeable.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, yoke_derive::Yokeable)]
 pub enum AttrsRef<'a> {
     Empty,
     Slice(Box<[(NodeStr<'a>, ValueRef<'a>)]>),
@@ -458,44 +458,10 @@ impl<'a> FromIterator<(NodeStr<'a>, ValueRef<'a>)> for AttrsRef<'a> {
     }
 }
 
-// Compile-time covariance check: if AttrsRef ever becomes invariant
-// (e.g. by adding a Cell or &mut), this function will fail to compile.
-fn _assert_attrs_ref_covariant<'short, 'long: 'short>(x: AttrsRef<'long>) -> AttrsRef<'short> {
-    x
-}
-
-// Safety: AttrsRef<'a> is covariant in 'a because:
-// - Empty carries no lifetime
-// - Slice(Box<[(NodeStr<'a>, ValueRef<'a>)]>): Box<[T]> is covariant in T,
-//   and (NodeStr<'a>, ValueRef<'a>) is covariant in 'a
-// The _assert_attrs_ref_covariant function above enforces this at compile time.
-unsafe impl<'a> yoke::Yokeable<'a> for AttrsRef<'static> {
-    type Output = AttrsRef<'a>;
-
-    fn transform(&'a self) -> &'a Self::Output {
-        self
-    }
-
-    fn transform_owned(self) -> Self::Output {
-        self
-    }
-
-    unsafe fn make(from: Self::Output) -> Self {
-        unsafe { std::mem::transmute(from) }
-    }
-
-    fn transform_mut<F>(&'a mut self, f: F)
-    where
-        F: 'static + for<'b> FnOnce(&'b mut Self::Output),
-    {
-        unsafe { f(std::mem::transmute::<&mut Self, &mut Self::Output>(self)) }
-    }
-}
-
 /// A decoded attribute value that can be either a string or a structured JID.
 /// This avoids string allocation when decoding JID tokens - the JidRef is returned
 /// directly and only converted to a string when actually needed.
-#[derive(Debug, Clone, PartialEq, yoke::Yokeable)]
+#[derive(Debug, Clone, PartialEq, yoke_derive::Yokeable)]
 pub enum ValueRef<'a> {
     String(NodeStr<'a>),
     Jid(JidRef<'a>),
@@ -605,7 +571,7 @@ pub enum NodeContent {
     Nodes(Vec<Node>),
 }
 
-#[derive(Debug, Clone, PartialEq, yoke::Yokeable)]
+#[derive(Debug, Clone, PartialEq, yoke_derive::Yokeable)]
 pub enum NodeContentRef<'a> {
     Bytes(Cow<'a, [u8]>),
     String(NodeStr<'a>),
@@ -651,7 +617,7 @@ pub struct Node {
     pub content: Option<NodeContent>,
 }
 
-#[derive(Debug, Clone, PartialEq, yoke::Yokeable)]
+#[derive(Debug, Clone, PartialEq, yoke_derive::Yokeable)]
 pub struct NodeRef<'a> {
     pub tag: NodeStr<'a>,
     pub attrs: AttrsRef<'a>,
@@ -771,6 +737,12 @@ impl serde::Serialize for NodeRef<'_> {
 }
 
 impl<'a> NodeRef<'a> {
+    /// Returns the node's tag.
+    #[inline]
+    pub fn tag(&self) -> &str {
+        self.tag.as_ref()
+    }
+
     pub fn new(tag: NodeStr<'a>, attrs: AttrsRef<'a>, content: Option<NodeContentRef<'a>>) -> Self {
         Self {
             tag,
@@ -898,8 +870,9 @@ impl std::ops::Deref for BytesCart {
     }
 }
 
-// Safety: `Bytes` points to immutable backing storage whose deref target
+// SAFETY: `Bytes` points to immutable backing storage whose deref target
 // remains stable for the lifetime of the value, even when the wrapper moves.
+// Yoke requires this guarantee to retain decoded borrows while the cart moves.
 unsafe impl StableDeref for BytesCart {}
 
 /// A decoded node that owns its decompressed buffer. The inner `NodeRef`
@@ -959,6 +932,9 @@ impl OwnedNodeRef {
     /// Return a zero-copy `Bytes` sub-view for a slice that borrows from this
     /// node's backing buffer. Panics if `slice` does not point within the buffer.
     pub fn slice_bytes(&self, slice: &[u8]) -> Bytes {
+        if slice.is_empty() {
+            return Bytes::new();
+        }
         let cart = &self.inner.backing_cart().0;
         let base = cart.as_ptr() as usize;
         let end = base + cart.len();
@@ -1044,6 +1020,14 @@ impl OwnedNodeRef {
 #[cfg(test)]
 mod attrs_capacity_tests {
     use super::*;
+
+    #[test]
+    fn node_ref_tag_accessor_handles_borrowed_and_owned_tags() {
+        let borrowed = NodeRef::new(NodeStr::Borrowed("body"), AttrsRef::Empty, None);
+        let owned = NodeRef::new(NodeStr::Owned("body".into()), AttrsRef::Empty, None);
+        assert_eq!(borrowed.tag(), "body");
+        assert_eq!(owned.tag(), "body");
+    }
 
     fn node_with(n: usize) -> Node {
         const KEYS: [&str; 8] = ["to", "id", "type", "t", "edit", "phash", "count", "offline"];
@@ -1191,13 +1175,9 @@ mod owned_node_ref_tests {
 
     #[test]
     fn yoked_attrs_ref_survives_make_transform_and_mutation() {
-        // `NodeRef`'s derived `Yokeable` transmutes the whole struct in one go,
-        // so yoking a node never calls `AttrsRef`'s hand-written impl — that one
-        // is there to satisfy the derive's bound on the field. Reaching its
-        // three methods takes a yoke of `AttrsRef` itself, and it is the only
-        // way to put our own transmutes, rather than yoke's generated ones, in
-        // front of the interpreter.
-        let cart = BytesCart(Bytes::from_static(b"idabc"));
+        // A heap-backed cart makes Miri observe the allocation's lifetime;
+        // static bytes would hide a dangling borrow after premature cart release.
+        let cart = BytesCart(Bytes::copy_from_slice(b"idabc"));
         let mut yoke: Yoke<AttrsRef<'static>, BytesCart> = Yoke::attach_to_cart(cart, |buf| {
             // Borrowed from the cart, which is what makes the transmutes load-bearing.
             let (key, value) = buf.split_at(2);
@@ -1209,12 +1189,19 @@ mod owned_node_ref_tests {
             )])
         });
 
-        // `make` ran on attach; `transform` runs here.
         let (key, value) = &yoke.get().as_slice()[0];
         assert!(*key == "id");
         assert!(*value == "abc");
 
-        // `transform_mut`, which nothing in the workspace calls.
+        yoke.with_mut(|attrs| {
+            if let AttrsRef::Slice(values) = attrs {
+                values[0].0 = NodeStr::Owned("k".into());
+            }
+        });
+        assert!(yoke.get().as_slice()[0].0 == "k");
+        assert!(yoke.get().as_slice()[0].1 == "abc");
+
+        // Replacement also exercises dropping borrowed attributes before the cart.
         yoke.with_mut(|attrs| {
             *attrs = AttrsRef::from_vec(vec![(
                 NodeStr::Owned("k".into()),
@@ -1401,5 +1388,16 @@ mod serde_tests {
         let from_ref = serde_json::to_value(&owned_ref).unwrap();
         let from_owned = serde_json::to_value(owned_ref.to_owned_node()).unwrap();
         assert_eq!(from_ref, from_owned);
+    }
+
+    #[test]
+    fn slice_bytes_empty_slice_returns_empty_bytes() {
+        let node = Node::new(Cow::Borrowed("iq"), Attrs::new(), None);
+        let packed = crate::marshal::marshal(&node).unwrap();
+        let node_bytes = crate::util::unpack(&packed).unwrap().into_owned();
+        let owned_ref = OwnedNodeRef::new(Bytes::from(node_bytes)).unwrap();
+
+        let empty = owned_ref.slice_bytes(&[]);
+        assert!(empty.is_empty());
     }
 }

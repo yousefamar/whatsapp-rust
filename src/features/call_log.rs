@@ -53,7 +53,24 @@ use waproto::whatsapp as wa;
 ///
 /// `event_full_sync` is public event provenance (lands on
 /// `CallLogSync::from_full_sync`), never a logging level.
+#[cfg(test)]
 pub(crate) fn dispatch_call_log_mutation_outcome(
+    event_bus: &wacore::types::events::CoreEventBus,
+    m: &mut Mutation,
+    event_full_sync: bool,
+    is_own_jid: impl FnOnce(&Jid) -> bool,
+) -> AppStateDispatchOutcome {
+    dispatch_call_log_mutation_outcome_with_clock(
+        wacore::time::now_utc,
+        event_bus,
+        m,
+        event_full_sync,
+        is_own_jid,
+    )
+}
+
+pub(crate) fn dispatch_call_log_mutation_outcome_with_clock(
+    now: impl FnOnce() -> wacore::time::Timestamp,
     event_bus: &wacore::types::events::CoreEventBus,
     m: &mut Mutation,
     event_full_sync: bool,
@@ -90,7 +107,7 @@ pub(crate) fn dispatch_call_log_mutation_outcome(
         .as_ref()
         .and_then(|v| v.timestamp)
         .unwrap_or(0);
-    let timestamp = wacore::time::from_millis_or_now(ts);
+    let timestamp = wacore::time::from_millis(ts).unwrap_or_else(now);
 
     let Some(record) = m
         .action_value
@@ -199,12 +216,15 @@ mod tests {
         Mutation {
             operation: wa::syncd_mutation::SyncdOperation::Set,
             index: index.iter().map(|part| (*part).to_string()).collect(),
-            action_value: Some(wa::SyncActionValue {
-                timestamp: Some(1_700_000_000_000),
-                call_log_action: buffa::MessageField::some(wa::sync_action_value::CallLogAction {
-                    call_log_record: record.into(),
-                }),
-                ..Default::default()
+            action_value: Some({
+                let mut proto = wa::SyncActionValue::default();
+                proto.timestamp = Some(1_700_000_000_000);
+                proto.call_log_action = waproto::protobuf::MessageField::some({
+                    let mut proto = wa::sync_action_value::CallLogAction::default();
+                    proto.call_log_record = record.into();
+                    proto
+                });
+                proto
             }),
         }
     }
@@ -219,12 +239,13 @@ mod tests {
 
     #[test]
     fn dispatches_call_log_record() {
-        let record = wa::CallLogRecord {
-            call_id: Some("call-42".into()),
-            duration: Some(91),
-            is_incoming: Some(false),
-            is_video: Some(true),
-            ..Default::default()
+        let record = {
+            let mut proto = wa::CallLogRecord::default();
+            proto.call_id = Some("call-42".into());
+            proto.duration = Some(91);
+            proto.is_incoming = Some(false);
+            proto.is_video = Some(true);
+            proto
         };
         let (outcome, events) = dispatch(&call_log_mutation(&full_index(), Some(record)), true);
 
@@ -256,7 +277,7 @@ mod tests {
         };
         assert_eq!(update.call_creator_jid.to_string(), OWN_PN);
         assert_eq!(update.call_id, "call-42");
-        assert_eq!(update.timestamp.timestamp_millis(), 1_700_000_000_000);
+        assert_eq!(update.timestamp.as_millis(), 1_700_000_000_000);
     }
 
     /// The regression: a call this account placed reads as `from_me`.
@@ -268,9 +289,10 @@ mod tests {
     #[test]
     fn a_call_this_account_placed_is_from_me() {
         for creator in [OWN_PN, OWN_LID] {
-            let record = wa::CallLogRecord {
-                is_incoming: Some(false),
-                ..Default::default()
+            let record = {
+                let mut proto = wa::CallLogRecord::default();
+                proto.is_incoming = Some(false);
+                proto
             };
             let index = ["call_log", creator, "call-7", "0"];
             let (_, events) = dispatch(&call_log_mutation(&index, Some(record)), false);
@@ -293,9 +315,10 @@ mod tests {
     #[test]
     fn a_call_the_peer_placed_is_not_from_me() {
         for (index_part, record_is_incoming) in [("0", Some(false)), ("1", Some(true))] {
-            let record = wa::CallLogRecord {
-                is_incoming: record_is_incoming,
-                ..Default::default()
+            let record = {
+                let mut proto = wa::CallLogRecord::default();
+                proto.is_incoming = record_is_incoming;
+                proto
             };
             let index = ["call_log", PEER, "call-7", index_part];
             let (_, events) = dispatch(&call_log_mutation(&index, Some(record)), false);

@@ -1,21 +1,26 @@
 use crate::client::Client;
+use crate::features::group_history::{
+    GroupHistoryLimits, GroupHistoryPolicyError, GroupHistoryRetryToken, GroupHistoryShareOutcome,
+    GroupHistorySkipReason, can_current_user_share_history, resolve_group_history_limits,
+    select_group_history_messages,
+};
 use crate::features::mex::{MexError, mex_request};
 use crate::request::{IqError, RejectionStanza};
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::io::Write;
 use std::sync::Arc;
 use thiserror::Error;
-use wacore::client::context::GroupInfo;
-pub use wacore::iq::contacts::ProfilePictureLookup;
+use wacore::client::context::GroupRoutingInfo;
+use wacore::download::MediaType;
 pub use wacore::iq::contacts::SetProfilePictureResponse;
 use wacore::iq::contacts::SetProfilePictureSpec;
-use wacore::iq::contacts::{ProfilePictureSpec, ProfilePictureType as ContactPictureType};
 use wacore::iq::groups::{
     AcceptGroupInviteIq, AcceptGroupInviteV4Iq, AcknowledgeGroupIq, AddParticipantsIq,
-    BatchGetGroupInfoIq, CancelMembershipRequestsIq, DemoteParticipantsIq, GetGroupInviteInfoIq,
-    GetGroupInviteLinkIq, GetGroupProfilePicturesIq, GetMembershipRequestsIq,
-    GetReportedGroupMessagesIq, GroupCreateIq, GroupInfoOutcome, GroupInfoResponse,
-    GroupParticipantResponse, GroupParticipatingIq, GroupQueryIq, LeaveGroupIq,
+    BatchGetGroupInfoIq, BatchGetGroupOverviewIq, CancelMembershipRequestsIq, DemoteParticipantsIq,
+    GetGroupInviteInfoIq, GetGroupInviteLinkIq, GetGroupProfilePicturesIq, GetMembershipRequestsIq,
+    GetReportedGroupMessagesIq, GroupCreateIq, GroupMetadataOutcome, GroupMetadataResponse,
+    GroupParticipantResponse, GroupParticipatingOverviewIq, GroupQueryIq, LeaveGroupIq,
     MembershipRequestActionIq, PromoteParticipantsIq, RemoveParticipantsIncludingLinkedGroupsIq,
     RemoveParticipantsIq, ReportGroupMessagesIq, RevokeRequestCodeIq, SetAllowAdminReportsIq,
     SetGroupAnnouncementIq, SetGroupDescriptionIq, SetGroupEphemeralIq, SetGroupHistoryIq,
@@ -23,10 +28,16 @@ use wacore::iq::groups::{
     SetNoFrequentlyForwardedIq, normalize_participants,
 };
 use wacore::iq::mex_operations::update_group_property;
+use wacore::iq::props::GroupPropsSpec;
 use wacore::types::message::AddressingMode;
 use wacore_binary::{Jid, JidExt as _};
+use waproto::whatsapp as wa;
 
-use wacore::iq::groups::BatchGroupInfoResult as RawBatchResult;
+use flate2::Compression;
+use flate2::write::ZlibEncoder;
+
+use wacore::iq::groups::BatchGroupMetadataResult as RawBatchResult;
+use wacore::iq::groups::BatchGroupOverviewResult as RawOverviewBatchResult;
 pub use wacore::iq::groups::{
     GroupAppealStatus, GroupCreateOptions, GroupDescription, GroupEphemeralSettings,
     GroupJoinError, GroupMessageReporter, GroupParticipantDetails, GroupParticipantOptions,
@@ -38,7 +49,7 @@ pub use wacore::iq::groups::{
 
 /// Error returned by group operations (metadata queries, participant and
 /// settings mutations, invites, profile pictures).
-#[derive(Debug, Error)]
+#[derive(Error)]
 #[non_exhaustive]
 pub enum GroupError {
     /// A `w:g2` IQ to the server failed (transport, timeout, server rejection).
@@ -47,6 +58,9 @@ pub enum GroupError {
     /// A MEX (GraphQL) group-property mutation failed.
     #[error("{0}")]
     Mex(#[from] MexError),
+    /// Picture data was empty; use the dedicated removal operation instead.
+    #[error("picture data cannot be empty; use remove_profile_picture instead")]
+    EmptyPicture,
     /// The request was malformed (e.g. empty invite code, batch over the limit,
     /// expired V4 invite, non-group JID where one is required).
     #[error("invalid group request: {0}")]
@@ -60,7 +74,261 @@ pub enum GroupError {
     /// Catch-all for internal failures (LID/PN resolution, the protocol-message
     /// send path behind `update_member_label`, cache plumbing).
     #[error("{0}")]
-    Internal(#[from] anyhow::Error),
+    Internal(#[source] Box<dyn std::error::Error + Send + Sync>),
+}
+
+#[derive(thiserror::Error)]
+#[error("group query failed on a shared attempt: {0}")]
+struct SharedGroupQueryFailed(String);
+
+impl std::fmt::Debug for SharedGroupQueryFailed {
+    #[inline(never)]
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(self, f)
+    }
+}
+
+#[derive(thiserror::Error)]
+pub(crate) enum GroupMetadataStoreError {
+    #[error("notification scope is no longer current")]
+    StaleScope,
+    #[error("corrupt group metadata for {jid}: {source}")]
+    Corrupt {
+        jid: Jid,
+        #[source]
+        source: serde_json::Error,
+    },
+    #[error("Failed to serialize group metadata for {jid}: {source}")]
+    Serialize {
+        jid: Jid,
+        #[source]
+        source: serde_json::Error,
+    },
+    #[error("Failed to persist group metadata for {jid}: {source}")]
+    Persist {
+        jid: Jid,
+        #[source]
+        source: wacore::store::error::StoreError,
+    },
+    #[error("{0}")]
+    Store(#[from] wacore::store::error::StoreError),
+}
+
+impl std::fmt::Debug for GroupMetadataStoreError {
+    #[inline(never)]
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(self, f)
+    }
+}
+
+impl std::fmt::Debug for GroupError {
+    #[inline(never)]
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(self, f)
+    }
+}
+
+/// Outcome of adding group members and optionally sharing consumer-provided
+/// group history with the successful, explicitly opted-in receivers.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct GroupHistoryAddResult {
+    /// Per-participant outcomes from the normal add operation.
+    pub participants: Vec<ParticipantChangeResponse>,
+    /// Truthful status for history sharing, independent from add success.
+    pub history_share: GroupHistoryShareOutcome,
+}
+
+/// A history share prepared up to (and including) upload, independent of
+/// the future that drove it. Hold this value across cancellation: unlike
+/// the combined [`Groups::add_participants_with_history`] future, dropping
+/// a future never destroys a `PreparedGroupHistoryShare`, so the caller
+/// can always resume with [`Groups::deliver_prepared_history_share`]
+/// (borrowed, so the prepared share survives the delivery future too)
+/// or [`Groups::retry_group_history`] without adding members again.
+/// Treat it as opaque: construct it only through
+/// [`Groups::prepare_group_history_share`]. Its `Debug` output redacts
+/// the upload's media key, like [`GroupHistoryRetryToken`]: logging a
+/// prepared share must never expose the key that decrypts the bundle.
+#[derive(Clone)]
+#[non_exhaustive]
+pub struct PreparedGroupHistoryShare {
+    /// Per-participant outcomes from the add step, as in
+    /// [`GroupHistoryAddResult::participants`].
+    pub participants: Vec<ParticipantChangeResponse>,
+    pub(crate) group: Jid,
+    pub(crate) recipients: Vec<Jid>,
+    pub(crate) upload: crate::upload::UploadResponse,
+    pub(crate) notice_message: Arc<wa::Message>,
+    pub(crate) bundle_message_id: String,
+    pub(crate) notice_message_id: String,
+    pub(crate) message_count: usize,
+    pub(crate) oldest_timestamp: u64,
+}
+
+impl std::fmt::Debug for PreparedGroupHistoryShare {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PreparedGroupHistoryShare")
+            .field("recipient_count", &self.recipients.len())
+            .field("message_count", &self.message_count)
+            .field("media_keys", &"<redacted>")
+            .finish()
+    }
+}
+
+/// Outcome of [`Groups::prepare_group_history_share`]: either ready to
+/// deliver, or already settled (terminal skips, preparation failures,
+/// and upload failures, which carry a retry token usable with
+/// [`Groups::retry_group_history`]).
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub enum HistorySharePreparation {
+    Ready(PreparedGroupHistoryShare),
+    Settled(GroupHistoryAddResult),
+}
+
+fn same_participant_jid(left: &Jid, right: &Jid) -> bool {
+    left.user == right.user && left.server == right.server
+}
+
+fn group_participant_matches_jid(participant: &GroupParticipant, jid: &Jid) -> bool {
+    same_participant_jid(&participant.jid, jid)
+        || participant
+            .phone_number
+            .as_ref()
+            .is_some_and(|phone| same_participant_jid(phone, jid))
+        || participant
+            .lid
+            .as_ref()
+            .is_some_and(|lid| same_participant_jid(lid, jid))
+}
+
+pub(crate) fn group_history_audience_is_current(
+    participants: &[GroupParticipant],
+    recipients: &[Jid],
+) -> bool {
+    !recipients.is_empty()
+        && recipients.iter().all(|recipient| {
+            participants
+                .iter()
+                .any(|member| group_participant_matches_jid(member, recipient))
+        })
+}
+
+fn group_participant_matches_change(
+    participant: &GroupParticipant,
+    change: &ParticipantChangeResponse,
+) -> bool {
+    group_participant_matches_jid(participant, &change.jid)
+        || change
+            .phone_number
+            .as_ref()
+            .is_some_and(|phone| group_participant_matches_jid(participant, phone))
+}
+
+fn select_group_history_recipients<'a>(
+    participants: &'a [GroupParticipant],
+    add_results: &[ParticipantChangeResponse],
+    opted_in_receivers: &[Jid],
+) -> (Vec<&'a GroupParticipant>, Vec<&'a GroupParticipant>) {
+    let added_members: Vec<_> = participants
+        .iter()
+        .filter(|member| {
+            add_results
+                .iter()
+                .filter(|result| result.is_ok())
+                .any(|result| group_participant_matches_change(member, result))
+        })
+        .collect();
+    let history_members = added_members
+        .iter()
+        .filter(|member| {
+            member
+                .details
+                .as_ref()
+                .is_none_or(|details| details.group_history_sent != Some(true))
+                && opted_in_receivers
+                    .iter()
+                    .any(|receiver| group_participant_matches_jid(member, receiver))
+        })
+        .copied()
+        .collect();
+    (added_members, history_members)
+}
+
+fn group_history_bundle_message(
+    upload: &crate::upload::UploadResponse,
+    metadata: &wa::message::MessageHistoryMetadata,
+) -> wa::Message {
+    {
+        let mut proto_ = wa::Message::default();
+        proto_.message_history_bundle = waproto::protobuf::MessageField::some({
+            let mut proto_ = wa::message::MessageHistoryBundle::default();
+            proto_.mimetype = Some("application/protobuf".into());
+            proto_.file_sha256 = Some(upload.file_sha256.to_vec());
+            proto_.media_key = Some(upload.media_key.to_vec());
+            proto_.file_enc_sha256 = Some(upload.file_enc_sha256.to_vec());
+            proto_.direct_path = Some(upload.direct_path.clone());
+            proto_.media_key_timestamp = Some(upload.media_key_timestamp);
+            proto_.message_history_metadata =
+                waproto::protobuf::MessageField::some(metadata.clone());
+            proto_
+        });
+        proto_
+    }
+}
+
+fn compress_group_history(messages: Vec<wa::WebMessageInfo>) -> Result<Vec<u8>, std::io::Error> {
+    let history = {
+        let mut proto = wa::GroupHistory::default();
+        proto.messages = messages;
+        proto
+    };
+    let encoded = waproto::codec::group_history_to_vec(&history);
+    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
+    encoder.write_all(&encoded)?;
+    encoder.finish()
+}
+
+fn retryable_history_rejection(code: &str) -> bool {
+    code == "429"
+        || code
+            .parse::<u16>()
+            .is_ok_and(|code| (500..=599).contains(&code))
+}
+
+fn group_history_policy_skip_reason(error: GroupHistoryPolicyError) -> GroupHistorySkipReason {
+    match error {
+        GroupHistoryPolicyError::AccountPropsUnavailable => {
+            GroupHistorySkipReason::AccountPropsUnavailable
+        }
+        GroupHistoryPolicyError::GroupPropsUnavailable => {
+            GroupHistorySkipReason::GroupPropsUnavailable
+        }
+        GroupHistoryPolicyError::SharingDisabled => GroupHistorySkipReason::SharingDisabled,
+        GroupHistoryPolicyError::InvalidAccountProp(_)
+        | GroupHistoryPolicyError::InvalidGroupProp(_)
+        | GroupHistoryPolicyError::InvalidLimit(_) => GroupHistorySkipReason::InvalidProperties,
+    }
+}
+
+fn send_error_may_have_reached_server(error: &crate::send::SendError) -> bool {
+    matches!(error, crate::send::SendError::Client(_))
+}
+
+/// Classify a group-direct send failure once, for every stage of history
+/// delivery: an ACK race means the server may already hold the stanza.
+fn classify_group_direct_error(error: crate::send::GroupDirectSendError) -> (bool, String) {
+    match error {
+        crate::send::GroupDirectSendError::AckAlreadyPending => (
+            true,
+            "another send with this message ID already has an ACK waiter".to_owned(),
+        ),
+        crate::send::GroupDirectSendError::Send(error) => (
+            send_error_may_have_reached_server(&error),
+            error.to_string(),
+        ),
+    }
 }
 
 /// The description a [`Groups::set_description`] call expects to replace.
@@ -83,7 +351,7 @@ pub enum PreviousDescription<'a> {
     /// token is sent.
     Absent,
     /// A description id the caller already holds, typically
-    /// [`GroupMetadata::description_id`] from a recent [`Groups::get_metadata`].
+    /// [`GroupMetadata::description_id`] from a recent [`Groups::fetch_metadata`].
     Id(&'a str),
 }
 
@@ -132,23 +400,276 @@ struct UpdateGroupPropertyVars {
     update: GroupPropertyUpdate,
 }
 
-/// Result for a single group in a batch query.
-#[derive(Debug, Clone)]
-pub enum BatchGroupResult {
-    Full(Box<GroupMetadata>),
-    /// Server returned truncated info (only id and size).
-    Truncated {
-        id: Jid,
-        size: Option<u32>,
-    },
+/// Per-group outcome of a batch lookup, independent of its projection.
+///
+/// [`Groups::fetch_metadata_batch`] and [`Groups::fetch_overviews`] share
+/// these states, but keep their complete and slim payloads respectively.
+/// Operational failures remain in the outer `Result<_, GroupError>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum GroupLookupResult<T> {
+    /// The requested projection is available. An overview is not full metadata.
+    Found(T),
+    /// Only identity and the server-reported count are available, not a payload.
+    Truncated { id: Jid, participant_count: u32 },
+    /// The server refused access to this group.
     Forbidden(Jid),
+    /// The server reported this group as not found.
     NotFound(Jid),
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+impl<T> GroupLookupResult<T> {
+    /// Transform a found payload without changing partial or refusal outcomes.
+    ///
+    /// For example, reuse overview display logic for an already-fetched
+    /// metadata batch without another query:
+    ///
+    /// ```
+    /// use whatsapp_rust::{GroupMetadataResult, GroupOverview, GroupOverviewResult};
+    ///
+    /// fn overview(result: GroupMetadataResult) -> GroupOverviewResult {
+    ///     result.map(|metadata| GroupOverview::from(metadata.as_ref()))
+    /// }
+    /// ```
+    pub fn map<U>(self, found: impl FnOnce(T) -> U) -> GroupLookupResult<U> {
+        match self {
+            Self::Found(value) => GroupLookupResult::Found(found(value)),
+            Self::Truncated {
+                id,
+                participant_count,
+            } => GroupLookupResult::Truncated {
+                id,
+                participant_count,
+            },
+            Self::Forbidden(id) => GroupLookupResult::Forbidden(id),
+            Self::NotFound(id) => GroupLookupResult::NotFound(id),
+        }
+    }
+}
+
+/// Result for one group in a [`Groups::fetch_metadata_batch`] query.
+///
+/// The complete payload stays boxed; [`GroupLookupResult::Truncated`] never
+/// fabricates metadata or an empty participant list.
+pub type GroupMetadataResult = GroupLookupResult<Box<GroupMetadata>>;
+
+/// Where a group sits in the community hierarchy, derived from the
+/// community flags the wire already carries (`<parent>`, `<linked_parent>`,
+/// `<default_sub_group>`, `<general_chat>`).
+///
+/// Replaces the bool-soup (`is_parent_group` / `is_default_sub_group` /
+/// `is_general_chat` read in combination) for high-level callers.
+/// [`GroupMetadata`] keeps the raw flags for callers that need them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum GroupHierarchy {
+    /// An ordinary group: not a community, not a subgroup.
+    Standalone,
+    /// A community parent group (`<parent>`).
+    Community,
+    /// A subgroup of a community (`<linked_parent jid=...>`).
+    Subgroup { parent: Jid, kind: SubgroupKind },
+}
+
+/// Which subgroup role a community subgroup plays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SubgroupKind {
+    /// An ordinary subgroup.
+    Regular,
+    /// The community's default announcement subgroup (`<default_sub_group>`).
+    Announcement,
+    /// The community's general chat (`<general_chat>`).
+    General,
+}
+
+/// Slim, display-oriented view of one group: identity, subject, hierarchy,
+/// and membership size — no participants, no settings.
+///
+/// Use this projection when participants and settings are not needed. Fetch
+/// it with [`Groups::list_participating`] (every group the account is in) or
+/// [`Groups::fetch_overviews`] (a chosen subset); both always hit the
+/// network and never backfill LID/PN mappings.
+/// `subject` is optional because the protocol can explicitly omit it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct GroupOverview {
+    pub id: Jid,
+    pub subject: Option<String>,
+    pub hierarchy: GroupHierarchy,
+    /// Total participant count (`size` attribute), when the server sent one.
+    pub participant_count: Option<u32>,
+}
+
+/// Wire-level overview flags shared by every overview source (`participating`
+/// and batch responses). One normalizer so full metadata and overview
+/// hierarchies cannot drift: precedence is an API decision (an
+/// explicit `<linked_parent>` names a subgroup, so it wins over a bare
+/// `<parent>` marker), not a protocol rule — the server sends the flags
+/// independently with no XOR between them.
+#[derive(Debug, Clone)]
+struct OverviewFlags {
+    is_parent_group: bool,
+    parent_group_jid: Option<Jid>,
+    is_default_sub_group: bool,
+    is_general_chat: bool,
+}
+
+impl GroupOverview {
+    /// Test-only bridge over an already-parsed full response. Production
+    /// overview paths go through [`GroupOverview::from_overview_data`], which
+    /// never materializes participants.
+    #[cfg(test)]
+    pub(crate) fn from_response_for_tests(group: &GroupMetadataResponse) -> Self {
+        Self::from_parts(
+            group.id.clone(),
+            group
+                .subject
+                .as_ref()
+                .map(|subject| subject.as_str().to_string()),
+            group.size,
+            OverviewFlags {
+                is_parent_group: group.is_parent_group,
+                parent_group_jid: group.parent_group_jid.clone(),
+                is_default_sub_group: group.is_default_sub_group,
+                is_general_chat: group.is_general_chat,
+            },
+        )
+    }
+
+    /// Build an overview from the slim wire projection, without ever
+    /// collecting participants.
+    ///
+    /// Crate-internal: `GroupOverviewData` is a wire representation the
+    /// public API deliberately hides. Callers spell their intent as
+    /// `list_participating` / `fetch_overviews` instead.
+    pub(crate) fn from_overview_data(group: &wacore::iq::groups::GroupOverviewData) -> Self {
+        Self::from_parts(
+            group.id.clone(),
+            group.subject.clone(),
+            group.size,
+            OverviewFlags {
+                is_parent_group: group.is_parent_group,
+                parent_group_jid: group.parent_group_jid.clone(),
+                is_default_sub_group: group.is_default_sub_group,
+                is_general_chat: group.is_general_chat,
+            },
+        )
+    }
+
+    fn from_parts(
+        id: Jid,
+        subject: Option<String>,
+        size: Option<u32>,
+        flags: OverviewFlags,
+    ) -> Self {
+        Self {
+            id,
+            subject,
+            hierarchy: GroupHierarchy::from_flags(&flags),
+            participant_count: size,
+        }
+    }
+
+    /// Whether this group is a community parent group.
+    pub fn is_parent_group(&self) -> bool {
+        matches!(self.hierarchy, GroupHierarchy::Community)
+    }
+
+    /// JID of the parent community, for subgroups.
+    pub fn parent_group_jid(&self) -> Option<&Jid> {
+        match &self.hierarchy {
+            GroupHierarchy::Subgroup { parent, .. } => Some(parent),
+            _ => None,
+        }
+    }
+
+    /// Whether this is the default announcement subgroup of a community.
+    pub fn is_default_sub_group(&self) -> bool {
+        matches!(
+            self.hierarchy,
+            GroupHierarchy::Subgroup {
+                kind: SubgroupKind::Announcement,
+                ..
+            }
+        )
+    }
+
+    /// Whether this is the general chat subgroup of a community.
+    pub fn is_general_chat(&self) -> bool {
+        matches!(
+            self.hierarchy,
+            GroupHierarchy::Subgroup {
+                kind: SubgroupKind::General,
+                ..
+            }
+        )
+    }
+}
+
+impl From<&GroupMetadata> for GroupOverview {
+    /// Project already-fetched metadata without fetching or resolving anything.
+    fn from(metadata: &GroupMetadata) -> Self {
+        Self {
+            id: metadata.id.clone(),
+            subject: metadata.subject.clone(),
+            hierarchy: metadata.hierarchy(),
+            participant_count: metadata.participant_count,
+        }
+    }
+}
+
+impl GroupHierarchy {
+    /// Canonical hierarchy normalizer: every group projection funnels through
+    /// here, so there is exactly one place where flag combinations become a
+    /// hierarchy value.
+    fn from_flags(flags: &OverviewFlags) -> Self {
+        // An explicit linked parent names a subgroup, so it wins over a bare
+        // `<parent>` marker when both arrive together.
+        match flags.parent_group_jid.clone() {
+            Some(parent) => {
+                let kind = if flags.is_default_sub_group {
+                    SubgroupKind::Announcement
+                } else if flags.is_general_chat {
+                    SubgroupKind::General
+                } else {
+                    SubgroupKind::Regular
+                };
+                Self::Subgroup { parent, kind }
+            }
+            None => {
+                if flags.is_parent_group {
+                    Self::Community
+                } else {
+                    Self::Standalone
+                }
+            }
+        }
+    }
+
+    /// Canonical hierarchy of a full metadata object, using the same
+    /// normalizer as every overview source.
+    pub fn from_metadata(meta: &GroupMetadata) -> Self {
+        Self::from_flags(&OverviewFlags {
+            is_parent_group: meta.is_parent_group,
+            parent_group_jid: meta.parent_group_jid.clone(),
+            is_default_sub_group: meta.is_default_sub_group,
+            is_general_chat: meta.is_general_chat,
+        })
+    }
+}
+
+/// Result for one group in a [`Groups::fetch_overviews`] query.
+pub type GroupOverviewResult = GroupLookupResult<GroupOverview>;
+
+/// Full group projection, including the participants and settings returned by
+/// the server. Use [`Self::hierarchy`] for the normalized community role; raw
+/// wire flags remain available for advanced callers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct GroupMetadata {
     pub id: Jid,
-    pub subject: String,
+    pub subject: Option<String>,
     pub notify: Option<String>,
     pub participants: Vec<GroupParticipant>,
     pub addressing_mode: AddressingMode,
@@ -191,8 +712,9 @@ pub struct GroupMetadata {
     pub member_add_mode: Option<MemberAddMode>,
     /// Who can use invite links.
     pub member_link_mode: Option<MemberLinkMode>,
-    /// Total participant count.
-    pub size: Option<u32>,
+    /// Server-reported total participant count, when present. This need not
+    /// equal `participants.len()` and does not promise a complete member list.
+    pub participant_count: Option<u32>,
     /// Whether this group is a community parent group.
     pub is_parent_group: bool,
     pub parent_membership_approval_required: bool,
@@ -234,7 +756,109 @@ pub struct GroupMetadata {
     pub limit_sharing_trigger: Option<u32>,
 }
 
+impl GroupMetadata {
+    /// Construct a minimal projection for a known group, useful for mocks.
+    ///
+    /// Optional server observations start absent; participants start empty and
+    /// wire flags start false. This does not fetch metadata or assert that the
+    /// participant list is complete. Populate the public fields as needed.
+    pub fn new(id: Jid) -> Self {
+        Self {
+            id,
+            subject: None,
+            notify: None,
+            participants: Vec::new(),
+            addressing_mode: AddressingMode::default(),
+            creator: None,
+            creator_pn: None,
+            creator_username: None,
+            creator_country_code: None,
+            creation_time: None,
+            participant_version_id: None,
+            admin_version_id: None,
+            open_thread_id: None,
+            has_missing_participant_identification: false,
+            subject_time: None,
+            subject_owner: None,
+            subject_owner_pn: None,
+            subject_owner_username: None,
+            description: None,
+            description_id: None,
+            description_owner: None,
+            description_owner_pn: None,
+            description_owner_username: None,
+            description_time: None,
+            is_locked: false,
+            is_announcement: false,
+            ephemeral: None,
+            membership_approval: false,
+            member_add_mode: None,
+            member_link_mode: None,
+            participant_count: None,
+            is_parent_group: false,
+            parent_membership_approval_required: false,
+            parent_group_jid: None,
+            is_default_sub_group: false,
+            is_general_chat: false,
+            allow_non_admin_sub_group_creation: false,
+            no_frequently_forwarded: false,
+            member_share_history_mode: None,
+            growth_locked: None,
+            is_suspended: false,
+            suspension_can_auto_file: false,
+            appeal_status: None,
+            appeal_update_time: None,
+            is_support_group: false,
+            allow_admin_reports: false,
+            is_hidden_group: false,
+            is_incognito: false,
+            has_group_history: false,
+            is_auto_add_disabled: false,
+            has_capi: false,
+            evolution_version: None,
+            has_group_safety_check: false,
+            participant_label_enabled: false,
+            is_limit_sharing_enabled: false,
+            limit_sharing_trigger: None,
+        }
+    }
+
+    /// Community hierarchy, using the same normalization as [`GroupOverview`].
+    ///
+    /// Computed from the retained wire flags rather than cached separately,
+    /// so it remains consistent if a caller edits those public fields.
+    /// Only the parent JID is cloned; participants and settings are not copied.
+    ///
+    /// Replaces `group_type` / `GroupType`: `Default` maps to
+    /// [`GroupHierarchy::Standalone`], `Community` to [`GroupHierarchy::Community`],
+    /// and the linked roles to [`GroupHierarchy::Subgroup`] with
+    /// [`SubgroupKind::Regular`], [`SubgroupKind::Announcement`], or
+    /// [`SubgroupKind::General`], retaining the parent JID.
+    ///
+    /// ```
+    /// use whatsapp_rust::{GroupHierarchy, GroupMetadata, SubgroupKind};
+    /// let metadata = GroupMetadata::new("120363000000000001@g.us".parse()?);
+    /// match metadata.hierarchy() {
+    ///     GroupHierarchy::Standalone => {},
+    ///     GroupHierarchy::Community => {},
+    ///     GroupHierarchy::Subgroup { parent, kind: SubgroupKind::General } => {
+    ///         println!("General chat in {parent}");
+    ///     },
+    ///     GroupHierarchy::Subgroup { parent, kind } => {
+    ///         println!("Other subgroup in {parent}: {kind:?}");
+    ///     },
+    ///     _ => {}, // The hierarchy is extensible.
+    /// }
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn hierarchy(&self) -> GroupHierarchy {
+        GroupHierarchy::from_metadata(self)
+    }
+}
+
+/// Participant projection with public fields for reading and mock customization.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct GroupParticipant {
     pub jid: Jid,
     pub phone_number: Option<Jid>,
@@ -245,6 +869,19 @@ pub struct GroupParticipant {
 }
 
 impl GroupParticipant {
+    /// Construct a member projection for a known JID, without auxiliary identity
+    /// or server details. This does not add the participant to a group.
+    pub fn new(jid: Jid) -> Self {
+        Self {
+            jid,
+            phone_number: None,
+            lid: None,
+            username: None,
+            participant_type: ParticipantType::Member,
+            details: None,
+        }
+    }
+
     pub fn is_admin(&self) -> bool {
         self.participant_type.is_admin()
     }
@@ -267,11 +904,11 @@ impl From<GroupParticipantResponse> for GroupParticipant {
     }
 }
 
-impl From<GroupInfoResponse> for GroupMetadata {
-    fn from(group: GroupInfoResponse) -> Self {
+impl From<GroupMetadataResponse> for GroupMetadata {
+    fn from(group: GroupMetadataResponse) -> Self {
         Self {
             id: group.id,
-            subject: group.subject.into_string(),
+            subject: group.subject.map(GroupSubject::into_string),
             notify: group.notify,
             participants: group.participants.into_iter().map(Into::into).collect(),
             addressing_mode: group.addressing_mode,
@@ -300,7 +937,7 @@ impl From<GroupInfoResponse> for GroupMetadata {
             membership_approval: group.membership_approval,
             member_add_mode: group.member_add_mode,
             member_link_mode: group.member_link_mode,
-            size: group.size,
+            participant_count: group.size,
             is_parent_group: group.is_parent_group,
             parent_membership_approval_required: group.parent_membership_approval_required,
             parent_group_jid: group.parent_group_jid,
@@ -343,7 +980,7 @@ pub struct Groups<'a> {
 /// Metadata queries in flight, so a burst of callers for one group shares a
 /// single round trip instead of sending one query each.
 ///
-/// Only [`Groups::get_metadata`] needs this: every other read goes through the
+/// Only [`Groups::fetch_metadata`] needs this: every other read goes through the
 /// group cache, whose cold path is already serialized by the per-group lock.
 #[derive(Default)]
 pub(crate) struct GroupMetadataRegistry {
@@ -427,9 +1064,9 @@ impl FailureKind {
         match self {
             Self::TimedOut => GroupError::Iq(IqError::Timeout),
             Self::TransportUnavailable => GroupError::Iq(IqError::NotConnected),
-            Self::Other => GroupError::Internal(anyhow::anyhow!(
-                "group query failed on a shared attempt: {message}"
-            )),
+            Self::Other => {
+                GroupError::Internal(Box::new(SharedGroupQueryFailed(message.to_owned())))
+            }
         }
     }
 }
@@ -642,40 +1279,97 @@ pub(crate) struct GroupMetadataGuard<'a> {
 }
 
 impl GroupMetadataGuard<'_> {
-    pub(crate) async fn current(&self) -> Option<Arc<GroupInfo>> {
+    pub(crate) async fn current(&self) -> Option<Arc<GroupRoutingInfo>> {
         self.client.get_group_cache().get(self.jid).await
     }
 
-    async fn cache(&self, info: Arc<GroupInfo>) {
+    pub(crate) async fn current_or_persisted(
+        &self,
+    ) -> Result<Option<Arc<GroupRoutingInfo>>, GroupMetadataStoreError> {
+        if let Some(info) = self.client.get_group_cache().get(self.jid).await {
+            return Ok(Some(info));
+        }
+        let jid_str = self.jid.to_string();
+        let backend = self.client.persistence_manager.backend();
+        match backend.get_group_metadata(&jid_str).await {
+            Ok(Some(blob)) => {
+                let mut info: GroupRoutingInfo = serde_json::from_slice(&blob).map_err(|e| {
+                    GroupMetadataStoreError::Corrupt {
+                        jid: self.jid.clone(),
+                        source: e,
+                    }
+                })?;
+                Groups::new(self.client)
+                    .fill_group_info_pns(&mut info)
+                    .await;
+                Ok(Some(Arc::new(info)))
+            }
+            Ok(None) => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    async fn cache(&self, info: Arc<GroupRoutingInfo>) {
         self.client
             .get_group_cache()
             .insert(self.jid.clone(), info)
             .await;
     }
 
-    pub(crate) async fn publish(&self, info: Arc<GroupInfo>) {
-        let jid = self.jid.to_string();
-        match serde_json::to_vec(info.as_ref()) {
-            Ok(blob) => {
-                if let Err(error) = self
-                    .client
-                    .persistence_manager
-                    .backend()
-                    .put_group_metadata(&jid, &blob)
-                    .await
-                {
-                    log::warn!("Failed to persist group metadata for {}: {error}", self.jid);
-                }
-            }
-            Err(error) => {
-                log::warn!(
-                    "Failed to serialize group metadata for {}: {error}",
-                    self.jid
-                );
-            }
-        }
+    pub(crate) async fn rotate_sender_key_on_participant_remove(
+        &self,
+        users: &[&str],
+    ) -> Result<(), crate::client::SenderKeyResetError> {
+        self.client
+            .rotate_sender_key_on_participant_remove_locked(self.jid, users)
+            .await
+    }
 
+    pub(crate) async fn force_rotate_own_sender_key(
+        &self,
+    ) -> Result<(), crate::client::SenderKeyResetError> {
+        self.client
+            .force_rotate_own_sender_key_locked(self.jid)
+            .await
+    }
+
+    pub(crate) async fn publish(&self, info: Arc<GroupRoutingInfo>) {
+        if let Err(error) = self.publish_scoped(info, None).await {
+            log::warn!("Failed to publish group metadata for {}: {error}", self.jid);
+        }
+    }
+
+    pub(crate) async fn publish_scoped(
+        &self,
+        info: Arc<GroupRoutingInfo>,
+        scope: Option<crate::client::NotificationScope<'_>>,
+    ) -> Result<(), GroupMetadataStoreError> {
+        if scope.is_some_and(|scope| !scope.is_current(self.client)) {
+            return Err(GroupMetadataStoreError::StaleScope);
+        }
+        let jid = self.jid.to_string();
+        let blob = serde_json::to_vec(info.as_ref()).map_err(|error| {
+            GroupMetadataStoreError::Serialize {
+                jid: self.jid.clone(),
+                source: error,
+            }
+        })?;
+
+        let res = self
+            .client
+            .persistence_manager
+            .backend()
+            .put_group_metadata(&jid, &blob)
+            .await;
+
+        // Once storage starts, finish cache publication under the same lock.
+        // Retirement cannot undo a storage commit.
         self.cache(info).await;
+
+        res.map_err(|error| GroupMetadataStoreError::Persist {
+            jid: self.jid.clone(),
+            source: error,
+        })
     }
 
     /// Drop this group's snapshot, in memory and on disk.
@@ -686,6 +1380,16 @@ impl GroupMetadataGuard<'_> {
     /// longer has — and the persisted delete is an `await` on storage, which is
     /// exactly the pause that would let one through.
     pub(crate) async fn invalidate(&self) {
+        self.invalidate_scoped(None).await;
+    }
+
+    pub(crate) async fn invalidate_scoped(
+        &self,
+        scope: Option<crate::client::NotificationScope<'_>>,
+    ) {
+        if scope.is_some_and(|scope| !scope.is_current(self.client)) {
+            return;
+        }
         self.client.get_group_cache().invalidate(self.jid).await;
         if let Err(error) = self
             .client
@@ -713,33 +1417,34 @@ impl<'a> Groups<'a> {
         Self { client }
     }
 
-    /// Query the cached, send-oriented view of a group.
+    /// Cached, send-oriented routing view of a group.
     ///
-    /// Returns the slim [`GroupInfo`] the encryption path needs: participant
-    /// JIDs, the group's addressing mode, the LID/PN mapping, and whether it is
-    /// a community announcement group. A cached entry is returned as-is, so a
-    /// repeated call is free. Only a cache miss goes to the network, and it
-    /// sends the persisted participant phash, so an unchanged group costs a
-    /// `not-modified` answer instead of a full metadata download.
+    /// Returns the slim [`GroupRoutingInfo`] the encryption path needs:
+    /// participant JIDs, the group's addressing mode, the LID/PN mapping, and
+    /// whether it is a community announcement group. A cached entry is
+    /// returned as-is, so a repeated call is free. Only a cache miss goes to
+    /// the network, and it sends the persisted participant phash, so an
+    /// unchanged group costs a `not-modified` answer instead of a full
+    /// metadata download.
     ///
+    /// This may be cache-preferred; the cost does not read at the callsite.
     /// This is the right call for routing and encrypting a message. For the
-    /// user-facing fields (subject, description, admin roles, group settings)
-    /// use [`Groups::get_metadata`], and to control staleness explicitly use
-    /// [`Groups::query_info_with_freshness`].
-    pub async fn query_info(&self, jid: &Jid) -> Result<Arc<GroupInfo>, GroupError> {
-        self.query_info_with_freshness(jid, crate::cache::Freshness::CachePreferred)
+    /// user-facing fields (subject, description, admin roles, group settings),
+    /// use [`Groups::fetch_metadata`].
+    pub async fn routing_info(&self, jid: &Jid) -> Result<Arc<GroupRoutingInfo>, GroupError> {
+        self.routing_info_with_freshness(jid, crate::cache::Freshness::CachePreferred)
             .await
     }
 
-    /// Query group metadata using the requested cache freshness policy.
+    /// Routing view of a group using the requested cache freshness policy.
     ///
     /// A refresh leaves the current snapshot readable while the network request
     /// is in flight, then atomically replaces it after a successful response.
-    pub async fn query_info_with_freshness(
+    pub(crate) async fn routing_info_with_freshness(
         &self,
         jid: &Jid,
         freshness: crate::cache::Freshness,
-    ) -> Result<Arc<GroupInfo>, GroupError> {
+    ) -> Result<Arc<GroupRoutingInfo>, GroupError> {
         let cache = self.client.get_group_cache();
         let mut cached = cache.get(jid).await;
         if freshness == crate::cache::Freshness::CachePreferred
@@ -748,21 +1453,23 @@ impl<'a> Groups<'a> {
             return Ok(cached);
         }
 
-        self.query_info_from_source(jid, cached).await
+        // Cache hits must not reserve the network/storage state machine in
+        // every caller's future. Allocate that phase only on a miss/refresh.
+        Box::pin(self.routing_info_from_source(jid, cached)).await
     }
 
     #[expect(
         clippy::manual_async_fn,
         reason = "the explicit async block keeps the network-bound state machine out of line"
     )]
-    fn query_info_from_source<'b>(
+    fn routing_info_from_source<'b>(
         &'b self,
         jid: &'b Jid,
-        mut cached: Option<Arc<GroupInfo>>,
-    ) -> impl Future<Output = Result<Arc<GroupInfo>, GroupError>> + 'b {
+        mut cached: Option<Arc<GroupRoutingInfo>>,
+    ) -> impl Future<Output = Result<Arc<GroupRoutingInfo>, GroupError>> + 'b {
         // Keep the large, network-bound state machine shared between refresh
         // and cache-miss callers. The cache-hit fast path stays in
-        // `query_info_with_freshness`, while this boundary prevents LTO from
+        // `routing_info_with_freshness`, while this boundary prevents LTO from
         // cloning the slow path for each statically known freshness policy.
         #[inline(never)]
         async move {
@@ -798,7 +1505,7 @@ impl<'a> Groups<'a> {
                     .execute(GroupQueryIq::with_phash(jid, phash))
                     .await?
                 {
-                    GroupInfoOutcome::NotModified => {
+                    GroupMetadataOutcome::NotModified => {
                         if let Some(metadata) = cold_metadata.take() {
                             let mut info = persisted.ok_or_else(|| {
                                 GroupError::InvalidRequest(
@@ -858,7 +1565,7 @@ impl<'a> Groups<'a> {
                         cached = None;
                         continue;
                     }
-                    GroupInfoOutcome::Full(group) => *group,
+                    GroupMetadataOutcome::Full(group) => *group,
                 };
 
                 // Single pass: move participants out and build lid_to_pn_map alongside.
@@ -898,7 +1605,7 @@ impl<'a> Groups<'a> {
                         .await;
                 }
 
-                let mut info = GroupInfo::new(participants, group.addressing_mode);
+                let mut info = GroupRoutingInfo::new(participants, group.addressing_mode);
                 info.is_community_announce = Some(group.is_default_sub_group);
                 if !lid_to_pn_map.is_empty() {
                     info.set_lid_to_pn_map(lid_to_pn_map);
@@ -936,7 +1643,7 @@ impl<'a> Groups<'a> {
         }
     }
 
-    async fn fill_group_info_pns(&self, info: &mut GroupInfo) {
+    async fn fill_group_info_pns(&self, info: &mut GroupRoutingInfo) {
         if info.addressing_mode != AddressingMode::Lid {
             return;
         }
@@ -1015,34 +1722,38 @@ impl<'a> Groups<'a> {
         }
     }
 
-    pub async fn get_participating(&self) -> Result<HashMap<Jid, GroupMetadata>, GroupError> {
-        let response = self.client.execute(GroupParticipatingIq::new()).await?;
+    /// List every group the account participates in as slim overviews.
+    ///
+    /// Always hits the network (one `participating` IQ sent as the overview
+    /// projection: no `<participants>` / `<description>` children requested)
+    /// and parses only id, subject, size, and the community-hierarchy flags
+    /// from each `<group>` node — participants are never collected. Never
+    /// backfills LID/PN mappings and never fans out per group, so this stays
+    /// one round trip no matter how many groups come back. For the full
+    /// user-facing object use [`Groups::fetch_metadata`].
+    pub async fn list_participating(&self) -> Result<Vec<GroupOverview>, GroupError> {
+        let response = self
+            .client
+            .execute(GroupParticipatingOverviewIq::new())
+            .await?;
 
-        let mut result: HashMap<Jid, GroupMetadata> = response
+        Ok(response
             .groups
-            .into_iter()
-            .map(|group| {
-                let key = group.id.clone();
-                (key, GroupMetadata::from(group))
-            })
-            .collect();
-
-        for meta in result.values_mut() {
-            self.fill_participant_pns(meta).await;
-        }
-
-        Ok(result)
+            .iter()
+            .map(GroupOverview::from_overview_data)
+            .collect())
     }
 
     /// Fetch the complete, user-facing metadata of a group.
     ///
     /// Returns an owned [`GroupMetadata`]: subject, description, creator,
-    /// per-participant admin roles, and ephemeral and membership settings. In a
-    /// LID-addressed group, participant phone numbers the server left out are
-    /// backfilled from known LID/PN mappings on a best-effort basis; a
-    /// participant with no known mapping keeps `phone_number: None`. The query
-    /// hits the network (no phash is sent, so the server never answers
+    /// per-participant admin roles, and ephemeral and membership settings. The
+    /// query hits the network (no phash is sent, so the server never answers
     /// `not-modified`) and the result does not populate the group cache.
+    /// Protocol data only: participant phone numbers the server left out are
+    /// NOT backfilled here. When PN-keyed display data is needed, call
+    /// [`Groups::resolve_participant_addresses`] explicitly after this
+    /// returns, so the extra cache/database cost reads at the callsite.
     ///
     /// **Concurrent calls for one group share a round trip.** A call that
     /// arrives while another is in flight is answered by that one instead of
@@ -1053,10 +1764,10 @@ impl<'a> Groups<'a> {
     /// you asked, wait for the outstanding call rather than issuing a second
     /// one alongside it.
     ///
-    /// This is the right call for displaying or auditing a group. When you only
-    /// need the participant list to send a message, prefer the cached
-    /// [`Groups::query_info`].
-    pub async fn get_metadata(&self, jid: &Jid) -> Result<GroupMetadata, GroupError> {
+    /// This is the right call for displaying or auditing a group. When you
+    /// only need the participant list to send a message, the send path uses
+    /// the crate-internal cached routing view instead.
+    pub async fn fetch_metadata(&self, jid: &Jid) -> Result<GroupMetadata, GroupError> {
         // Coalesced, because this is the one metadata entry point with no cache
         // in front of it: an offline-sync drain puts a burst of callers on the
         // same group at once, and each would otherwise send its own query. WA
@@ -1120,18 +1831,37 @@ impl<'a> Groups<'a> {
     }
 
     /// The query itself, with no coalescing. Only a leader reaches it.
+    ///
+    /// Protocol data only: no LID/PN backfill. Call
+    /// [`Groups::resolve_participant_addresses`] after this returns when
+    /// PN-keyed display data is needed.
     async fn query_metadata_uncoalesced(&self, jid: &Jid) -> Result<GroupMetadata, GroupError> {
         // No phash is sent, so the server always returns the full group.
         match self.client.execute(GroupQueryIq::new(jid)).await? {
-            GroupInfoOutcome::Full(group) => {
-                let mut meta = GroupMetadata::from(*group);
-                self.fill_participant_pns(&mut meta).await;
-                Ok(meta)
-            }
-            GroupInfoOutcome::NotModified => Err(GroupError::InvalidRequest(
+            GroupMetadataOutcome::Full(group) => Ok(GroupMetadata::from(*group)),
+            GroupMetadataOutcome::NotModified => Err(GroupError::InvalidRequest(
                 "group query returned not-modified without a phash".into(),
             )),
         }
+    }
+
+    /// Opt-in enrichment of [`Groups::fetch_metadata`] output: backfills each
+    /// LID participant's `phone_number` from the client's LID-PN cache
+    /// (`get_lid_pn_entry`, same warm-cache + backend path `create_group`
+    /// uses). The server often omits the attribute on `<participant>` nodes of
+    /// LID-addressed groups, so consumers keying data by PN would treat current
+    /// members as absent without it.
+    ///
+    /// Kept separate from `fetch_metadata` (rather than a combined
+    /// `fetch_metadata_resolved`) so the extra cache/database cost reads at
+    /// the callsite. No-op outside LID-addressed groups or when the PN is
+    /// already present; unknown mappings leave the participant untouched.
+    ///
+    /// Prefer calling this over `fetch_metadata` alone when rendering
+    /// participant phone numbers; prefer bare `fetch_metadata` when only
+    /// protocol data (subject, roles, settings) is needed.
+    pub async fn resolve_participant_addresses(&self, meta: &mut GroupMetadata) {
+        self.fill_participant_pns(meta).await;
     }
 
     pub async fn create_group(
@@ -1146,7 +1876,8 @@ impl<'a> Groups<'a> {
                 let entry = self
                     .client
                     .get_lid_pn_entry(&participant.jid)
-                    .await?
+                    .await
+                    .map_err(|e| GroupError::Internal(Box::new(e)))?
                     .ok_or_else(|| {
                         GroupError::InvalidRequest(format!(
                             "missing phone number mapping for LID {}",
@@ -1246,8 +1977,8 @@ impl<'a> Groups<'a> {
     /// offers no narrower read, so the cost is the price of a correct token.
     async fn query_description_id(&self, jid: &Jid) -> Result<Option<String>, GroupError> {
         match self.client.execute(GroupQueryIq::new(jid)).await? {
-            GroupInfoOutcome::Full(group) => Ok(group.description_id),
-            GroupInfoOutcome::NotModified => Err(GroupError::InvalidRequest(
+            GroupMetadataOutcome::Full(group) => Ok(group.description_id),
+            GroupMetadataOutcome::NotModified => Err(GroupError::InvalidRequest(
                 "group query returned not-modified without a phash".into(),
             )),
         }
@@ -1302,6 +2033,639 @@ impl<'a> Groups<'a> {
         Ok(result)
     }
 
+    pub(crate) async fn group_history_context(
+        &self,
+        jid: &Jid,
+    ) -> Result<(GroupMetadata, GroupHistoryLimits), GroupHistorySkipReason> {
+        // A pre-add query may still be in flight; joining it could hide the
+        // just-added members. This privacy-sensitive read must start after add.
+        let mut metadata = self
+            .query_metadata_uncoalesced(jid)
+            .await
+            .map_err(|error| {
+                log::warn!("Could not verify group history sharing metadata: {error}");
+                GroupHistorySkipReason::GroupMetadataUnavailable
+            })?;
+        self.resolve_participant_addresses(&mut metadata).await;
+        if metadata.has_capi || metadata.is_parent_group {
+            return Err(GroupHistorySkipReason::UnsupportedGroup);
+        }
+        if !metadata.has_group_history {
+            return Err(GroupHistorySkipReason::SharingDisabled);
+        }
+
+        let device_snapshot = self.client.persistence_manager.get_device_snapshot();
+        let own_participant = metadata.participants.iter().find(|member| {
+            device_snapshot
+                .pn
+                .as_ref()
+                .is_some_and(|jid| group_participant_matches_jid(member, jid))
+                || device_snapshot
+                    .lid
+                    .as_ref()
+                    .is_some_and(|jid| group_participant_matches_jid(member, jid))
+        });
+        let Some(own_participant) = own_participant else {
+            return Err(GroupHistorySkipReason::SenderNotAuthorized);
+        };
+        if !can_current_user_share_history(
+            own_participant.is_admin(),
+            own_participant.is_super_admin(),
+            metadata.member_share_history_mode,
+        ) {
+            return Err(GroupHistorySkipReason::SenderNotAuthorized);
+        }
+
+        let account_props = self.client.ab_props().snapshot().await;
+        let group_props = self
+            .client
+            .execute(GroupPropsSpec::new(jid))
+            .await
+            .map_err(|error| {
+                log::warn!("Could not verify group history AB properties: {error}");
+                GroupHistorySkipReason::GroupPropsUnavailable
+            })?;
+        let limits = resolve_group_history_limits(&account_props, &group_props)
+            .map_err(group_history_policy_skip_reason)?;
+        Ok((metadata, limits))
+    }
+
+    /// Add group members and optionally share consumer-supplied recent
+    /// history with the opted-in receivers: prepare, then deliver. The
+    /// combined future keeps the established [`GroupHistoryAddResult`]
+    /// contract; callers that need cancellation recovery should use
+    /// [`Groups::prepare_group_history_share`] plus
+    /// [`Groups::deliver_prepared_history_share`] directly, where a dropped
+    /// future never destroys the prepared share needed to resume.
+    pub async fn add_participants_with_history(
+        &self,
+        jid: impl Into<Jid>,
+        participants: &[Jid],
+        opted_in_receivers: &[Jid],
+        history_messages: &[wa::WebMessageInfo],
+    ) -> Result<GroupHistoryAddResult, GroupError> {
+        let prepared = match self
+            .prepare_group_history_share(jid, participants, opted_in_receivers, history_messages)
+            .await?
+        {
+            HistorySharePreparation::Ready(prepared) => prepared,
+            HistorySharePreparation::Settled(result) => return Ok(result),
+        };
+        let participants = prepared.participants.clone();
+        let history_share = self.deliver_prepared_history_share(&prepared).await;
+        Ok(GroupHistoryAddResult {
+            participants,
+            history_share,
+        })
+    }
+
+    /// Prepare a history share without delivering it: adds the members,
+    /// selects the consumer-supplied messages under the current policy,
+    /// compresses and uploads the bundle, and returns a
+    /// [`PreparedGroupHistoryShare`] that survives cancellation of any
+    /// future. Drive it with [`Groups::deliver_prepared_history_share`]
+    /// (which rechecks current policy before publishing) or, after an
+    /// upload failure, with [`Groups::retry_group_history`].
+    ///
+    /// The existing [`Groups::add_participants`] API remains the simple path.
+    /// This method does not access the caller's history storage. It filters
+    /// the supplied protobuf messages by group, effective account/group AB-prop
+    /// window, and message-count limit. Only acknowledged plain text is
+    /// eligible. The bundle is pairwise-encrypted only to opted-in successful
+    /// additions and own devices; the notice goes to the whole group.
+    ///
+    /// Authorization uncertainty skips history sharing but does not undo an
+    /// otherwise successful add. A notice is sent only after a correlated
+    /// bundle ACK and complete pairwise device fanout.
+    /// Both bundle and notice publication recheck current account/group policy
+    /// and sender permission after send preparation.
+    ///
+    /// Pass the members to add in `participants`, the subset who consented to
+    /// history sharing in `opted_in_receivers`, and messages from your storage
+    /// in `history_messages`. An empty opt-in list performs only the add.
+    /// Messages need a nonempty ID, this group's remote JID, an ACKed plain-text
+    /// payload, and a timestamp within the effective window. Other payload
+    /// types (including older bundles) and unverified status are omitted.
+    /// All records with ephemeral metadata are excluded, even before expiry,
+    /// because immutable retries cannot revoke content from the uploaded bundle.
+    /// Each selected record retains only its message key, plain-text payload,
+    /// timestamp, acknowledged status, and participant. The payload may retain
+    /// `message_context_info.message_secret`. The context's
+    /// `reporting_token_version` is accepted but stripped; other context and
+    /// nested content make the record ineligible. Account-local outer metadata,
+    /// including stars, labels, receipts, message secrets, and addons, is omitted.
+    /// Duplicate IDs share one dedup slot bounded by the count limit: the
+    /// first eligible record wins while it is retained, and a later duplicate
+    /// of an evicted ID is admitted as new. The newest eligible messages are
+    /// kept up to the count limit; later input records win ties in timestamp.
+    ///
+    /// Inspect `participants` and `history_share` in the result separately.
+    /// See [`GroupHistoryShareOutcome`] for ACK and fanout semantics, and pass
+    /// any returned retry token to [`Groups::retry_group_history`] rather
+    /// than repeating the add. This API covers direct additions only, not invite,
+    /// QR, or post-join sharing. Live interoperability has not been verified.
+    ///
+    /// Cancelling this future can still leave members added without
+    /// returning the prepared share; the add itself is one server round
+    /// trip, so resume by preparing again is not possible for already-added
+    /// members — but once `Ready` is returned, no cancellation can take
+    /// recovery away from the caller again.
+    pub async fn prepare_group_history_share(
+        &self,
+        jid: impl Into<Jid>,
+        participants: &[Jid],
+        opted_in_receivers: &[Jid],
+        history_messages: &[wa::WebMessageInfo],
+    ) -> Result<HistorySharePreparation, GroupError> {
+        let jid = jid.into();
+        let participant_results = self.add_participants(jid.clone(), participants).await?;
+        if opted_in_receivers.is_empty() {
+            return Ok(HistorySharePreparation::Settled(GroupHistoryAddResult {
+                participants: participant_results,
+                history_share: GroupHistoryShareOutcome::NotRequested,
+            }));
+        }
+
+        let (metadata, limits) = match self.group_history_context(&jid).await {
+            Ok(context) => context,
+            Err(reason) => {
+                return Ok(HistorySharePreparation::Settled(GroupHistoryAddResult {
+                    participants: participant_results,
+                    history_share: GroupHistoryShareOutcome::Skipped(reason),
+                }));
+            }
+        };
+
+        let (added_members, history_members) = select_group_history_recipients(
+            &metadata.participants,
+            &participant_results,
+            opted_in_receivers,
+        );
+        if history_members.is_empty() {
+            return Ok(HistorySharePreparation::Settled(GroupHistoryAddResult {
+                participants: participant_results,
+                history_share: GroupHistoryShareOutcome::Skipped(
+                    GroupHistorySkipReason::NoOptedInSuccessfulRecipients,
+                ),
+            }));
+        }
+
+        let now = self.client.runtime.wall_time_secs_u64();
+        let Some(selected) = select_group_history_messages(&jid, history_messages, now, limits)
+        else {
+            return Ok(HistorySharePreparation::Settled(GroupHistoryAddResult {
+                participants: participant_results,
+                history_share: GroupHistoryShareOutcome::Skipped(
+                    GroupHistorySkipReason::NoEligibleMessages,
+                ),
+            }));
+        };
+        let message_count = selected.messages.len();
+        let history_receivers: Vec<Jid> = history_members
+            .iter()
+            .map(|member| member.jid.to_non_ad())
+            .collect();
+        let non_history_receivers: Vec<String> = added_members
+            .iter()
+            .filter(|member| {
+                !history_receivers
+                    .iter()
+                    .any(|receiver| group_participant_matches_jid(member, receiver))
+            })
+            .map(|member| member.jid.to_non_ad().to_string())
+            .collect();
+        let history_metadata = {
+            let mut proto = wa::message::MessageHistoryMetadata::default();
+            proto.history_receivers = history_receivers.iter().map(ToString::to_string).collect();
+            proto.oldest_message_timestamp_in_window =
+                Some(now.saturating_sub(limits.time_window_seconds) as i64);
+            proto.message_count = Some(selected.messages.len() as i64);
+            proto.non_history_receivers = non_history_receivers;
+            proto.oldest_message_timestamp_in_bundle = Some(selected.oldest_timestamp as i64);
+            proto
+        };
+
+        let messages = selected.messages;
+        let compressed = wacore::runtime::blocking(&*self.client.runtime, move || {
+            compress_group_history(messages)
+        })
+        .await;
+        let compressed = match compressed {
+            Ok(compressed) => compressed,
+            Err(error) => {
+                return Ok(HistorySharePreparation::Settled(GroupHistoryAddResult {
+                    participants: participant_results,
+                    history_share: GroupHistoryShareOutcome::PreparationFailed {
+                        error: error.to_string(),
+                    },
+                }));
+            }
+        };
+        let notice_message = Arc::new({
+            let mut proto = wa::Message::default();
+            proto.message_history_notice = waproto::protobuf::MessageField::some({
+                let mut proto = wa::message::MessageHistoryNotice::default();
+                proto.message_history_metadata =
+                    waproto::protobuf::MessageField::some(history_metadata.clone());
+                proto
+            });
+            proto
+        });
+        let bundle_message_id = self
+            .client
+            .generate_message_id_at(self.client.runtime.wall_time_secs_u64());
+        let notice_message_id = self
+            .client
+            .generate_message_id_at(self.client.runtime.wall_time_secs_u64());
+        let upload_retry = GroupHistoryRetryToken::upload(
+            &jid,
+            &history_receivers,
+            compressed.clone(),
+            Arc::clone(&notice_message),
+            bundle_message_id.clone(),
+            notice_message_id.clone(),
+            message_count,
+        );
+        let upload = match self
+            .client
+            .upload(
+                compressed,
+                MediaType::GroupHistory,
+                crate::upload::UploadOptions::default(),
+            )
+            .await
+        {
+            Ok(upload) => upload,
+            Err(error) => {
+                return Ok(HistorySharePreparation::Settled(GroupHistoryAddResult {
+                    participants: participant_results,
+                    history_share: GroupHistoryShareOutcome::UploadFailed {
+                        error: error.to_string(),
+                        retry: upload_retry,
+                    },
+                }));
+            }
+        };
+
+        let (current_metadata, current_limits) = match self.group_history_context(&jid).await {
+            Ok(context) => context,
+            Err(reason) => {
+                return Ok(HistorySharePreparation::Settled(GroupHistoryAddResult {
+                    participants: participant_results,
+                    history_share: GroupHistoryShareOutcome::Skipped(reason),
+                }));
+            }
+        };
+        if history_receivers.iter().any(|recipient| {
+            !current_metadata.participants.iter().any(|member| {
+                group_participant_matches_jid(member, recipient)
+                    && member
+                        .details
+                        .as_ref()
+                        .is_none_or(|details| details.group_history_sent != Some(true))
+            })
+        }) {
+            return Ok(HistorySharePreparation::Settled(GroupHistoryAddResult {
+                participants: participant_results,
+                history_share: GroupHistoryShareOutcome::Skipped(
+                    GroupHistorySkipReason::NoOptedInSuccessfulRecipients,
+                ),
+            }));
+        }
+        if message_count > current_limits.max_messages
+            || selected.oldest_timestamp
+                < self
+                    .client
+                    .runtime
+                    .wall_time_secs_u64()
+                    .saturating_sub(current_limits.time_window_seconds)
+        {
+            return Ok(HistorySharePreparation::Settled(GroupHistoryAddResult {
+                participants: participant_results,
+                history_share: GroupHistoryShareOutcome::Skipped(
+                    GroupHistorySkipReason::NoEligibleMessages,
+                ),
+            }));
+        }
+
+        Ok(HistorySharePreparation::Ready(PreparedGroupHistoryShare {
+            participants: participant_results,
+            group: jid,
+            recipients: history_receivers,
+            upload,
+            notice_message,
+            bundle_message_id,
+            notice_message_id,
+            message_count,
+            oldest_timestamp: selected.oldest_timestamp,
+        }))
+    }
+
+    /// Deliver a [`PreparedGroupHistoryShare`]: recheck current
+    /// account/group policy, sender permission, recipient membership and
+    /// count/age limits, then drive the shared bundle→notice state machine
+    /// (correlated bundle ACK and complete fanout before the group-wide
+    /// notice). Takes the prepared share by reference, so cancelling this
+    /// future keeps recovery in the caller's hands: drive it again, or hand
+    /// an upload-failure token to [`Groups::retry_group_history`].
+    pub async fn deliver_prepared_history_share(
+        &self,
+        prepared: &PreparedGroupHistoryShare,
+    ) -> GroupHistoryShareOutcome {
+        let (current_metadata, current_limits) =
+            match self.group_history_context(&prepared.group).await {
+                Ok(context) => context,
+                Err(reason) => return GroupHistoryShareOutcome::Skipped(reason),
+            };
+        if prepared.recipients.iter().any(|recipient| {
+            !current_metadata.participants.iter().any(|member| {
+                group_participant_matches_jid(member, recipient)
+                    && member
+                        .details
+                        .as_ref()
+                        .is_none_or(|details| details.group_history_sent != Some(true))
+            })
+        }) {
+            return GroupHistoryShareOutcome::Skipped(
+                GroupHistorySkipReason::NoOptedInSuccessfulRecipients,
+            );
+        }
+        if prepared.message_count > current_limits.max_messages
+            || prepared.oldest_timestamp
+                < self
+                    .client
+                    .runtime
+                    .wall_time_secs_u64()
+                    .saturating_sub(current_limits.time_window_seconds)
+        {
+            return GroupHistoryShareOutcome::Skipped(GroupHistorySkipReason::NoEligibleMessages);
+        }
+        let Some(history_metadata) = prepared
+            .notice_message
+            .message_history_notice
+            .as_option()
+            .and_then(|notice| notice.message_history_metadata.as_option())
+        else {
+            return GroupHistoryShareOutcome::Skipped(GroupHistorySkipReason::NoEligibleMessages);
+        };
+        let bundle_message = Arc::new(group_history_bundle_message(
+            &prepared.upload,
+            history_metadata,
+        ));
+        let retry = GroupHistoryRetryToken::bundle(
+            &prepared.group,
+            &prepared.recipients,
+            bundle_message,
+            Arc::clone(&prepared.notice_message),
+            prepared.bundle_message_id.clone(),
+            prepared.notice_message_id.clone(),
+            prepared.message_count,
+        );
+        self.drive_group_history_delivery(&prepared.group, &retry, current_limits, false)
+            .await
+    }
+
+    /// Resume a failed upload or an indeterminate or partially delivered share
+    /// using its [`GroupHistoryRetryToken`], without adding members again.
+    /// See the token's documentation for the retained content and audience.
+    /// Bundle retries keep the notice behind a new correlated bundle ACK;
+    /// notice retries never retransmit the bundle.
+    /// Current account/group policy and sender permission follow the publication
+    /// checks documented on [`Groups::add_participants_with_history`], with an
+    /// additional check before retry preparation.
+    /// Bundle publication also rechecks that every retained recipient is still
+    /// a member of the group.
+    /// A retained bundle must still fit the current count and time-window
+    /// limits, otherwise the retry returns `Skipped(NoEligibleMessages)`.
+    /// Notice-only retries do not revalidate the bundle's count or age.
+    /// Shared bundle→notice delivery state machine. The initial send and
+    /// `retry_group_history` both drive delivery through here after their
+    /// own authorization checks, so ACK semantics stay identical: the notice
+    /// goes out only after a correlated bundle ACK with complete pairwise
+    /// fanout, and every indeterminate or partial outcome retains the same
+    /// message IDs and audience for a later retry.
+    async fn drive_group_history_delivery(
+        &self,
+        group: &Jid,
+        retry: &GroupHistoryRetryToken,
+        limits: GroupHistoryLimits,
+        start_at_notice: bool,
+    ) -> GroupHistoryShareOutcome {
+        let mut notice_stage = start_at_notice;
+        loop {
+            if !notice_stage
+                && !retry.fits_current_limits(limits, self.client.runtime.wall_time_secs_u64())
+            {
+                return GroupHistoryShareOutcome::Skipped(
+                    GroupHistorySkipReason::NoEligibleMessages,
+                );
+            }
+            let active_retry = if notice_stage {
+                retry.for_notice()
+            } else {
+                retry.clone()
+            };
+            let (message, message_id) = if notice_stage {
+                (&retry.notice_message, &retry.notice_message_id)
+            } else {
+                (&retry.bundle_message, &retry.bundle_message_id)
+            };
+            let send = if notice_stage {
+                self.client
+                    .send_group_history_notice(group, message.as_ref(), message_id)
+                    .await
+            } else {
+                self.client
+                    .send_group_direct_message(
+                        group,
+                        &retry.recipients,
+                        message.as_ref(),
+                        message_id,
+                    )
+                    .await
+            };
+            let send = match send {
+                Ok(send) => send,
+                Err(error) => {
+                    let (may_have_reached_server, error_message) =
+                        classify_group_direct_error(error);
+                    if may_have_reached_server {
+                        log::warn!("Group history send outcome is indeterminate: {error_message}");
+                        return if notice_stage {
+                            GroupHistoryShareOutcome::NoticeIndeterminate {
+                                bundle_message_id: retry.bundle_message_id.clone(),
+                                notice_message_id: retry.notice_message_id.clone(),
+                                retry: active_retry,
+                            }
+                        } else {
+                            GroupHistoryShareOutcome::BundleIndeterminate {
+                                bundle_message_id: retry.bundle_message_id.clone(),
+                                retry: active_retry,
+                            }
+                        };
+                    }
+                    return if notice_stage {
+                        GroupHistoryShareOutcome::NoticeNotSent {
+                            bundle_message_id: retry.bundle_message_id.clone(),
+                            notice_message_id: retry.notice_message_id.clone(),
+                            error: error_message,
+                            retry: active_retry,
+                        }
+                    } else {
+                        GroupHistoryShareOutcome::BundleNotSent {
+                            bundle_message_id: retry.bundle_message_id.clone(),
+                            error: error_message,
+                            retry: active_retry,
+                        }
+                    };
+                }
+            };
+            match send.acknowledgement {
+                crate::send::GroupDirectAcknowledgement::Rejected { error, code } => {
+                    return if let Some(ref retry_code) = code
+                        && retryable_history_rejection(retry_code)
+                    {
+                        if notice_stage {
+                            GroupHistoryShareOutcome::NoticeRetryableRejection {
+                                bundle_message_id: retry.bundle_message_id.clone(),
+                                notice_message_id: retry.notice_message_id.clone(),
+                                error,
+                                code: retry_code.clone(),
+                                retry: active_retry,
+                            }
+                        } else {
+                            GroupHistoryShareOutcome::BundleRetryableRejection {
+                                bundle_message_id: retry.bundle_message_id.clone(),
+                                error,
+                                code: retry_code.clone(),
+                                retry: active_retry,
+                            }
+                        }
+                    } else if notice_stage {
+                        GroupHistoryShareOutcome::NoticeRejected {
+                            bundle_message_id: retry.bundle_message_id.clone(),
+                            notice_message_id: retry.notice_message_id.clone(),
+                            error,
+                            code,
+                        }
+                    } else {
+                        GroupHistoryShareOutcome::BundleRejected {
+                            bundle_message_id: retry.bundle_message_id.clone(),
+                            error,
+                            code,
+                        }
+                    };
+                }
+                crate::send::GroupDirectAcknowledgement::Indeterminate => {
+                    return if notice_stage {
+                        GroupHistoryShareOutcome::NoticeIndeterminate {
+                            bundle_message_id: retry.bundle_message_id.clone(),
+                            notice_message_id: retry.notice_message_id.clone(),
+                            retry: active_retry,
+                        }
+                    } else {
+                        GroupHistoryShareOutcome::BundleIndeterminate {
+                            bundle_message_id: retry.bundle_message_id.clone(),
+                            retry: active_retry,
+                        }
+                    };
+                }
+                crate::send::GroupDirectAcknowledgement::Accepted => {}
+            }
+            if notice_stage {
+                return GroupHistoryShareOutcome::Shared {
+                    bundle_message_id: retry.bundle_message_id.clone(),
+                    notice_message_id: retry.notice_message_id.clone(),
+                    message_count: retry.message_count,
+                };
+            }
+            let Some(fanout) = send.recipient_fanout else {
+                return GroupHistoryShareOutcome::BundleIndeterminate {
+                    bundle_message_id: retry.bundle_message_id.clone(),
+                    retry: active_retry,
+                };
+            };
+            if fanout.is_partial() {
+                return GroupHistoryShareOutcome::BundlePartialFanout {
+                    bundle_message_id: retry.bundle_message_id.clone(),
+                    encrypted_devices: fanout.encrypted,
+                    addressed_devices: fanout.addressed,
+                    retry: active_retry,
+                };
+            }
+            notice_stage = true;
+        }
+    }
+
+    pub async fn retry_group_history(
+        &self,
+        retry: &GroupHistoryRetryToken,
+    ) -> GroupHistoryShareOutcome {
+        let limits = match self.group_history_context(&retry.group).await {
+            Ok((_, limits)) => limits,
+            Err(reason) => return GroupHistoryShareOutcome::Skipped(reason),
+        };
+        if !retry.is_notice_stage()
+            && !retry.fits_current_limits(limits, self.client.runtime.wall_time_secs_u64())
+        {
+            return GroupHistoryShareOutcome::Skipped(GroupHistorySkipReason::NoEligibleMessages);
+        }
+
+        let prepared_retry;
+        let retry = if retry.is_upload_stage() {
+            let Some(compressed) = retry.prepared_upload() else {
+                return GroupHistoryShareOutcome::Skipped(
+                    GroupHistorySkipReason::NoEligibleMessages,
+                );
+            };
+            let upload = match self
+                .client
+                .upload(
+                    compressed.to_vec(),
+                    MediaType::GroupHistory,
+                    crate::upload::UploadOptions::default(),
+                )
+                .await
+            {
+                Ok(upload) => upload,
+                Err(error) => {
+                    return GroupHistoryShareOutcome::UploadFailed {
+                        error: error.to_string(),
+                        retry: retry.clone(),
+                    };
+                }
+            };
+            if !retry.fits_current_limits(limits, self.client.runtime.wall_time_secs_u64()) {
+                return GroupHistoryShareOutcome::Skipped(
+                    GroupHistorySkipReason::NoEligibleMessages,
+                );
+            }
+            let Some(metadata) = retry
+                .notice_message
+                .message_history_notice
+                .as_option()
+                .and_then(|notice| notice.message_history_metadata.as_option())
+            else {
+                return GroupHistoryShareOutcome::Skipped(
+                    GroupHistorySkipReason::NoEligibleMessages,
+                );
+            };
+            prepared_retry = GroupHistoryRetryToken::bundle(
+                &retry.group,
+                &retry.recipients,
+                Arc::new(group_history_bundle_message(&upload, metadata)),
+                Arc::clone(&retry.notice_message),
+                retry.bundle_message_id.clone(),
+                retry.notice_message_id.clone(),
+                retry.message_count,
+            );
+            &prepared_retry
+        } else {
+            retry
+        };
+        self.drive_group_history_delivery(&retry.group, retry, limits, retry.is_notice_stage())
+            .await
+    }
     pub async fn remove_participants(
         &self,
         jid: impl Into<Jid>,
@@ -1332,13 +2696,23 @@ impl<'a> Groups<'a> {
             match scope {
                 ParticipantRemovalScope::Group => {
                     let metadata = self.client.lock_group_metadata(jid).await;
-                    if let Some(info) = metadata.current().await {
-                        let mut info = Arc::unwrap_or_clone(info);
-                        info.remove_participants(&accepted);
-                        metadata.publish(Arc::new(info)).await;
-                    } else {
-                        // Cache expired: can't patch in place, so drop the now-stale blob.
-                        metadata.invalidate().await;
+                    match metadata.current_or_persisted().await {
+                        Ok(Some(info)) => {
+                            let mut info = Arc::unwrap_or_clone(info);
+                            info.remove_participants(&accepted);
+                            metadata.publish(Arc::new(info)).await;
+                        }
+                        Ok(None) => {
+                            log::debug!(
+                                target: "Client/Group",
+                                "Group metadata not cached or persisted for {}: skipping in-place removal",
+                                jid.observe()
+                            );
+                        }
+                        Err(e) => {
+                            log::warn!("Failed to read group metadata for removal: {e}");
+                            metadata.invalidate().await;
+                        }
                     }
                 }
                 ParticipantRemovalScope::LinkedGroups => {
@@ -1490,7 +2864,7 @@ impl<'a> Groups<'a> {
         let group_jid = &group_jid.into();
         let admin_jid = &admin_jid.into();
         if expiration > 0 {
-            let now = wacore::time::now_millis() / 1000;
+            let now = self.client.runtime.wall_time_millis() / 1000;
             if expiration < now {
                 return Err(GroupError::InvalidRequest(format!(
                     "V4 invite has expired (expiration={expiration}, now={now})"
@@ -1707,33 +3081,93 @@ impl<'a> Groups<'a> {
         Ok(self.client.execute(AcknowledgeGroupIq::new(jid)).await?)
     }
 
-    /// Batch query group info for multiple groups at once (max 10,000).
-    pub async fn batch_get_info(
+    /// Batch fetch full, user-facing metadata for multiple groups at once
+    /// (max 10,000). Always hits the network; no LID/PN backfill — call
+    /// [`Groups::resolve_participant_addresses`] per result when PN-keyed
+    /// display data is needed.
+    ///
+    /// An empty `jids` answers an empty list without a round trip: the wire
+    /// request requires at least one `<group>` child (`repeatMin: 1`), so an
+    /// empty query would be malformed.
+    pub async fn fetch_metadata_batch(
         &self,
-        jids: Vec<Jid>,
-    ) -> Result<Vec<BatchGroupResult>, GroupError> {
+        jids: &[Jid],
+    ) -> Result<Vec<GroupMetadataResult>, GroupError> {
+        if jids.is_empty() {
+            return Ok(Vec::new());
+        }
         if jids.len() > wacore::iq::groups::BATCH_GROUP_INFO_LIMIT {
             return Err(GroupError::InvalidRequest(format!(
-                "batch_get_info: {} groups exceeds limit of {}",
+                "fetch_metadata_batch: {} groups exceeds limit of {}",
                 jids.len(),
                 wacore::iq::groups::BATCH_GROUP_INFO_LIMIT,
             )));
         }
-        let raw = self.client.execute(BatchGetGroupInfoIq::new(&jids)).await?;
+        let raw = self.client.execute(BatchGetGroupInfoIq::new(jids)).await?;
         Ok(raw
             .into_iter()
             .map(|r| match r {
                 RawBatchResult::Full(info) => {
-                    BatchGroupResult::Full(Box::new(GroupMetadata::from(*info)))
+                    GroupMetadataResult::Found(Box::new(GroupMetadata::from(*info)))
                 }
-                RawBatchResult::Truncated { id, size } => BatchGroupResult::Truncated { id, size },
-                RawBatchResult::Forbidden(id) => BatchGroupResult::Forbidden(id),
-                RawBatchResult::NotFound(id) => BatchGroupResult::NotFound(id),
+                RawBatchResult::Truncated { id, size } => GroupMetadataResult::Truncated {
+                    id,
+                    participant_count: size,
+                },
+                RawBatchResult::Forbidden(id) => GroupMetadataResult::Forbidden(id),
+                RawBatchResult::NotFound(id) => GroupMetadataResult::NotFound(id),
             })
             .collect())
     }
 
-    /// Batch fetch group profile pictures (max 1,000).
+    /// Batch fetch slim overviews for a chosen subset of groups (max 10,000).
+    ///
+    /// Same wire shape as [`fetch_metadata_batch`](Groups::fetch_metadata_batch)
+    /// (the batch request carries no overview projection flags) but each
+    /// `<group>` node is parsed with the slim overview parser — id, subject,
+    /// hierarchy flags, size only; participants are never collected. Always
+    /// hits the network; never backfills LID/PN mappings.
+    ///
+    /// An empty `jids` answers an empty list without a round trip, for the
+    /// same reason as [`fetch_metadata_batch`](Groups::fetch_metadata_batch).
+    pub async fn fetch_overviews(
+        &self,
+        jids: &[Jid],
+    ) -> Result<Vec<GroupOverviewResult>, GroupError> {
+        if jids.is_empty() {
+            return Ok(Vec::new());
+        }
+        if jids.len() > wacore::iq::groups::BATCH_GROUP_INFO_LIMIT {
+            return Err(GroupError::InvalidRequest(format!(
+                "fetch_overviews: {} groups exceeds limit of {}",
+                jids.len(),
+                wacore::iq::groups::BATCH_GROUP_INFO_LIMIT,
+            )));
+        }
+        let raw = self
+            .client
+            .execute(BatchGetGroupOverviewIq::new(jids))
+            .await?;
+        Ok(raw
+            .into_iter()
+            .map(|r| match r {
+                RawOverviewBatchResult::Full(info) => {
+                    GroupOverviewResult::Found(GroupOverview::from_overview_data(&info))
+                }
+                RawOverviewBatchResult::Truncated { id, size } => GroupOverviewResult::Truncated {
+                    id,
+                    participant_count: size,
+                },
+                RawOverviewBatchResult::Forbidden(id) => GroupOverviewResult::Forbidden(id),
+                RawOverviewBatchResult::NotFound(id) => GroupOverviewResult::NotFound(id),
+            })
+            .collect())
+    }
+
+    /// Batch fetch group profile pictures (max 1,000) in one `w:g2` IQ.
+    ///
+    /// This has per-entry batch outcomes and a distinct cost from individual
+    /// `pictures().lookup()` requests with Group or Community targets.
     pub async fn get_profile_pictures(
         &self,
         group_jids: Vec<Jid>,
@@ -1756,66 +3190,12 @@ impl<'a> Groups<'a> {
             .await?)
     }
 
-    /// Lookup an individual group's profile picture preserving detailed protocol outcomes:
-    /// `Found`, `Unchanged`, `NotFound`, `NotAuthorized`.
-    pub async fn lookup_profile_picture(
-        &self,
-        group_jid: &Jid,
-        preview: bool,
-        existing_id: Option<&str>,
-    ) -> Result<ProfilePictureLookup, GroupError> {
-        let picture_type = if preview {
-            ContactPictureType::Preview
-        } else {
-            ContactPictureType::Full
-        };
-        let mut spec = ProfilePictureSpec::new(group_jid, picture_type);
-        if let Some(id) = existing_id {
-            spec = spec.with_existing_id(id);
-        }
-        match self.client.execute(spec).await {
-            Ok(lookup) => Ok(lookup),
-            Err(IqError::ServerError { code: 404, .. }) => Ok(ProfilePictureLookup::NotFound),
-            Err(IqError::ServerError {
-                code: 401 | 403, ..
-            }) => Ok(ProfilePictureLookup::NotAuthorized),
-            Err(IqError::ServerError { code: 429, .. }) => Ok(ProfilePictureLookup::RateOverlimit),
-            Err(e) => Err(e.into()),
-        }
-    }
-
-    /// Lookup a community parent group's profile picture via `w:g2`.
-    pub async fn lookup_community_profile_picture(
-        &self,
-        community_jid: &Jid,
-        preview: bool,
-        existing_id: Option<&str>,
-    ) -> Result<ProfilePictureLookup, GroupError> {
-        let picture_type = if preview {
-            ContactPictureType::Preview
-        } else {
-            ContactPictureType::Full
-        };
-        let mut spec = ProfilePictureSpec::community(community_jid, picture_type);
-        if let Some(id) = existing_id {
-            spec = spec.with_existing_id(id);
-        }
-        match self.client.execute(spec).await {
-            Ok(lookup) => Ok(lookup),
-            Err(IqError::ServerError { code: 404, .. }) => Ok(ProfilePictureLookup::NotFound),
-            Err(IqError::ServerError {
-                code: 401 | 403, ..
-            }) => Ok(ProfilePictureLookup::NotAuthorized),
-            Err(IqError::ServerError { code: 429, .. }) => Ok(ProfilePictureLookup::RateOverlimit),
-            Err(e) => Err(e.into()),
-        }
-    }
-
     /// Set a group's profile picture (admin operation).
     ///
     /// Sends a JPEG; the caller should size/crop it (WhatsApp uses 640x640).
-    /// Passing empty `image_data` removes the picture, mirroring the own-picture
-    /// API; prefer [`Groups::remove_profile_picture`] when removal is the intent.
+    /// Empty data returns [`GroupError::EmptyPicture`] before sending anything.
+    /// Use [`Groups::remove_profile_picture`] to remove the picture explicitly.
+    /// Only non-emptiness is checked; JPEG contents are not validated or transformed.
     ///
     /// ## Wire Format
     /// ```xml
@@ -1828,10 +3208,13 @@ impl<'a> Groups<'a> {
         group_jid: impl Into<Jid>,
         image_data: Vec<u8>,
     ) -> Result<SetProfilePictureResponse, GroupError> {
+        if image_data.is_empty() {
+            return Err(GroupError::EmptyPicture);
+        }
         let group_jid = &group_jid.into();
         Ok(self
             .client
-            .execute(SetProfilePictureSpec::for_group(group_jid, image_data))
+            .execute(SetProfilePictureSpec::set_group(group_jid, image_data))
             .await?)
     }
 
@@ -1855,7 +3238,7 @@ impl<'a> Groups<'a> {
         let resp = self
             .client
             .mex()
-            .mutate(mex_request!(
+            .execute(mex_request!(
                 update_group_property,
                 UpdateGroupPropertyVars {
                     group_id: jid.to_string(),
@@ -1906,13 +3289,18 @@ impl<'a> Groups<'a> {
                 "update_member_label requires a group JID, got {group_jid}"
             )));
         }
-        let msg = wacore::send::build_member_label_message(label.into(), wacore::time::now_secs());
+        let msg = wacore::send::build_member_label_message(
+            label.into(),
+            self.client.runtime.wall_time_secs(),
+        );
         // This low-level send bypasses send_message_with_options (no reporting
         // token for a protocol message), so compute the <meta> here and pass it
         // as an extra node — otherwise the member_label appdata/tag_reason attrs
         // never reach the wire.
         let (_edit, meta) = crate::send::infer_stanza_metadata(&msg);
-        let message_id = self.client.generate_message_id();
+        let message_id = self
+            .client
+            .generate_message_id_at(self.client.runtime.wall_time_secs_u64());
         self.client
             .send_message_impl(
                 group_jid.clone(),
@@ -1923,7 +3311,8 @@ impl<'a> Groups<'a> {
                     ..Default::default()
                 },
             )
-            .await?;
+            .await
+            .map_err(|e| GroupError::Internal(Box::new(e)))?;
         Ok(message_id)
     }
 
@@ -2007,13 +3396,17 @@ impl<'a> Groups<'a> {
 
     /// Returns the tc_token if present and not expired.
     async fn lookup_valid_token(&self, token_key: &str) -> Option<Vec<u8>> {
-        use wacore::iq::tctoken::is_tc_token_expired_with;
+        use wacore::iq::tctoken::is_tc_token_expired_with_at;
         let tc_config = self.client.tc_token_config().await;
         let backend = self.client.persistence_manager.backend();
         match backend.get_tc_token(token_key).await {
             Ok(Some(entry))
                 if !entry.token.is_empty()
-                    && !is_tc_token_expired_with(entry.token_timestamp, &tc_config) =>
+                    && !is_tc_token_expired_with_at(
+                        entry.token_timestamp,
+                        &tc_config,
+                        self.client.runtime.wall_time_secs(),
+                    ) =>
             {
                 Some(entry.token)
             }
@@ -2096,6 +3489,246 @@ mod tests {
     use super::*;
 
     #[test]
+    fn group_history_upload_reference_uses_receiver_validated_mime_and_lengths() {
+        let upload = crate::upload::UploadResponse {
+            url: "https://example.invalid/group-history".into(),
+            direct_path: "/mms/group-history/synthetic".into(),
+            media_key: [0x5a; 32],
+            file_enc_sha256: [0xa5; 32],
+            file_sha256: [0x42; 32],
+            file_length: 12,
+            media_key_timestamp: 1000,
+            streaming_sidecar: None,
+        };
+        let metadata = {
+            let mut proto = wa::message::MessageHistoryMetadata::default();
+            proto.history_receivers = vec!["10001@s.whatsapp.net".into()];
+            proto.message_count = Some(1);
+            proto.oldest_message_timestamp_in_window = Some(900);
+            proto
+        };
+        let message = group_history_bundle_message(&upload, &metadata);
+        let bundle = message.message_history_bundle.as_option().expect("bundle");
+        assert_eq!(bundle.mimetype.as_deref(), Some("application/protobuf"));
+        assert_ne!(bundle.mimetype.as_deref(), Some("application/x-protobuf"));
+        assert_eq!(
+            bundle.media_key.as_deref(),
+            Some(upload.media_key.as_slice())
+        );
+        assert_eq!(
+            bundle.file_sha256.as_deref(),
+            Some(upload.file_sha256.as_slice())
+        );
+        assert_eq!(bundle.message_history_metadata.as_option(), Some(&metadata));
+    }
+
+    #[test]
+    fn history_rejections_only_retain_retries_for_transient_codes() {
+        for code in ["429", "500", "503", "599"] {
+            assert!(retryable_history_rejection(code));
+        }
+        for code in ["", "400", "401", "403", "404", "600", "not-a-code"] {
+            assert!(!retryable_history_rejection(code));
+        }
+    }
+
+    #[test]
+    fn group_history_bundle_is_zlib_wrapped_group_history_protobuf() {
+        use std::io::Read as _;
+        use waproto::whatsapp as wa;
+
+        let source = {
+            let mut proto = wa::WebMessageInfo::default();
+            proto.key = waproto::protobuf::MessageField::some({
+                let mut proto = wa::MessageKey::default();
+                proto.remote_jid = Some("120363000000000001@g.us".into());
+                proto.id = Some("SYNTHETIC-HISTORY-ID".into());
+                proto
+            });
+            proto.message = waproto::protobuf::MessageField::some({
+                let mut proto = wa::Message::default();
+                proto.conversation = Some("synthetic history payload".into());
+                proto
+            });
+            proto.message_timestamp = Some(1_700_000_000);
+            proto.status = Some(wa::web_message_info::Status::SERVER_ACK);
+            proto.starred = Some(true);
+            proto.message_add_ons = vec![wa::MessageAddOn::default()];
+            proto
+        };
+        let group: Jid = "120363000000000001@g.us".parse().unwrap();
+        let mut newest = source.clone();
+        newest.key.as_option_mut().unwrap().id = Some("SYNTHETIC-NEWEST-ID".into());
+        newest.message_timestamp = Some(1_700_000_005);
+        let selected = select_group_history_messages(
+            &group,
+            &[source, newest],
+            1_700_000_010,
+            GroupHistoryLimits {
+                max_messages: 2,
+                time_window_seconds: 60,
+            },
+        )
+        .unwrap();
+        assert_eq!(selected.oldest_timestamp, 1_700_000_000);
+        let compressed = compress_group_history(selected.messages).expect("compress history");
+        let mut decoder = flate2::read::ZlibDecoder::new(compressed.as_slice());
+        let mut protobuf = Vec::new();
+        decoder
+            .read_to_end(&mut protobuf)
+            .expect("decompress history");
+        let decoded = waproto::codec::group_history_decode(&protobuf).expect("decode protobuf");
+
+        assert_eq!(decoded.messages.len(), 2);
+        assert_eq!(decoded.messages[0].message_timestamp, Some(1_700_000_005));
+        assert_eq!(decoded.messages[1].message_timestamp, Some(1_700_000_000));
+        // Web reverses the bundle before inserting history into the chat.
+        let receiver_timestamps: Vec<_> = decoded
+            .messages
+            .iter()
+            .rev()
+            .map(|message| message.message_timestamp.unwrap())
+            .collect();
+        assert_eq!(receiver_timestamps, [1_700_000_000, 1_700_000_005]);
+        assert_eq!(decoded.messages[0].starred, None);
+        assert!(decoded.messages[0].message_add_ons.is_empty());
+        assert_eq!(
+            decoded.messages[0]
+                .key
+                .as_option()
+                .and_then(|key| key.id.as_deref()),
+            Some("SYNTHETIC-NEWEST-ID")
+        );
+    }
+
+    #[test]
+    fn prepared_share_debug_redacts_the_media_key() {
+        let group: Jid = "120363000000000001@g.us".parse().unwrap();
+        let prepared = PreparedGroupHistoryShare {
+            participants: Vec::new(),
+            group,
+            recipients: Vec::new(),
+            upload: crate::upload::UploadResponse {
+                url: "https://cdn.example.invalid/x".into(),
+                direct_path: "/v/synthetic.enc".into(),
+                media_key: [0x5A; 32],
+                file_enc_sha256: [0x51; 32],
+                file_sha256: [0x52; 32],
+                file_length: 7,
+                media_key_timestamp: 1_700_000_000,
+                streaming_sidecar: None,
+            },
+            notice_message: Arc::new(wa::Message::default()),
+            bundle_message_id: "SYNTHETIC-BUNDLE-ID".into(),
+            notice_message_id: "SYNTHETIC-NOTICE-ID".into(),
+            message_count: 1,
+            oldest_timestamp: 1_700_000_000,
+        };
+        let debug = format!("{prepared:?}");
+        // `[u8; 32]` debugs as decimal bytes: `[90, 90, ...]`.
+        assert!(!debug.contains("90, 90"), "media key bytes leaked: {debug}");
+        assert!(
+            debug.contains("<redacted>"),
+            "redaction marker missing: {debug}"
+        );
+        // The wrapping preparation result must not leak it either.
+        let wrapped = HistorySharePreparation::Ready(prepared);
+        assert!(!format!("{wrapped:?}").contains("90, 90"));
+    }
+
+    #[test]
+    fn group_history_publication_rejects_removed_recipients() {
+        let pn = Jid::pn("10001");
+        let lid = Jid::new("20001", wacore_binary::Server::Lid);
+        for primary in [pn.clone(), lid.clone()] {
+            let mut members = vec![GroupParticipant {
+                jid: primary,
+                phone_number: Some(pn.clone()),
+                lid: Some(lid.clone()),
+                username: None,
+                participant_type: ParticipantType::Member,
+                details: None,
+            }];
+            for recipient in [pn.clone(), lid.clone()] {
+                assert!(group_history_audience_is_current(
+                    &members,
+                    std::slice::from_ref(&recipient)
+                ));
+                assert!(!group_history_audience_is_current(
+                    &members,
+                    &[recipient, Jid::pn("10002")]
+                ));
+            }
+            assert!(!group_history_audience_is_current(&members, &[]));
+            members.clear();
+            for recipient in [pn.clone(), lid.clone()] {
+                assert!(!group_history_audience_is_current(&members, &[recipient]));
+            }
+        }
+    }
+
+    #[test]
+    fn group_history_audience_requires_opt_in_success_and_unshared_membership() {
+        use wacore::protocol::ProtocolNode;
+        use wacore_binary::builder::NodeBuilder;
+
+        let mut members: Vec<_> = [
+            ("111111111111", None),
+            ("222222222222", None),
+            ("333333333333", None),
+            ("444444444444", Some(true)),
+        ]
+        .into_iter()
+        .map(|(user, already_shared)| {
+            let mut details = GroupParticipantDetails::default();
+            details.group_history_sent = already_shared;
+            GroupParticipant {
+                jid: Jid::pn(user),
+                phone_number: None,
+                lid: None,
+                username: None,
+                participant_type: ParticipantType::Member,
+                details: already_shared.map(|_| Box::new(details)),
+            }
+        })
+        .collect();
+        members[0].jid = Jid::new("111111111111", wacore_binary::Server::Lid);
+        members[0].phone_number = Some(Jid::pn("111111111111"));
+        let add_results: Vec<_> = [
+            ("111111111111", None),
+            ("222222222222", None),
+            ("333333333333", Some("403")),
+            ("444444444444", None),
+        ]
+        .into_iter()
+        .map(|(user, error)| {
+            let mut builder = NodeBuilder::new("participant").attr("jid", Jid::pn(user));
+            if let Some(error) = error {
+                builder = builder.attr("error", error);
+            }
+            let node = builder.build();
+            ParticipantChangeResponse::try_from_node_ref(&node.as_node_ref())
+                .expect("synthetic participant result")
+        })
+        .collect();
+        let opted_in = [
+            Jid::pn("111111111111"),
+            Jid::pn("333333333333"),
+            Jid::pn("444444444444"),
+        ];
+
+        let (added, share) = select_group_history_recipients(&members, &add_results, &opted_in);
+        assert_eq!(added.len(), 3, "failed additions are not eligible");
+        assert_eq!(
+            share.len(),
+            1,
+            "only explicit, successful, unshared opt-ins"
+        );
+        assert_eq!(share[0].jid.user.as_str(), "111111111111");
+        assert!(share[0].jid.is_lid());
+    }
+
+    #[test]
     fn test_group_metadata_struct() {
         let jid: Jid = "123456789@g.us"
             .parse()
@@ -2106,7 +3739,7 @@ mod tests {
 
         let metadata = GroupMetadata {
             id: jid.clone(),
-            subject: "Test Group".to_string(),
+            subject: Some("Test Group".to_string()),
             participants: vec![GroupParticipant {
                 jid: participant_jid,
                 phone_number: None,
@@ -2115,10 +3748,10 @@ mod tests {
                 participant_type: ParticipantType::Admin,
                 details: None,
             }],
-            ..Default::default()
+            ..GroupMetadata::new(jid)
         };
 
-        assert_eq!(metadata.subject, "Test Group");
+        assert_eq!(metadata.subject.as_deref(), Some("Test Group"));
         assert_eq!(metadata.participants.len(), 1);
         assert!(metadata.participants[0].is_admin());
         assert!(!metadata.participants[0].is_super_admin());
@@ -2150,7 +3783,7 @@ mod tests {
                 details: None,
             }],
             addressing_mode: AddressingMode::Lid,
-            ..Default::default()
+            ..GroupMetadata::new("120399@g.us".parse().unwrap())
         };
         client.groups().fill_participant_pns(&mut meta).await;
         assert_eq!(
@@ -2177,14 +3810,14 @@ mod tests {
                 details: None,
             }],
             addressing_mode: AddressingMode::Pn,
-            ..Default::default()
+            ..GroupMetadata::new("120398@g.us".parse().unwrap())
         };
         client.groups().fill_participant_pns(&mut meta).await;
         assert_eq!(meta.participants[0].phone_number, None);
     }
 
     #[tokio::test]
-    async fn query_info_backfills_known_pns_without_overriding_response() {
+    async fn routing_info_backfills_known_pns_without_overriding_response() {
         use crate::lid_pn_cache::{LearningSource, LidPnEntry};
         use wacore::store::traits::LidPnMappingEntry;
         use wacore_binary::builder::NodeBuilder;
@@ -2220,7 +3853,7 @@ mod tests {
         let query = {
             let client = client.clone();
             let group = group.clone();
-            tokio::spawn(async move { client.groups().query_info(&group).await })
+            tokio::spawn(async move { client.groups().routing_info(&group).await })
         };
         let id = pending_group_query(&transport, 0).await;
         let response = NodeBuilder::new("iq")
@@ -2255,7 +3888,7 @@ mod tests {
             );
         }
         assert!(info.phone_jid_for_lid_user(&participants[3].user).is_none());
-        let persisted: GroupInfo = serde_json::from_slice(
+        let persisted: GroupRoutingInfo = serde_json::from_slice(
             &client
                 .persistence_manager
                 .backend()
@@ -2271,7 +3904,7 @@ mod tests {
         );
         assert!(Arc::ptr_eq(
             &info,
-            &client.groups().query_info(&group).await.unwrap()
+            &client.groups().routing_info(&group).await.unwrap()
         ));
         let reconcile = crate::test_utils::decode_sent_iq(&transport, 1).await;
         let reconcile_node = reconcile.get();
@@ -2390,12 +4023,13 @@ mod tests {
 
         let client = crate::test_utils::create_test_client().await;
         let groups = client.groups();
-        let mut info = GroupInfo::new(vec![Jid::lid("100000000000101")], AddressingMode::Lid);
+        let mut info =
+            GroupRoutingInfo::new(vec![Jid::lid("100000000000101")], AddressingMode::Lid);
         assert_send(groups.fill_group_info_pns(&mut info));
     }
 
     #[tokio::test]
-    async fn query_info_not_modified_backfills_persisted_pns() {
+    async fn routing_info_not_modified_backfills_persisted_pns() {
         use crate::lid_pn_cache::{LearningSource, LidPnEntry};
 
         let (client, transport) = crate::test_utils::create_iq_test_client().await;
@@ -2405,7 +4039,7 @@ mod tests {
             Jid::lid("100000000000102"),
             Jid::lid("100000000000103"),
         ];
-        let mut persisted = GroupInfo::with_lid_to_pn_map(
+        let mut persisted = GroupRoutingInfo::with_lid_to_pn_map(
             participants.clone(),
             AddressingMode::Lid,
             HashMap::from([(participants[1].user.clone(), Jid::pn("15555550199"))]),
@@ -2430,7 +4064,7 @@ mod tests {
         let query = {
             let client = client.clone();
             let group = group.clone();
-            tokio::spawn(async move { client.groups().query_info(&group).await })
+            tokio::spawn(async move { client.groups().routing_info(&group).await })
         };
         let id = pending_group_query(&transport, 0).await;
         let sent = crate::test_utils::decode_sent_iq(&transport, 0).await;
@@ -2466,7 +4100,7 @@ mod tests {
         assert!(info.phone_jid_for_lid_user(&participants[2].user).is_none());
         assert!(Arc::ptr_eq(
             &info,
-            &client.groups().query_info(&group).await.unwrap()
+            &client.groups().routing_info(&group).await.unwrap()
         ));
         assert_eq!(transport.sent().len(), 1);
     }
@@ -2475,7 +4109,7 @@ mod tests {
     /// A Refresh that the server answers with not-modified must enrich its
     /// copy from the mapping cache rather than serve stale LIDs.
     #[tokio::test]
-    async fn query_info_not_modified_enriches_warm_snapshot() {
+    async fn routing_info_not_modified_enriches_warm_snapshot() {
         use crate::lid_pn_cache::{LearningSource, LidPnEntry};
 
         let (client, transport) = crate::test_utils::create_iq_test_client().await;
@@ -2485,7 +4119,10 @@ mod tests {
             .get_group_cache()
             .insert(
                 group.clone(),
-                Arc::new(GroupInfo::new(participants.clone(), AddressingMode::Lid)),
+                Arc::new(GroupRoutingInfo::new(
+                    participants.clone(),
+                    AddressingMode::Lid,
+                )),
             )
             .await;
         // Learned after the snapshot was published, e.g. from an inbound
@@ -2504,7 +4141,7 @@ mod tests {
             tokio::spawn(async move {
                 client
                     .groups()
-                    .query_info_with_freshness(&group, crate::cache::Freshness::Refresh)
+                    .routing_info_with_freshness(&group, crate::cache::Freshness::Refresh)
                     .await
             })
         };
@@ -2519,12 +4156,12 @@ mod tests {
         assert!(info.phone_jid_for_lid_user(&participants[1].user).is_none());
         assert!(Arc::ptr_eq(
             &info,
-            &client.groups().query_info(&group).await.unwrap()
+            &client.groups().routing_info(&group).await.unwrap()
         ));
     }
 
     #[tokio::test]
-    async fn query_info_pn_group_does_not_backfill_lid_aliases() {
+    async fn routing_info_pn_group_does_not_backfill_lid_aliases() {
         use crate::lid_pn_cache::{LearningSource, LidPnEntry};
         use wacore_binary::builder::NodeBuilder;
 
@@ -2542,7 +4179,7 @@ mod tests {
         let query = {
             let client = client.clone();
             let group = group.clone();
-            tokio::spawn(async move { client.groups().query_info(&group).await })
+            tokio::spawn(async move { client.groups().routing_info(&group).await })
         };
         let id = pending_group_query(&transport, 0).await;
         let response = NodeBuilder::new("iq")
@@ -2637,13 +4274,13 @@ mod tests {
 
     #[tokio::test]
     async fn warm_group_cache_hit_shares_arc_not_deep_clone() {
-        use wacore::client::context::GroupInfo;
+        use wacore::client::context::GroupRoutingInfo;
         use wacore::types::message::AddressingMode;
 
         let client = crate::test_utils::create_test_client().await;
         let group_jid: Jid = "123456789@g.us".parse().unwrap();
 
-        let info = GroupInfo::new(
+        let info = GroupRoutingInfo::new(
             vec![
                 "111111111111@s.whatsapp.net".parse().unwrap(),
                 "222222222222@s.whatsapp.net".parse().unwrap(),
@@ -2666,7 +4303,7 @@ mod tests {
     async fn refresh_keeps_the_previous_group_snapshot_on_source_failure() {
         let client = crate::test_utils::create_test_client().await;
         let group: Jid = "120363000000000099@g.us".parse().unwrap();
-        let previous = Arc::new(GroupInfo::new(
+        let previous = Arc::new(GroupRoutingInfo::new(
             vec!["12025550101@s.whatsapp.net".parse().unwrap()],
             AddressingMode::Pn,
         ));
@@ -2675,7 +4312,7 @@ mod tests {
 
         let result = client
             .groups()
-            .query_info_with_freshness(&group, crate::cache::Freshness::Refresh)
+            .routing_info_with_freshness(&group, crate::cache::Freshness::Refresh)
             .await;
         assert!(
             result.is_err(),
@@ -2703,7 +4340,10 @@ mod tests {
             cache
                 .insert(
                     jid.clone(),
-                    Arc::new(GroupInfo::new(vec![removed.clone()], AddressingMode::Pn)),
+                    Arc::new(GroupRoutingInfo::new(
+                        vec![removed.clone()],
+                        AddressingMode::Pn,
+                    )),
                 )
                 .await;
         }
@@ -3285,9 +4925,9 @@ mod tests {
         );
     }
 
-    /// Concurrent `get_metadata` for one group must reach the server once.
+    /// Concurrent `fetch_metadata` for one group must reach the server once.
     #[tokio::test]
-    async fn concurrent_get_metadata_queries_the_group_once() {
+    async fn concurrent_fetch_metadata_queries_the_group_once() {
         const CONCURRENT_CALLS: usize = 6;
 
         let (client, transport) = crate::test_utils::create_iq_test_client().await;
@@ -3300,7 +4940,7 @@ mod tests {
             let group = group.clone();
             let done = done.clone();
             tasks.push(tokio::spawn(async move {
-                let result = client.groups().get_metadata(&group).await;
+                let result = client.groups().fetch_metadata(&group).await;
                 done.fetch_add(1, std::sync::atomic::Ordering::Release);
                 result
             }));
@@ -3381,7 +5021,7 @@ mod tests {
         let leader = {
             let client = client.clone();
             let group = group.clone();
-            tokio::spawn(async move { client.groups().get_metadata(&group).await })
+            tokio::spawn(async move { client.groups().fetch_metadata(&group).await })
         };
         let first_id = pending_group_query(&transport, 0).await;
 
@@ -3390,7 +5030,7 @@ mod tests {
             let client = client.clone();
             let group = group.clone();
             waiters.push(tokio::spawn(async move {
-                client.groups().get_metadata(&group).await
+                client.groups().fetch_metadata(&group).await
             }));
         }
         wait_for_joiners(&client, &group, WAITERS).await;
@@ -3432,7 +5072,7 @@ mod tests {
         let leader = {
             let client = client.clone();
             let group = group.clone();
-            tokio::spawn(async move { client.groups().get_metadata(&group).await })
+            tokio::spawn(async move { client.groups().fetch_metadata(&group).await })
         };
         pending_group_query(&transport, 0).await;
 
@@ -3441,7 +5081,7 @@ mod tests {
             let client = client.clone();
             let group = group.clone();
             waiters.push(tokio::spawn(async move {
-                client.groups().get_metadata(&group).await
+                client.groups().fetch_metadata(&group).await
             }));
         }
         wait_for_joiners(&client, &group, WAITERS).await;
@@ -3480,7 +5120,7 @@ mod tests {
         let leader = {
             let client = client.clone();
             let group = group.clone();
-            tokio::spawn(async move { client.groups().get_metadata(&group).await })
+            tokio::spawn(async move { client.groups().fetch_metadata(&group).await })
         };
         pending_group_query(&transport, 0).await;
         leader.abort();
@@ -3489,7 +5129,7 @@ mod tests {
         let next = {
             let client = client.clone();
             let group = group.clone();
-            tokio::spawn(async move { client.groups().get_metadata(&group).await })
+            tokio::spawn(async move { client.groups().fetch_metadata(&group).await })
         };
         let next_id = pending_group_query(&transport, 1).await;
         let response = group_result_with_description(&next_id, &group, None);
@@ -3536,6 +5176,701 @@ mod tests {
             .to_string()
     }
 
+    #[test]
+    fn metadata_and_overview_share_hierarchy_and_optional_fields() {
+        use wacore::iq::groups::GroupOverviewData;
+        use wacore::protocol::ProtocolNode;
+        use wacore_binary::builder::NodeBuilder;
+
+        let parent: Jid = "120363000000000011@g.us".parse().unwrap();
+        for (linked, community, announcement, general, expected) in [
+            (false, false, false, false, GroupHierarchy::Standalone),
+            (false, true, false, false, GroupHierarchy::Community),
+            (
+                true,
+                false,
+                false,
+                false,
+                GroupHierarchy::Subgroup {
+                    parent: parent.clone(),
+                    kind: SubgroupKind::Regular,
+                },
+            ),
+            (
+                true,
+                false,
+                true,
+                false,
+                GroupHierarchy::Subgroup {
+                    parent: parent.clone(),
+                    kind: SubgroupKind::Announcement,
+                },
+            ),
+            (
+                true,
+                false,
+                false,
+                true,
+                GroupHierarchy::Subgroup {
+                    parent: parent.clone(),
+                    kind: SubgroupKind::General,
+                },
+            ),
+            // Preserve independent wire flags; normalization is an API policy.
+            (
+                true,
+                true,
+                true,
+                true,
+                GroupHierarchy::Subgroup {
+                    parent: parent.clone(),
+                    kind: SubgroupKind::Announcement,
+                },
+            ),
+        ] {
+            let mut children = Vec::new();
+            if linked {
+                children.push(
+                    NodeBuilder::new("linked_parent")
+                        .attr("jid", &parent)
+                        .build(),
+                );
+            }
+            if community {
+                children.push(NodeBuilder::new("parent").build());
+            }
+            if announcement {
+                children.push(NodeBuilder::new("default_sub_group").build());
+            }
+            if general {
+                children.push(NodeBuilder::new("general_chat").build());
+            }
+            let node = NodeBuilder::new("group")
+                .attr("id", "120363000000000012@g.us")
+                .children(children)
+                .build();
+            let mut metadata =
+                GroupMetadata::from(GroupMetadataResponse::try_from_node(&node).unwrap());
+            let overview = GroupOverview::from_overview_data(
+                &GroupOverviewData::try_from_node(&node).unwrap(),
+            );
+            assert_eq!(metadata.hierarchy(), expected);
+            assert_eq!(overview.hierarchy, expected);
+            assert_eq!(GroupOverview::from(&metadata), overview);
+            assert_eq!(metadata.subject, None);
+            assert_eq!(metadata.participant_count, None);
+            assert_eq!(metadata.is_parent_group, community);
+            assert_eq!(metadata.is_default_sub_group, announcement);
+            assert_eq!(metadata.is_general_chat, general);
+            assert_eq!(metadata.parent_group_jid.is_some(), linked);
+            metadata.parent_group_jid = None;
+            metadata.is_parent_group = false;
+            assert_eq!(metadata.hierarchy(), GroupHierarchy::Standalone);
+        }
+    }
+
+    #[tokio::test]
+    async fn group_batch_lookups_share_outcomes_and_request_shape() {
+        use wacore_binary::builder::NodeBuilder;
+
+        let jids: Vec<Jid> = (21..=24)
+            .map(|id| format!("1203630000000000{id}@g.us").parse().unwrap())
+            .collect();
+        let mut previous = None;
+        for metadata in [true, false] {
+            let (client, transport) = crate::test_utils::create_iq_test_client().await;
+            let query = {
+                let client = client.clone();
+                let jids = jids.clone();
+                tokio::spawn(async move {
+                    if metadata {
+                        client
+                            .groups()
+                            .fetch_metadata_batch(&jids)
+                            .await
+                            .map(|results| {
+                                results
+                                    .into_iter()
+                                    .map(|result| {
+                                        result.map(|metadata| {
+                                            assert_eq!(metadata.participants.len(), 1);
+                                            assert!(metadata.is_locked);
+                                            // Reported count is not inferred from the collected participants.
+                                            assert_eq!(metadata.participant_count, Some(42));
+                                            GroupOverview::from(metadata.as_ref())
+                                        })
+                                    })
+                                    .collect::<Vec<_>>()
+                            })
+                    } else {
+                        client.groups().fetch_overviews(&jids).await
+                    }
+                })
+            };
+            let sent = crate::test_utils::decode_sent_iq(&transport, 0).await;
+            let sent = sent.get();
+            assert_eq!(sent.attrs().optional_string("type").as_deref(), Some("get"));
+            assert_eq!(
+                sent.attrs().optional_string("xmlns").as_deref(),
+                Some("w:g2")
+            );
+            assert_eq!(sent.attrs().optional_string("to").as_deref(), Some("g.us"));
+            let request = sent.get_optional_child("query").unwrap();
+            let requested: Vec<_> = request
+                .get_children_by_tag("group")
+                .map(|group| {
+                    assert!(group.children().is_none_or(|children| children.is_empty()));
+                    group.attrs().optional_string("jid").unwrap().to_string()
+                })
+                .collect();
+            assert_eq!(
+                requested,
+                jids.iter().map(ToString::to_string).collect::<Vec<_>>()
+            );
+            let id = sent.attrs().optional_string("id").unwrap().to_string();
+            let response = NodeBuilder::new("iq")
+                .attr("type", "result")
+                .attr("id", &id)
+                .children([NodeBuilder::new("groups")
+                    .children([
+                        NodeBuilder::new("group")
+                            .attr("id", &jids[0])
+                            .attr("size", "42")
+                            .children([
+                                NodeBuilder::new("participant")
+                                    .attr("jid", "15555550101@s.whatsapp.net")
+                                    .build(),
+                                NodeBuilder::new("locked").build(),
+                            ])
+                            .build(),
+                        NodeBuilder::new("group")
+                            .attr("id", &jids[1])
+                            .attr("truncated", "true")
+                            .attr("size", "900")
+                            .build(),
+                        NodeBuilder::new("group")
+                            .attr("id", &jids[2])
+                            .attr("error", "403")
+                            .build(),
+                        NodeBuilder::new("group")
+                            .attr("id", &jids[3])
+                            .attr("error", "404")
+                            .build(),
+                    ])
+                    .build()])
+                .build();
+            crate::test_utils::answer_iq(&client, &id, &response).await;
+            let results = query.await.unwrap().unwrap();
+            assert_eq!(results.len(), 4);
+            assert!(matches!(&results[0], GroupLookupResult::Found(overview)
+                if overview.id == jids[0] && overview.subject.is_none() && overview.participant_count == Some(42)));
+            assert_eq!(
+                results[1],
+                GroupLookupResult::Truncated {
+                    id: jids[1].clone(),
+                    participant_count: 900
+                }
+            );
+            assert_eq!(results[2], GroupLookupResult::Forbidden(jids[2].clone()));
+            assert_eq!(results[3], GroupLookupResult::NotFound(jids[3].clone()));
+            if let Some(previous) = &previous {
+                assert_eq!(&results, previous);
+            }
+            previous = Some(results);
+            assert_eq!(
+                transport.sent_count(),
+                1,
+                "neither lookup may enrich or query again"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn group_batch_operational_errors_keep_sources_and_rejection_stanzas() {
+        use std::error::Error as _;
+        use wacore_binary::builder::NodeBuilder;
+
+        for metadata in [true, false] {
+            for server_error in [true, false] {
+                let (client, transport) = crate::test_utils::create_iq_test_client().await;
+                let group = description_test_group();
+                let query = {
+                    let client = client.clone();
+                    let group = group.clone();
+                    tokio::spawn(async move {
+                        if metadata {
+                            client
+                                .groups()
+                                .fetch_metadata_batch(&[group])
+                                .await
+                                .map(|_| ())
+                        } else {
+                            client.groups().fetch_overviews(&[group]).await.map(|_| ())
+                        }
+                    })
+                };
+                let id = pending_group_query(&transport, 0).await;
+                let payload = if server_error {
+                    NodeBuilder::new("error")
+                        .attr("code", "429")
+                        .attr("text", "rate-overlimit")
+                        .attr("type", "wait")
+                        .attr("backoff", "60")
+                        .build()
+                } else {
+                    // A partial count is required, not silently synthesized as zero.
+                    NodeBuilder::new("groups")
+                        .children([NodeBuilder::new("group")
+                            .attr("id", &group)
+                            .attr("truncated", "true")
+                            .build()])
+                        .build()
+                };
+                let response = NodeBuilder::new("iq")
+                    .attr("type", if server_error { "error" } else { "result" })
+                    .attr("id", &id)
+                    .children([payload])
+                    .build();
+                crate::test_utils::answer_iq(&client, &id, &response).await;
+                let error = query.await.unwrap().unwrap_err();
+                assert!(error.source().unwrap().downcast_ref::<IqError>().is_some());
+                if server_error {
+                    let GroupError::Iq(IqError::ServerError {
+                        code,
+                        error_type,
+                        backoff,
+                        response,
+                        ..
+                    }) = error
+                    else {
+                        panic!("expected preserved server error");
+                    };
+                    assert_eq!(code, 429);
+                    assert_eq!(error_type.as_deref(), Some("wait"));
+                    assert_eq!(backoff, Some(60));
+                    let rejection = response.get();
+                    assert_eq!(
+                        rejection.attrs().optional_string("id").as_deref(),
+                        Some(id.as_str())
+                    );
+                    assert_eq!(
+                        rejection.attrs().optional_string("type").as_deref(),
+                        Some("error")
+                    );
+                    let error_node = rejection.get_optional_child("error").unwrap();
+                    assert_eq!(
+                        error_node.attrs().optional_string("text").as_deref(),
+                        Some("rate-overlimit")
+                    );
+                } else {
+                    let GroupError::Iq(IqError::ParseError(source)) = error else {
+                        panic!("expected parse error, not a group lookup state");
+                    };
+                    assert!(
+                        source
+                            .to_string()
+                            .contains("missing required attribute size")
+                    );
+                }
+                assert_eq!(transport.sent_count(), 1);
+            }
+        }
+    }
+
+    #[test]
+    fn group_overview_derives_hierarchy_from_community_flags() {
+        use wacore::iq::groups::GroupMetadataResponse;
+        use wacore::protocol::ProtocolNode;
+        use wacore_binary::builder::NodeBuilder;
+
+        // Standalone group: no community markers.
+        let node = NodeBuilder::new("group")
+            .attr("id", "120363000000000010@g.us")
+            .attr("subject", "Standalone")
+            .attr("size", "7")
+            .build();
+        let response = GroupMetadataResponse::try_from_node(&node).unwrap();
+        let overview = GroupOverview::from_response_for_tests(&response);
+        assert_eq!(overview.subject, Some("Standalone".to_string()));
+        assert_eq!(overview.hierarchy, GroupHierarchy::Standalone);
+        assert_eq!(overview.participant_count, Some(7));
+        assert!(!overview.is_parent_group());
+        assert_eq!(overview.parent_group_jid(), None);
+        assert!(!overview.is_default_sub_group());
+        assert!(!overview.is_general_chat());
+
+        // Community parent: `<parent>`.
+        let node = NodeBuilder::new("group")
+            .attr("id", "120363000000000011@g.us")
+            .attr("subject", "Community")
+            .children([NodeBuilder::new("parent").build()])
+            .build();
+        let response = GroupMetadataResponse::try_from_node(&node).unwrap();
+        let overview = GroupOverview::from_response_for_tests(&response);
+        assert_eq!(overview.hierarchy, GroupHierarchy::Community);
+        assert!(overview.is_parent_group());
+        assert_eq!(overview.participant_count, None);
+
+        // Announcement subgroup: linked parent + default marker.
+        let parent: Jid = "120363000000000011@g.us".parse().unwrap();
+        let node = NodeBuilder::new("group")
+            .attr("id", "120363000000000012@g.us")
+            .attr("subject", "Announcements")
+            .attr("size", "150")
+            .children([
+                NodeBuilder::new("linked_parent")
+                    .attr("jid", parent.to_string())
+                    .build(),
+                NodeBuilder::new("default_sub_group").build(),
+            ])
+            .build();
+        let response = GroupMetadataResponse::try_from_node(&node).unwrap();
+        let overview = GroupOverview::from_response_for_tests(&response);
+        assert_eq!(
+            overview.hierarchy,
+            GroupHierarchy::Subgroup {
+                parent: parent.clone(),
+                kind: SubgroupKind::Announcement,
+            }
+        );
+        assert_eq!(overview.parent_group_jid(), Some(&parent));
+        assert!(overview.is_default_sub_group());
+        assert!(!overview.is_general_chat());
+        assert_eq!(overview.participant_count, Some(150));
+
+        // General chat: linked parent + general marker.
+        let node = NodeBuilder::new("group")
+            .attr("id", "120363000000000013@g.us")
+            .attr("subject", "General")
+            .children([
+                NodeBuilder::new("linked_parent")
+                    .attr("jid", parent.to_string())
+                    .build(),
+                NodeBuilder::new("general_chat").build(),
+            ])
+            .build();
+        let response = GroupMetadataResponse::try_from_node(&node).unwrap();
+        let overview = GroupOverview::from_response_for_tests(&response);
+        assert_eq!(
+            overview.hierarchy,
+            GroupHierarchy::Subgroup {
+                parent: parent.clone(),
+                kind: SubgroupKind::General,
+            }
+        );
+        assert!(overview.is_general_chat());
+
+        // Regular subgroup: linked parent, no role marker.
+        let node = NodeBuilder::new("group")
+            .attr("id", "120363000000000014@g.us")
+            .attr("subject", "Off-topic")
+            .children([NodeBuilder::new("linked_parent")
+                .attr("jid", parent.to_string())
+                .build()])
+            .build();
+        let response = GroupMetadataResponse::try_from_node(&node).unwrap();
+        let overview = GroupOverview::from_response_for_tests(&response);
+        assert_eq!(
+            overview.hierarchy,
+            GroupHierarchy::Subgroup {
+                parent,
+                kind: SubgroupKind::Regular,
+            }
+        );
+    }
+
+    #[test]
+    fn group_overview_preserves_absent_subject_as_none() {
+        use wacore::iq::groups::GroupOverviewData;
+        use wacore::protocol::ProtocolNode;
+        use wacore_binary::builder::NodeBuilder;
+
+        // An omitted subject remains distinguishable from an empty subject.
+        let node = NodeBuilder::new("group")
+            .attr("id", "120363000000000015@g.us")
+            .build();
+        let data = GroupOverviewData::try_from_node(&node).unwrap();
+        let overview = GroupOverview::from_overview_data(&data);
+        assert_eq!(overview.subject, None);
+    }
+
+    #[test]
+    #[allow(unused_qualifications)]
+    fn renamed_overview_surface_is_reachable_from_the_crate_root() {
+        // Rename coverage: the new public names resolve where downstream
+        // callers import them from.
+        fn assert_public<T>() {}
+        assert_public::<crate::GroupOverview>();
+        assert_public::<crate::GroupHierarchy>();
+        assert_public::<crate::SubgroupKind>();
+        assert_public::<crate::GroupOverviewResult>();
+    }
+
+    #[tokio::test]
+    async fn fetch_metadata_returns_protocol_data_without_enrichment_by_default() {
+        use crate::lid_pn_cache::{LearningSource, LidPnEntry};
+        use wacore_binary::builder::NodeBuilder;
+
+        let (client, transport) = crate::test_utils::create_iq_test_client().await;
+        let group = description_test_group();
+        let lid: Jid = Jid::lid("100000000000109");
+        // A known mapping the server does not echo: enrichment would fill it.
+        client
+            .lid_pn_cache
+            .add(&LidPnEntry::new(
+                "100000000000109".to_string(),
+                "15555550109".to_string(),
+                LearningSource::Usync,
+            ))
+            .await;
+
+        let query = {
+            let client = client.clone();
+            let group = group.clone();
+            tokio::spawn(async move { client.groups().fetch_metadata(&group).await })
+        };
+        let id = pending_group_query(&transport, 0).await;
+        let response = NodeBuilder::new("iq")
+            .attr("type", "result")
+            .attr("id", &id)
+            .attr("from", &group)
+            .children([NodeBuilder::new("group")
+                .attr("id", group.to_string())
+                .attr("subject", "Enrichment probe")
+                .attr("addressing_mode", "lid")
+                .children([NodeBuilder::new("participant").attr("jid", &lid).build()])
+                .build()])
+            .build();
+        crate::test_utils::answer_iq(&client, &id, &response).await;
+        let mut meta = query.await.unwrap().unwrap();
+        assert_eq!(
+            meta.participants[0].phone_number, None,
+            "fetch_metadata must not backfill LID/PN mappings by default"
+        );
+
+        // The opt-in path fills the same mapping on demand.
+        client
+            .groups()
+            .resolve_participant_addresses(&mut meta)
+            .await;
+        assert_eq!(
+            meta.participants[0].phone_number,
+            Some(Jid::pn("15555550109")),
+            "resolve_participant_addresses must backfill from the warm cache"
+        );
+    }
+
+    #[tokio::test]
+    async fn fetch_overviews_covers_found_truncated_forbidden_and_not_found() {
+        use wacore_binary::builder::NodeBuilder;
+
+        let (client, transport) = crate::test_utils::create_iq_test_client().await;
+        let found: Jid = "120363000000000021@g.us".parse().unwrap();
+        let truncated: Jid = "120363000000000022@g.us".parse().unwrap();
+        let forbidden: Jid = "120363000000000023@g.us".parse().unwrap();
+        let missing: Jid = "120363000000000024@g.us".parse().unwrap();
+        let jids = vec![
+            found.clone(),
+            truncated.clone(),
+            forbidden.clone(),
+            missing.clone(),
+        ];
+
+        let query = {
+            let client = client.clone();
+            let jids = jids.clone();
+            tokio::spawn(async move { client.groups().fetch_overviews(&jids).await })
+        };
+        let id = pending_group_query(&transport, 0).await;
+        let response = NodeBuilder::new("iq")
+            .attr("type", "result")
+            .attr("id", &id)
+            .children([NodeBuilder::new("groups")
+                .children([
+                    NodeBuilder::new("group")
+                        .attr("id", found.to_string())
+                        .attr("subject", "Found")
+                        .attr("size", "42")
+                        .build(),
+                    NodeBuilder::new("group")
+                        .attr("id", truncated.to_string())
+                        .attr("truncated", "true")
+                        .attr("size", "900")
+                        .build(),
+                    NodeBuilder::new("group")
+                        .attr("id", forbidden.to_string())
+                        .attr("error", "403")
+                        .build(),
+                    NodeBuilder::new("group")
+                        .attr("id", missing.to_string())
+                        .attr("error", "404")
+                        .build(),
+                ])
+                .build()])
+            .build();
+        crate::test_utils::answer_iq(&client, &id, &response).await;
+        let results = query.await.unwrap().unwrap();
+        assert_eq!(results.len(), 4);
+        match &results[0] {
+            GroupOverviewResult::Found(overview) => {
+                assert_eq!(overview.id, found);
+                assert_eq!(overview.subject, Some("Found".to_string()));
+                assert_eq!(overview.participant_count, Some(42));
+                assert_eq!(overview.hierarchy, GroupHierarchy::Standalone);
+            }
+            other => panic!("expected Found, got {other:?}"),
+        }
+        match &results[1] {
+            GroupOverviewResult::Truncated {
+                id,
+                participant_count,
+            } => {
+                assert_eq!(id, &truncated);
+                assert_eq!(*participant_count, 900);
+            }
+            other => panic!("expected Truncated, got {other:?}"),
+        }
+        match &results[2] {
+            GroupOverviewResult::Forbidden(id) => assert_eq!(id, &forbidden),
+            other => panic!("expected Forbidden, got {other:?}"),
+        }
+        match &results[3] {
+            GroupOverviewResult::NotFound(id) => assert_eq!(id, &missing),
+            other => panic!("expected NotFound, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn list_participating_sends_the_overview_projection() {
+        use wacore_binary::builder::NodeBuilder;
+
+        let (client, transport) = crate::test_utils::create_iq_test_client().await;
+
+        let query = {
+            let client = client.clone();
+            tokio::spawn(async move { client.groups().list_participating().await })
+        };
+        let sent = crate::test_utils::decode_sent_iq(&transport, 0).await;
+        let sent_ref = sent.get();
+        let participating = sent_ref
+            .get_optional_child("participating")
+            .expect("participating request must carry <participating>");
+        assert!(
+            participating.get_optional_child("participants").is_none(),
+            "overview projection must not request <participants>"
+        );
+        assert!(
+            participating.get_optional_child("description").is_none(),
+            "overview projection must not request <description>"
+        );
+        // Answer an empty list so the spawned query can finish.
+        let id = sent_ref
+            .attrs()
+            .optional_string("id")
+            .expect("an IQ carries an id")
+            .to_string();
+        let response = NodeBuilder::new("iq")
+            .attr("type", "result")
+            .attr("id", &id)
+            .children([NodeBuilder::new("groups").build()])
+            .build();
+        crate::test_utils::answer_iq(&client, &id, &response).await;
+        let overviews = query.await.unwrap().unwrap();
+        assert!(overviews.is_empty());
+        assert_eq!(transport.sent_count(), 1);
+    }
+
+    #[tokio::test]
+    async fn list_participating_returns_overviews_without_participants() {
+        use wacore_binary::builder::NodeBuilder;
+
+        let (client, transport) = crate::test_utils::create_iq_test_client().await;
+        let group: Jid = "120363000000000031@g.us".parse().unwrap();
+
+        let query = {
+            let client = client.clone();
+            tokio::spawn(async move { client.groups().list_participating().await })
+        };
+        let id = pending_group_query(&transport, 0).await;
+        // A `<participant>` without `jid` is rejected by the full metadata
+        // parser; the slim overview parser must skip it and still succeed.
+        // (The live overview request would not ask for participants at all;
+        // this proves the parse path no longer depends on them.)
+        let response = NodeBuilder::new("iq")
+            .attr("type", "result")
+            .attr("id", &id)
+            .children([NodeBuilder::new("groups")
+                .children([NodeBuilder::new("group")
+                    .attr("id", group.to_string())
+                    .attr("subject", "Participating")
+                    .attr("addressing_mode", "lid")
+                    .attr("size", "3")
+                    .children([
+                        NodeBuilder::new("participant").build(),
+                        NodeBuilder::new("ephemeral")
+                            .attr("expiration", "invalid")
+                            .build(),
+                        NodeBuilder::new("parent").build(),
+                    ])
+                    .build()])
+                .build()])
+            .build();
+        crate::test_utils::answer_iq(&client, &id, &response).await;
+        let overviews = query.await.unwrap().unwrap();
+        assert_eq!(overviews.len(), 1);
+        assert_eq!(overviews[0].id, group);
+        assert_eq!(overviews[0].subject, Some("Participating".to_string()));
+        assert_eq!(overviews[0].hierarchy, GroupHierarchy::Community);
+        assert_eq!(overviews[0].participant_count, Some(3));
+        assert_eq!(transport.sent_count(), 1);
+    }
+
+    #[tokio::test]
+    async fn fetch_overviews_skips_malformed_participants() {
+        use wacore_binary::builder::NodeBuilder;
+
+        let (client, transport) = crate::test_utils::create_iq_test_client().await;
+        let found: Jid = "120363000000000041@g.us".parse().unwrap();
+        let jids = vec![found.clone()];
+
+        let query = {
+            let client = client.clone();
+            let jids = jids.clone();
+            tokio::spawn(async move { client.groups().fetch_overviews(&jids).await })
+        };
+        let id = pending_group_query(&transport, 0).await;
+        // Same malformed-participant probe through the batch path: the full
+        // parser would reject this node, the overview parser skips it.
+        let response = NodeBuilder::new("iq")
+            .attr("type", "result")
+            .attr("id", &id)
+            .children([NodeBuilder::new("groups")
+                .children([NodeBuilder::new("group")
+                    .attr("id", found.to_string())
+                    .attr("subject", "Found")
+                    .attr("size", "5")
+                    .children([
+                        NodeBuilder::new("participant").build(),
+                        NodeBuilder::new("ephemeral")
+                            .attr("expiration", "invalid")
+                            .build(),
+                    ])
+                    .build()])
+                .build()])
+            .build();
+        crate::test_utils::answer_iq(&client, &id, &response).await;
+        let results = query.await.unwrap().unwrap();
+        assert_eq!(results.len(), 1);
+        match &results[0] {
+            GroupOverviewResult::Found(overview) => {
+                assert_eq!(overview.id, found);
+                assert_eq!(overview.subject, Some("Found".to_string()));
+                assert_eq!(overview.participant_count, Some(5));
+            }
+            other => panic!("expected Found, got {other:?}"),
+        }
+    }
+
     /// A caller that joined a successful flight is answered by it.
     ///
     /// Holds down the observable half of publishing under the registry lock —
@@ -3555,14 +5890,14 @@ mod tests {
         let leader = {
             let client = client.clone();
             let group = group.clone();
-            tokio::spawn(async move { client.groups().get_metadata(&group).await })
+            tokio::spawn(async move { client.groups().fetch_metadata(&group).await })
         };
         let request_id = pending_group_query(&transport, 0).await;
 
         let joiner = {
             let client = client.clone();
             let group = group.clone();
-            tokio::spawn(async move { client.groups().get_metadata(&group).await })
+            tokio::spawn(async move { client.groups().fetch_metadata(&group).await })
         };
         wait_for_joiners(&client, &group, 1).await;
 

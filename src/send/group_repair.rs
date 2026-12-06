@@ -26,7 +26,7 @@ impl GroupIdentitySnapshot {
         }
     }
 
-    fn has_history(&self, client: &Client) -> bool {
+    pub(super) fn has_history(&self, client: &Client) -> bool {
         client
             .signal_cache
             .identity_continuity
@@ -37,7 +37,7 @@ impl GroupIdentitySnapshot {
                 .unchanged_for(self.aliases, [])
     }
 
-    async fn unchanged_for(&self, client: &Client, user: &str) -> bool {
+    pub(super) async fn unchanged_for(&self, client: &Client, user: &str) -> bool {
         let cache = &client.lid_pn_cache;
         let pn = cache.get_phone_number(user).await;
         let lid = cache.get_current_lid(user).await;
@@ -71,6 +71,17 @@ pub(crate) struct GroupSendSnapshot {
     pub(crate) devices: Arc<wacore::send::ResolvedGroupDevices>,
     pub(crate) message_secret: Option<[u8; 32]>,
     pub(crate) addressing_mode: AddressingMode,
+}
+
+pub(super) struct RepairPublication(pub Arc<futures::future::AbortHandle>);
+
+impl wacore::socket::noise_socket::SendObserver for RepairPublication {
+    fn should_discard(&self) -> bool {
+        self.0.is_aborted()
+    }
+
+    fn sending(&self) {}
+    fn sent(&self) {}
 }
 
 #[derive(Default)]
@@ -272,13 +283,30 @@ impl Client {
         let task_refresh = Arc::clone(&refresh);
         // A message expiring or being revoked must not cancel another message's refresh.
         self.runtime.spawn_detached(Box::pin(async move {
+            #[derive(thiserror::Error)]
+            enum GroupRefreshError {
+                #[error("group refresh connection retired")]
+                ConnectionRetired,
+                #[error("{0}")]
+                Group(#[from] crate::features::GroupError),
+                #[error("{0}")]
+                Client(#[from] crate::client::ClientError),
+                #[error("{0}")]
+                DeviceSync(#[from] crate::usync::DeviceSyncError),
+            }
+            impl std::fmt::Debug for GroupRefreshError {
+                #[inline(never)]
+                fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                    std::fmt::Display::fmt(self, f)
+                }
+            }
             let work = async {
                 if client.connection_generation.load(Ordering::Acquire) != generation {
-                    anyhow::bail!("group refresh connection retired");
+                    return Err(GroupRefreshError::ConnectionRetired);
                 }
                 let info = client
                     .groups()
-                    .query_info_with_freshness(&group, Freshness::Refresh)
+                    .routing_info_with_freshness(&group, Freshness::Refresh)
                     .await?;
                 let snapshot = client.persistence_manager.get_device_snapshot();
                 let own = match info.addressing_mode {
@@ -289,7 +317,7 @@ impl Client {
                 client
                     .resolve_group_devices_uncached(&info, own, Freshness::Refresh)
                     .await?;
-                anyhow::Ok(())
+                Ok(())
             };
             let cancelled = wacore::runtime::wait_for_shutdown(&shutdown);
             futures::pin_mut!(work, cancelled);
@@ -327,7 +355,8 @@ impl Client {
         message_id: &str,
         sent: GroupSendSnapshot,
         generation: u64,
-    ) -> anyhow::Result<()> {
+        reservation: Option<&Arc<futures::future::AbortHandle>>,
+    ) -> Result<(), crate::send::SendError> {
         let socket = self.get_noise_socket()?;
         if !self.refresh_group_for_repair(group, generation).await {
             return Ok(());
@@ -343,7 +372,7 @@ impl Client {
         let addressed = sent.devices;
         // Membership refresh must not add recipients to a message already
         // sent, but the resolve must keep the refreshed LID→PN maps: a bare
-        // GroupInfo has an empty map, so LID members would be queried by raw
+        // GroupRoutingInfo has an empty map, so LID members would be queried by raw
         // LID and PN-keyed answers could not convert back, emptying the delta.
         let users: std::collections::HashSet<_> =
             addressed.devices().iter().map(Jid::to_non_ad).collect();
@@ -357,7 +386,7 @@ impl Client {
         };
         // The refresh above just published, so this is a cache hit for the
         // membership the server returned, maps included.
-        let fresh_info = self.groups().query_info(group).await?;
+        let fresh_info = self.groups().routing_info(group).await?;
         let mut old_group = (*fresh_info).clone();
         let departed: Vec<wacore_binary::CompactString> = old_group
             .participants
@@ -377,7 +406,18 @@ impl Client {
         let Some(bytes) = self.recent_message_bytes(group, message_id).await else {
             return Ok(());
         };
-        let message = waproto::codec::message_decode(bytes.as_slice())?;
+        // WA Web leaves schedule metadata off group phash repairs. The
+        // recipient keeps the sealed envelope pending for the MEX reveal.
+        let (scheduled, payload) = crate::features::scheduled::ScheduledRetry::split(&bytes);
+        let message = waproto::codec::message_decode(payload)?;
+        let media = scheduled.map_or_else(
+            || wacore::send::media_type_from_message(&message),
+            |retry| retry.kind.media_type(),
+        );
+        let stanza_type = scheduled.map_or_else(
+            || wacore::send::stanza_type_from_message(&message),
+            |retry| retry.kind.stanza_type().as_wire(),
+        );
         let devices = wacore::send::ResolvedDmDevices::new(delta, own_pn, snapshot.lid.as_ref());
         let addresses = self.resolve_encryption_jids(devices.devices()).await;
         self.ensure_e2e_sessions_resolved(&addresses).await?;
@@ -389,76 +429,83 @@ impl Client {
         }
         let context = sent
             .message_secret
-            .map(|secret| waproto::whatsapp::MessageContextInfo {
-                message_secret: Some(secret.to_vec()),
-                reporting_token_version: Some(wacore::reporting_token::REPORTING_TOKEN_VERSION),
-                ..Default::default()
+            .filter(|_| scheduled.is_none())
+            .map(|secret| {
+                let mut proto_ = waproto::whatsapp::MessageContextInfo::default();
+                proto_.message_secret = Some(secret.to_vec());
+                proto_.reporting_token_version =
+                    Some(wacore::reporting_token::REPORTING_TOKEN_VERSION);
+                proto_
             });
         let plaintexts = if message.message_context_info.is_unset() {
             wacore::messages::MessageUtils::dm_plaintexts_from_encoded(
-                &bytes,
+                payload,
                 context.as_ref(),
                 group,
             )
         } else {
             wacore::messages::MessageUtils::encode_dm_plaintexts(&message, context.as_ref(), group)
         };
-        let mut adapter = self.signal_adapter();
-        let mut stores = adapter.as_signal_stores();
         let mut participants = Vec::with_capacity(devices.devices().len());
         let mut prekey = false;
         let mut attempted_devices = 0;
         let split = devices.recipient_devices().len();
         let edit = wacore::types::message::EditAttribute::infer_from_message(&message);
-        for (targets, plaintext, addresses) in [
-            (
-                devices.recipient_devices(),
-                plaintexts.recipient.as_slice(),
-                &addresses[..split],
-            ),
-            (
-                devices.own_other_devices(),
-                plaintexts.own_devices.as_slice(),
-                &addresses[split..],
-            ),
-        ] {
-            let mut eligible_targets = Vec::with_capacity(targets.len());
-            let mut eligible_addresses = Vec::with_capacity(targets.len());
-            for (target, address) in targets.iter().zip(addresses) {
-                if sent.identity.unchanged_for(self, &target.user).await
-                    && (target.user == address.user
-                        || sent.identity.unchanged_for(self, &address.user).await)
-                {
-                    eligible_targets.push(target.clone());
-                    eligible_addresses.push(address.clone());
+        {
+            let mut adapter = self.signal_adapter().with_session_fence(guards);
+            let mut stores = adapter.as_signal_stores();
+            for (targets, plaintext, addresses) in [
+                (
+                    devices.recipient_devices(),
+                    plaintexts.recipient.as_slice(),
+                    &addresses[..split],
+                ),
+                (
+                    devices.own_other_devices(),
+                    plaintexts.own_devices.as_slice(),
+                    &addresses[split..],
+                ),
+            ] {
+                let mut eligible_targets = Vec::with_capacity(targets.len());
+                let mut eligible_addresses = Vec::with_capacity(targets.len());
+                for (target, address) in targets.iter().zip(addresses) {
+                    if sent.identity.unchanged_for(self, &target.user).await
+                        && (target.user == address.user
+                            || sent.identity.unchanged_for(self, &address.user).await)
+                    {
+                        eligible_targets.push(target.clone());
+                        eligible_addresses.push(address.clone());
+                    }
                 }
+                if eligible_targets.is_empty() {
+                    continue;
+                }
+                attempted_devices += eligible_targets.len();
+                let summary = wacore::send::encrypt_for_devices_into(
+                    &*self.runtime,
+                    &mut stores,
+                    self.as_ref(),
+                    &eligible_targets,
+                    plaintext,
+                    wacore::send::should_hide_decrypt_fail_for_send(edit.as_ref(), &message),
+                    media,
+                    &mut participants,
+                    Some(&eligible_addresses),
+                )
+                .await?;
+                prekey |= summary.includes_prekey_message;
             }
-            if eligible_targets.is_empty() {
-                continue;
-            }
-            attempted_devices += eligible_targets.len();
-            let summary = wacore::send::encrypt_for_devices_into(
-                &*self.runtime,
-                &mut stores,
-                self.as_ref(),
-                &eligible_targets,
-                plaintext,
-                wacore::send::should_hide_decrypt_fail_for_send(edit.as_ref(), &message),
-                wacore::send::media_type_from_message(&message),
-                &mut participants,
-                Some(&eligible_addresses),
-            )
-            .await?;
-            prekey |= summary.includes_prekey_message;
         }
-        drop(guards);
         if attempted_devices == 0 {
             return Ok(());
         }
         if participants.is_empty() {
-            anyhow::bail!("group repair could not encrypt for any missed device");
+            return Err(crate::send::SendInternalError::GroupRepairNoEncryptedDevices.into());
         }
-        self.persist_signal_state_pre_wire().await?;
+        let participants =
+            wacore::session_engine::publication::PreparedSignal::new(participants).begin_commit();
+        let confirmation = self.confirm_signal_state_pre_wire().await?;
+        let participants = participants.confirm(confirmation).into_payload();
         // Discard ciphertext for accounts changed during encryption or flush.
         // Later changes cannot re-encrypt these bytes under a replacement key.
         let mut permitted = Vec::with_capacity(participants.len());
@@ -481,13 +528,15 @@ impl Client {
         let mut marker = wacore_binary::builder::NodeBuilder::new("enc")
             .attr("v", "2")
             .attr("type", "skmsg");
-        if let Some(media) = wacore::send::media_type_from_message(&message) {
+        if let Some(media) = media {
             marker = marker.attr("mediatype", media);
         }
         children.push(marker.build());
-        if let Some(identity) =
-            wacore::send::needs_device_identity(prekey, snapshot.account.as_deref())?
-        {
+        if let Some(identity) = wacore::send::needs_device_identity_for_role(
+            prekey,
+            snapshot.account.as_deref(),
+            self.sending_identity_role(),
+        )? {
             children.push(
                 wacore_binary::builder::NodeBuilder::new("device-identity")
                     .bytes(identity)
@@ -497,7 +546,7 @@ impl Client {
         let mut node = wacore_binary::builder::NodeBuilder::new("message")
             .attr("id", message_id)
             .attr("to", group.clone())
-            .attr("type", wacore::send::stanza_type_from_message(&message))
+            .attr("type", stanza_type)
             .attr("addressing_mode", mode.as_str())
             .attr("device_fanout", "false");
         if let Some(edit) = edit {
@@ -508,9 +557,14 @@ impl Client {
         }
         // Pin publication to the socket that owned the ack, even if reconnect races this poll.
         let plaintext = self.marshal_node_for_send(node.children(children).build())?;
-        socket
-            .encrypt_and_send(bytes::Bytes::from(plaintext))
+        let observer = scheduled.and(reservation).map(|reservation| {
+            Box::new(RepairPublication(Arc::clone(reservation)))
+                as Box<dyn wacore::socket::noise_socket::SendObserver>
+        });
+        let receiver = socket
+            .enqueue_send_observed(bytes::Bytes::from(plaintext), observer)
             .await?;
+        wacore::socket::noise_socket::NoiseSocket::await_send(receiver).await?;
         Ok(())
     }
 }
@@ -539,7 +593,7 @@ mod tests {
             message_secret: None,
             addressing_mode: AddressingMode::Pn,
         };
-        let repair = client.repair_group_message(&group, "NOHISTORY", sent, generation);
+        let repair = client.repair_group_message(&group, "NOHISTORY", sent, generation, None);
         futures::pin_mut!(repair);
         assert!(poll_fn(|cx| Poll::Ready(repair.as_mut().poll(cx).is_pending())).await);
         *result = Some(true);
@@ -726,7 +780,7 @@ mod tests {
     async fn historical_repair_emits_only_for_a_continuous_account() {
         use crate::store::commands::DeviceCommand;
         use crate::test_utils::{create_iq_test_client, decode_sent_iq, seed_peer_session};
-        use wacore::client::context::GroupInfo;
+        use wacore::client::context::GroupRoutingInfo;
         use wacore::store::traits::{DeviceInfo, DeviceListRecord};
         use wacore::types::jid::JidExt;
 
@@ -775,7 +829,7 @@ mod tests {
                 .get_group_cache()
                 .insert(
                     group.clone(),
-                    Arc::new(GroupInfo::new(
+                    Arc::new(GroupRoutingInfo::new(
                         vec![primary.clone(), stable.clone()],
                         AddressingMode::Pn,
                     )),
@@ -785,7 +839,8 @@ mod tests {
                 .send_message_with_options(
                     group.clone(),
                     waproto::whatsapp::Message::text("original message"),
-                    super::super::SendOptions::default().with_message_id("CONTINUITY"),
+                    super::super::SendOptions::default()
+                        .with_message_id(crate::MessageId::new("CONTINUITY").unwrap()),
                 )
                 .await
                 .unwrap();
@@ -842,7 +897,7 @@ mod tests {
             } else {
                 None
             };
-            let repair = client.repair_group_message(&group, "CONTINUITY", sent, generation);
+            let repair = client.repair_group_message(&group, "CONTINUITY", sent, generation, None);
             futures::pin_mut!(repair);
             if during_repair {
                 assert!(futures::poll!(repair.as_mut()).is_pending());

@@ -18,7 +18,7 @@
 //!
 //! # Why a plugin and not a subsystem
 //!
-//! `agent_docs/subsystem_boundary.md` asks four questions of anything that wants
+//! `agent_docs/architecture.md` asks four questions of anything that wants
 //! to be attached to the core, and the first decides this one: a subsystem is
 //! entered on a dispatch key the core already routes on. WAM claims no stanza
 //! tag, no notification type and no IQ namespace on the way in. It wants to
@@ -71,13 +71,13 @@ mod parity;
 
 use std::sync::{Arc, OnceLock};
 
-use anyhow::{Context, Result};
 use log::warn;
+use thiserror::Error;
 use whatsapp_rust::wacore::stanza::wire_tags::StanzaTag;
 use whatsapp_rust::wacore::types::events::{Event, EventHandler, EventInterest, EventKind};
 use whatsapp_rust::{
     ClientPlugin, PluginCapability, PluginContext, PluginCoreEventSubscription, PluginFuture,
-    PluginIq, PluginManifest, PluginTasks,
+    PluginIq, PluginManifest, PluginResult, PluginTasks,
 };
 use whatsapp_rust_wam_catalog::events;
 
@@ -87,13 +87,34 @@ pub use store::{InMemoryWamStore, PendingBuffer, WamStore, WamStoreError};
 
 use runtime::{BUFFERING_INTERVAL, WamRuntime, WamWriter};
 
+type Result<T, E = WamPluginError> = std::result::Result<T, E>;
+
+/// Strongly typed errors for [`WamPlugin`].
+#[derive(Debug, Error)]
+#[non_exhaustive]
+pub enum WamPluginError {
+    #[error("core-events capability is missing")]
+    MissingCoreEvents,
+    #[error("tasks capability is missing")]
+    MissingTasks,
+    #[error("iq capability is missing")]
+    MissingIq,
+    #[error("client-info capability is missing")]
+    MissingClientInfo,
+    #[error("the wam plugin was installed more than once")]
+    AlreadyInstalled,
+    #[error(transparent)]
+    Resource(#[from] whatsapp_rust::PluginResourceError),
+}
+
 /// The plugin's manifest id.
 pub const WAM_PLUGIN_ID: &str = "wa.wam";
 
 /// How this plugin is configured.
 #[derive(Clone)]
 pub struct WamConfig {
-    /// What this client says about itself in a buffer's globals.
+    /// Additional globals for this client. The installed plugin reads app version,
+    /// platform and OS version from the client when starting each buffer.
     pub identity: WamIdentity,
     /// Where sequence numbers and undelivered buffers live.
     pub store: Arc<dyn WamStore>,
@@ -250,33 +271,41 @@ impl ClientPlugin for WamPlugin {
             .with_capability(PluginCapability::CoreEvents)
             .with_capability(PluginCapability::Tasks)
             .with_capability(PluginCapability::Iq)
+            .with_capability(PluginCapability::ClientInfo)
     }
 
-    fn install(&self, context: PluginContext) -> PluginFuture<'_, Result<Arc<Self::Api>>> {
+    fn install(&self, context: PluginContext) -> PluginFuture<'_, PluginResult<Arc<Self::Api>>> {
         Box::pin(async move {
             let core_events = context
                 .core_events()
                 .cloned()
-                .context("core-events capability is missing")?;
+                .ok_or(WamPluginError::MissingCoreEvents)?;
             let tasks = context
                 .tasks()
                 .cloned()
-                .context("tasks capability is missing")?;
-            let iq = context.iq().cloned().context("iq capability is missing")?;
+                .ok_or(WamPluginError::MissingTasks)?;
+            let iq = context.iq().cloned().ok_or(WamPluginError::MissingIq)?;
 
-            let runtime = Arc::new(WamRuntime::new(
-                self.config.identity.clone(),
-                self.config.store.clone(),
-                self.config.max_queued_events,
-            ));
+            let client_info = context
+                .client_info()
+                .cloned()
+                .ok_or(WamPluginError::MissingClientInfo)?;
+            let runtime = Arc::new(
+                WamRuntime::new(
+                    self.config.identity.clone(),
+                    self.config.store.clone(),
+                    self.config.max_queued_events,
+                )
+                .with_client_info(client_info),
+            );
             self.runtime
                 .set(runtime.clone())
-                .map_err(|_| anyhow::anyhow!("the wam plugin was installed more than once"))?;
+                .map_err(|_| WamPluginError::AlreadyInstalled)?;
 
             let uploader = Arc::new(IqUploader(iq));
             self.uploader
                 .set(uploader.clone())
-                .map_err(|_| anyhow::anyhow!("the wam plugin was installed more than once"))?;
+                .map_err(|_| WamPluginError::AlreadyInstalled)?;
 
             let subscription =
                 core_events.subscribe(WAM_INTEREST, Arc::new(WamEventHandler(runtime.clone())))?;
@@ -296,7 +325,7 @@ impl ClientPlugin for WamPlugin {
     /// may outlive the host's drain, so the two could be alive at once: both
     /// would read the retained set and both would pick the same next key, which
     /// is the overwrite `next_key` exists to prevent.
-    fn shutdown(&self) -> PluginFuture<'_, Result<()>> {
+    fn shutdown(&self) -> PluginFuture<'_, PluginResult> {
         Box::pin(async { Ok(()) })
     }
 }
@@ -311,7 +340,7 @@ fn spawn_flush_loop(
     tasks: PluginTasks,
     uploader: Arc<IqUploader>,
     runtime: Arc<WamRuntime>,
-) -> Result<()> {
+) -> Result<(), WamPluginError> {
     let worker = tasks.clone();
     // Cooperative, not the default abort mode. An aborted task's future is
     // dropped where it is suspended, which for this loop is inside `sleep`,
@@ -322,7 +351,7 @@ fn spawn_flush_loop(
     tasks.spawn_cooperative(async move {
         let mut writer = WamWriter::default();
         while worker.sleep(BUFFERING_INTERVAL).await.is_ok() {
-            let now = whatsapp_rust::wacore::time::now_utc().timestamp();
+            let now = whatsapp_rust::wacore::time::now_utc().as_secs();
             let mut roll = rand::random::<f64>;
             runtime
                 .tick(
@@ -348,7 +377,7 @@ fn spawn_flush_loop(
         runtime.observe(PendingEvent::WebWamForceFlush(
             events::WebWamForceFlush::default(),
         ));
-        let now = whatsapp_rust::wacore::time::now_utc().timestamp();
+        let now = whatsapp_rust::wacore::time::now_utc().as_secs();
         let mut roll = rand::random::<f64>;
         runtime
             .tick(

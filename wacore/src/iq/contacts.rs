@@ -14,6 +14,11 @@
 //!   <picture id="123456789" url="https://..." direct_path="/v/..."/>
 //! </iq>
 //!
+//! <!-- Response (rate limited: typed rejection, not a lookup state) -->
+//! <iq from="s.whatsapp.net" id="..." type="result">
+//!   <picture><error code="429" text="rate-overlimit" type="wait" backoff="73"/></picture>
+//! </iq>
+//!
 //! <!-- Response (not found) -->
 //! <iq from="s.whatsapp.net" id="..." type="result">
 //!   <picture>
@@ -21,15 +26,36 @@
 //!   </picture>
 //! </iq>
 //! ```
+//!
+//! The embedded 429 produces a [`crate::request::IqError::ServerError`] source
+//! retaining text, type and optional backoff. Runtime `Client::execute` attaches
+//! the original stanza, as it does for an IQ-envelope rejection. Core parsing
+//! alone does not own or attach a runtime response stanza.
 
 use crate::iq::spec::IqSpec;
 use crate::iq::tctoken::build_tc_token_node;
 use crate::request::InfoQuery;
-use anyhow::anyhow;
 use std::time::Duration;
 use wacore_binary::builder::NodeBuilder;
 use wacore_binary::{Jid, Server};
 use wacore_binary::{NodeContent, NodeRef};
+
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum ProfilePictureError {
+    #[error("{0}")]
+    Rejection(#[from] crate::request::IqError),
+    #[error("Profile picture error {code}: {text}")]
+    Remote { code: String, text: String },
+    #[error("Profile picture server error: status 500")]
+    ServerError,
+    #[error("Profile picture not allowed: status 405")]
+    NotAllowed,
+    #[error("Set picture response missing 'picture' child")]
+    MissingPicture,
+    #[error("Set picture response missing 'id' attribute")]
+    MissingId,
+}
 
 /// Profile picture information.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,20 +76,21 @@ pub enum ProfilePictureType {
     Full,
 }
 
-/// The outcome of a profile picture query.
+/// The successful outcome of a profile picture query.
+///
+/// Rejections such as 429 are errors, not empty states in this enum.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ProfilePictureLookup {
     /// A profile picture was found.
     Found(ProfilePicture),
-    /// The profile picture has not changed since the provided `existing_id`.
+    /// No new URL was returned on a conditional lookup (or explicit status 304).
+    /// This does not establish that the caller has image bytes in its cache.
     Unchanged,
     /// The entity has no profile picture set (e.g. 404 item-not-found, 204 no-content, or empty).
     NotFound,
     /// Not authorized to view the profile picture (e.g. 401 not-authorized, 403 forbidden, privacy settings).
     NotAuthorized,
-    /// Rate limit reached for profile picture queries (429 rate-overlimit).
-    RateOverlimit,
 }
 
 impl ProfilePictureLookup {
@@ -75,7 +102,8 @@ impl ProfilePictureLookup {
         }
     }
 
-    /// Converts into `Option<ProfilePicture>`, dropping non-found states.
+    /// Deliberately discards Unchanged, NotFound and NotAuthorized,
+    /// returning only a newly found picture.
     pub fn into_found(self) -> Option<ProfilePicture> {
         match self {
             Self::Found(pic) => Some(pic),
@@ -101,11 +129,6 @@ impl ProfilePictureLookup {
     /// Returns `true` if unauthorized to view the profile picture.
     pub fn is_not_authorized(&self) -> bool {
         matches!(self, Self::NotAuthorized)
-    }
-
-    /// Returns `true` if rate limited (429 rate-overlimit).
-    pub fn is_rate_overlimit(&self) -> bool {
-        matches!(self, Self::RateOverlimit)
     }
 }
 
@@ -234,6 +257,7 @@ impl ProfilePictureSpec {
 
 impl IqSpec for ProfilePictureSpec {
     type Response = ProfilePictureLookup;
+    type Error = ProfilePictureError;
 
     fn build_iq(&self) -> InfoQuery<'static> {
         if self.is_community {
@@ -298,7 +322,7 @@ impl IqSpec for ProfilePictureSpec {
         }
     }
 
-    fn parse_response(&self, response: &NodeRef<'_>) -> Result<Self::Response, anyhow::Error> {
+    fn parse_response(&self, response: &NodeRef<'_>) -> Result<Self::Response, Self::Error> {
         // Support both direct <picture> (w:profile:picture) and wrapped <pictures><picture> (w:g2 community)
         let picture_node = if let Some(pictures_node) = response.get_optional_child("pictures") {
             pictures_node.get_optional_child("picture")
@@ -308,8 +332,8 @@ impl IqSpec for ProfilePictureSpec {
 
         let picture_node = match picture_node {
             Some(p) => p,
-            // Empty <iq type="result"/> (no <picture> node = GetResponseSuccessNoData):
-            // On conditional lookup with existing_id, WhatsApp Web server sends no data on unchanged.
+            // No new picture data: preserve the existing conditional-lookup
+            // interpretation, without implying the consumer has cached bytes.
             None => {
                 return if self.existing_id.is_some() {
                     Ok(ProfilePictureLookup::Unchanged)
@@ -330,11 +354,27 @@ impl IqSpec for ProfilePictureSpec {
                 return Ok(ProfilePictureLookup::NotAuthorized);
             }
             if code_str == "429" {
-                return Ok(ProfilePictureLookup::RateOverlimit);
+                // Keep the typed rejection so the runtime can attach the original
+                // stanza, just as it does for an IQ-envelope rejection.
+                return Err(crate::request::IqError::ServerError {
+                    code: 429,
+                    text: error_node
+                        .get_attr("text")
+                        .map(|s| s.to_string())
+                        .unwrap_or_default(),
+                    error_type: error_node.get_attr("type").map(|s| s.to_string()),
+                    backoff: error_node
+                        .get_attr("backoff")
+                        .and_then(|s| s.as_str().parse().ok()),
+                }
+                .into());
             }
             let text = error_node.attrs().optional_string("text");
             let text_str = text.as_deref().unwrap_or("unknown error");
-            return Err(anyhow!("Profile picture error {}: {}", code_str, text_str));
+            return Err(ProfilePictureError::Remote {
+                code: code_str.to_owned(),
+                text: text_str.to_owned(),
+            });
         }
 
         // Check status attribute on <picture> (e.g. status="304" unchanged, status="204" not found)
@@ -342,15 +382,15 @@ impl IqSpec for ProfilePictureSpec {
             match status.as_ref() {
                 "304" => return Ok(ProfilePictureLookup::Unchanged),
                 "204" => return Ok(ProfilePictureLookup::NotFound),
-                "500" => return Err(anyhow!("Profile picture server error: status 500")),
-                "405" => return Err(anyhow!("Profile picture not allowed: status 405")),
+                "500" => return Err(ProfilePictureError::ServerError),
+                "405" => return Err(ProfilePictureError::NotAllowed),
                 _ => {}
             }
         }
 
         let id = match picture_node.attrs().optional_string("id") {
             Some(s) => s.to_string(),
-            // Empty <picture/> with no attributes = cache hit (picture unchanged)
+            // No new picture data; only a conditional lookup can be Unchanged.
             None => {
                 return if self.existing_id.is_some() {
                     Ok(ProfilePictureLookup::Unchanged)
@@ -362,7 +402,7 @@ impl IqSpec for ProfilePictureSpec {
 
         let url = match picture_node.attrs().optional_string("url") {
             Some(s) => s.to_string(),
-            // <picture id="..."/> with no url = cache hit variant (picture unchanged)
+            // An ID without a URL supplies no newly found picture.
             None => {
                 return if self.existing_id.is_some() {
                     Ok(ProfilePictureLookup::Unchanged)
@@ -491,6 +531,7 @@ impl SetProfilePictureSpec {
 
 impl IqSpec for SetProfilePictureSpec {
     type Response = SetProfilePictureResponse;
+    type Error = ProfilePictureError;
 
     fn build_iq(&self) -> InfoQuery<'static> {
         // WAWebSendProfilePictureJob: emits `<picture type="image">{bytes}</picture>`
@@ -513,17 +554,17 @@ impl IqSpec for SetProfilePictureSpec {
         iq
     }
 
-    fn parse_response(&self, response: &NodeRef<'_>) -> Result<Self::Response, anyhow::Error> {
+    fn parse_response(&self, response: &NodeRef<'_>) -> Result<Self::Response, Self::Error> {
         if self.image_data.is_some() {
             // Set operation: server must return <picture id="..."/>
             let picture_node = response
                 .get_optional_child("picture")
-                .ok_or_else(|| anyhow!("Set picture response missing 'picture' child"))?;
+                .ok_or(ProfilePictureError::MissingPicture)?;
             let id = picture_node
                 .attrs()
                 .optional_string("id")
                 .map(|s| s.to_string())
-                .ok_or_else(|| anyhow!("Set picture response missing 'id' attribute"))?;
+                .ok_or(ProfilePictureError::MissingId)?;
             Ok(SetProfilePictureResponse { id })
         } else {
             // Remove operation: server may return an empty result
@@ -752,10 +793,12 @@ mod tests {
                     .build()])
                 .build()])
             .build();
-        assert_eq!(
-            spec.parse_response(&resp_429.as_node_ref()).unwrap(),
-            ProfilePictureLookup::RateOverlimit
-        );
+        let error = spec.parse_response(&resp_429.as_node_ref()).unwrap_err();
+        assert!(matches!(
+            error,
+            ProfilePictureError::Rejection(crate::request::IqError::ServerError { code: 429, text, .. })
+                if text == "rate-overlimit"
+        ));
     }
 
     #[test]

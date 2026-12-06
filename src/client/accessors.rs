@@ -14,14 +14,56 @@ pub struct IdentityTags {
 }
 
 impl Client {
+    /// Whether a finished connection will be retried by [`Self::run`].
+    pub fn auto_reconnect_enabled(&self) -> bool {
+        self.session_state.load(Ordering::Acquire)
+    }
+
+    /// Change the reconnect preference without closing the current connection.
+    ///
+    /// Disabling wakes an outstanding reconnect backoff promptly. The first
+    /// attempt is still allowed, even when disabled before `run`. This does not
+    /// shut down or resume a paused session. Re-enabling cannot clear a terminal
+    /// shutdown or protocol verdict; construct a new Client for a new session.
+    pub fn set_auto_reconnect(&self, enabled: bool) {
+        if self.session_state.swap(enabled, Ordering::AcqRel) != enabled {
+            self.notify_session_state();
+        }
+    }
+
+    pub(crate) fn stop_auto_reconnect_permanently(&self) {
+        self.session_state.stop_permanently();
+        self.notify_session_state();
+    }
+
+    /// Reuse the injected HTTP service, for example with an independent
+    /// [`crate::download::MediaDownloader`]. Cloning this Arc retains the original
+    /// host allocation, not the Client; it cannot replace the client's service.
+    pub fn http_client(&self) -> &Arc<dyn crate::http::HttpClient> {
+        &self.http_client
+    }
+
+    /// Whether a custom handler was installed for this payload type at build time.
+    /// Handlers are immutable after construction; configure them through
+    /// [`ClientBuilder::with_enc_handler`] or [`ClientBuilder::with_enc_handler_arc`].
+    pub fn has_enc_handler(&self, payload_type: &str) -> bool {
+        self.custom_enc_handlers
+            .as_ref()
+            .is_some_and(|handlers| handlers.contains_key(payload_type))
+    }
+
+    pub(crate) fn initialized_group_cache(&self) -> Option<&Arc<GroupCache>> {
+        self.group_cache.get()
+    }
+
     pub(crate) fn get_group_cache(&self) -> &Arc<GroupCache> {
         self.group_cache.get_or_init(|| {
             debug!("Initializing Group Cache for the first time.");
-            Arc::new(
-                self.cache_config
-                    .group_cache
-                    .build_typed_ttl(self.cache_config.group_cache_store.clone(), "group"),
-            )
+            Arc::new(self.cache_config.group_cache.build_typed_ttl_on(
+                self.cache_config.group_cache_store.clone(),
+                "group",
+                &self.runtime,
+            ))
         })
     }
 
@@ -48,7 +90,7 @@ impl Client {
     pub fn acquire_raw_node_forwarding(self: &Arc<Self>) -> RawNodeLease {
         let incremented = self
             .raw_node_forwarding
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
                 count.checked_add(1)
             })
             .is_ok();
@@ -72,7 +114,7 @@ impl Client {
     pub fn acquire_decrypted_payload_forwarding(self: &Arc<Self>) -> DecryptedPayloadLease {
         let incremented = self
             .decrypted_payload_forwarding
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
                 count.checked_add(1)
             })
             .is_ok();
@@ -105,7 +147,7 @@ impl Client {
     pub fn acquire_enc_decrypt_failed_forwarding(self: &Arc<Self>) -> EncDecryptFailedLease {
         let incremented = self
             .enc_decrypt_failed_forwarding
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
                 count.checked_add(1)
             })
             .is_ok();
@@ -290,24 +332,6 @@ impl Client {
         self.resend_rate_limiter.set_rate(burst, refill_per_min);
     }
 
-    /// Register a [`RetryAdmission`] policy: an opt-in gate that can drop inbound
-    /// group/status retry receipts from other accounts before any repair work
-    /// runs. Unset (the default) admits every receipt, matching WhatsApp Web,
-    /// with zero overhead on the receive path.
-    ///
-    /// Set once, before connecting; a later call is ignored and returns `false`
-    /// (the already-registered policy stays in effect). Live tuning belongs
-    /// inside the policy itself (e.g. atomics), not in re-registration. See
-    /// `examples/retry_quarantine.rs`.
-    ///
-    /// [`RetryAdmission`]: crate::types::retry_admission::RetryAdmission
-    pub fn set_retry_admission(
-        &self,
-        policy: Arc<dyn crate::types::retry_admission::RetryAdmission>,
-    ) -> bool {
-        self.retry_admission.set(policy).is_ok()
-    }
-
     /// Cumulative wire I/O and activity counters for this client session.
     ///
     /// Always available, no feature gate: recording costs one relaxed atomic
@@ -315,8 +339,23 @@ impl Client {
     /// headers and AEAD tags included; handshake and TLS/WebSocket overhead
     /// excluded), so two clients in one process can be compared directly.
     pub fn stats(&self) -> StatsSnapshot {
-        let mut snapshot = self.stats.snapshot();
-        snapshot.reconnect_errors = self.auto_reconnect_errors.load(Ordering::Relaxed);
+        let mut snapshot = {
+            #[cfg(feature = "instance-clock")]
+            {
+                if let Some(clock) = self.runtime.instance_clock() {
+                    self.stats.snapshot_with_clock(|| {
+                        clock
+                            .reading()
+                            .expect("clock implementation returned an invalid calendar time")
+                    })
+                } else {
+                    self.stats.snapshot()
+                }
+            }
+            #[cfg(not(feature = "instance-clock"))]
+            self.stats.snapshot()
+        };
+        snapshot.reconnect_errors = self.reconnect_errors(Ordering::Relaxed);
         snapshot.resends_throttled = self.resend_rate_limiter.throttled_total();
         snapshot.messages_suppressed_duplicate =
             self.duplicate_dispatch_suppressed.load(Ordering::Relaxed);
@@ -343,16 +382,26 @@ impl Client {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .len();
+        let media_reuploads = self
+            .media_reuploads
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .len();
         let pending_lid_refreshes_count = self
             .pending_lid_refreshes
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .len();
+        let history_payload_ids = self
+            .history_payload_ids
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .len() as u64;
 
         // `get()`, not `get_group_cache()`: a report must not be what builds the
         // cache, so an un-warmed client still reports zero entries.
         let group_cache = match self.group_cache.get() {
-            // Arc<T>'s HeapSize already includes size_of::<GroupInfo>().
+            // Arc<T>'s HeapSize already includes size_of::<GroupRoutingInfo>().
             Some(cache) => {
                 cache
                     .memory_stats(|k, v| k.heap_bytes() + v.heap_bytes())
@@ -377,6 +426,11 @@ impl Client {
         let group_distribution_locks = self.group_distribution_locks.capacity_stats().await;
         // One awaited walk: a lane's queue length is a channel counter, so this
         // reads each lane once and allocates nothing.
+        let (inbound_chat_budgets, inbound_chat_charged_bytes, inbound_ack_charged_bytes) = self
+            .inbound_queues
+            .get()
+            .map(|q| q.memory_stats())
+            .unwrap_or_default();
         let (chat_lanes, chat_lane_backlog) = self
             .chat_lanes
             .fold_entries((0u64, 0u64), |(lanes, backlog), _, lane| {
@@ -406,6 +460,15 @@ impl Client {
                 ),
                 None => (0, 0),
             };
+        // `get()` for the same reason: a client that never received a
+        // recovery reply has nothing queued and builds nothing here.
+        let (
+            app_state_unrequested_recoveries_queued,
+            app_state_unrequested_recoveries_queued_bytes,
+        ) = self
+            .snapshot_recovery
+            .get()
+            .map_or((0, 0), |state| state.queued_unrequested());
         let offline_receipt_buffer = {
             let buffer = self
                 .offline_receipt_buffer
@@ -435,7 +498,60 @@ impl Client {
             history_sync_activity.tasks as u64,
             history_sync_activity.payload_bytes as u64,
         );
-        let subsystems = subsystem::memory(&self.subsystems);
+        let device = self.persistence_manager.get_device_snapshot();
+        let status_privacy =
+            device
+                .status_privacy
+                .as_ref()
+                .map_or_else(CollectionStats::default, |action| {
+                    let entries = action
+                        .user_jid
+                        .len()
+                        .saturating_add(action.custom_lists.len())
+                        .saturating_add(
+                            action
+                                .custom_lists
+                                .iter()
+                                .map(|list| list.user_jid.len())
+                                .sum(),
+                        );
+                    CollectionStats::new(
+                        u64::try_from(entries).unwrap_or(u64::MAX),
+                        // Charge the retained Arc allocation even for a mode-only action.
+                        u64::try_from(
+                            size_of::<waproto::whatsapp::sync_action_value::StatusPrivacyAction>()
+                                .saturating_add(2 * size_of::<usize>())
+                                .saturating_add(action.heap_bytes()),
+                        )
+                        .unwrap_or(u64::MAX),
+                    )
+                });
+        let mobile_session_binding =
+            device
+                .mobile_session
+                .as_ref()
+                .map_or_else(CollectionStats::default, |binding| {
+                    let bytes = 2 * size_of::<usize>()
+                        + size_of::<wacore::store::MobileSessionBinding>()
+                        + binding.registration_context.capacity()
+                        + binding
+                            .registration_checkpoint
+                            .as_ref()
+                            .map_or(0, Vec::capacity)
+                        + binding.primary_state.as_ref().map_or(0, Vec::capacity);
+                    CollectionStats::new(1, u64::try_from(bytes).unwrap_or(u64::MAX))
+                });
+        #[cfg(feature = "mobile-core")]
+        let mobile_session =
+            self.mobile_session
+                .as_ref()
+                .map_or_else(CollectionStats::default, |session| {
+                    let bytes = 2 * size_of::<usize>() + session.heap_bytes();
+                    CollectionStats::new(1, u64::try_from(bytes).unwrap_or(u64::MAX))
+                });
+        #[cfg(not(feature = "mobile-core"))]
+        let mobile_session = CollectionStats::default();
+        let subsystems = subsystem::memory(&self.subsystems, || self.runtime.monotonic_time());
         #[cfg(feature = "plugins")]
         let plugin_stats = self.plugin_stats();
         #[cfg(feature = "plugins")]
@@ -515,6 +631,10 @@ impl Client {
             ensure_inflight: self.ensure_inflight.len() as u64,
             group_metadata_inflight: self.group_metadata_inflight.len() as u64,
             chat_lanes,
+            inbound_chat_budgets,
+            inbound_chat_charged_bytes,
+            inbound_ack_charged_bytes,
+            pending_call_offers: self.pending_call_offers.len() as u64,
             chat_lane_backlog,
             group_distribution_locks: group_distribution_locks.entries,
             group_distribution_lock_evictions: group_distribution_locks.evictions,
@@ -522,21 +642,32 @@ impl Client {
             resend_rate_limiter_chats: self.resend_rate_limiter.entry_count_async().await,
             session_recreate_history: self.session_recreate_history.entry_count_async().await,
             skdm_warm_memo: self.skdm_warm_memo.entry_count_async().await,
-            transport_ack_queue: self.transport_ack_queue.get().map_or(0, |tx| tx.len()),
+            transport_ack_queue: self
+                .inbound_queues
+                .get()
+                .and_then(|q| q.ack_sender())
+                .map_or(0, |tx| tx.len()),
             delivery_receipt_queue: self.delivery_receipt_queue.get().map_or(0, |tx| tx.len()),
             response_waiters,
             node_waiters: self.node_waiter_count.load(Ordering::Relaxed),
             sent_node_waiters: self.sent_node_waiter_count.load(Ordering::Relaxed),
+            media_reuploads,
             pending_retries: pending_retries_count,
             pending_lid_refreshes: pending_lid_refreshes_count,
+            history_payload_ids,
             presence_subscriptions,
             app_state_key_requests,
             app_state_key_cache,
             app_state_recovery_requests,
+            app_state_unrequested_recoveries_queued,
+            app_state_unrequested_recoveries_queued_bytes,
             app_state_syncing,
+            status_privacy,
             signal_sessions,
             signal_identities,
             signal_sender_keys,
+            mobile_session,
+            mobile_session_binding,
             subsystems,
             #[cfg(feature = "plugins")]
             plugins,
@@ -560,7 +691,7 @@ impl Client {
                 plugin_event_router.queued_payload_bytes,
             ),
             chatstate_handlers,
-            custom_enc_handlers: self.custom_enc_handlers.get().map_or(0, |m| m.len()),
+            custom_enc_handlers: self.custom_enc_handlers.as_ref().map_or(0, |m| m.len()),
             stanza_interceptors: self.stanza_interceptors().len(),
             core_event_handlers: self.core.event_bus.memory_stats(),
         }
@@ -594,6 +725,31 @@ impl Client {
             http,
             alloc,
         }
+    }
+
+    /// Observe when the crate releases this session's storage ownership.
+    ///
+    /// Shutdown/run completion is not this boundary: detached owners and the
+    /// saver's final flush may still hold the backend. The returned handle owns
+    /// neither this client nor its store. Drop all client/manager handles before
+    /// awaiting it; shutdown itself deliberately does not wait for host owners.
+    /// See [`crate::StoreRelease`] for external-handle and runtime limitations.
+    ///
+    /// ```no_run
+    /// use whatsapp_rust::bot::BotHandle;
+    ///
+    /// async fn stop(handle: BotHandle) {
+    ///     // The temporary client Arc is not retained by the observer.
+    ///     let released = handle.client().store_release();
+    ///     let report = handle.shutdown().await;
+    ///     released.wait().await;
+    ///     // Inspect report for durability; release alone does not imply success
+    ///     // or that independently held database handles have closed.
+    ///     let _ = report;
+    /// }
+    /// ```
+    pub fn store_release(&self) -> crate::StoreRelease {
+        self.persistence_manager.store_release()
     }
 
     /// Get access to the PersistenceManager for this client.
@@ -635,6 +791,43 @@ impl Client {
         }
     }
 
+    #[cfg(feature = "tracing")]
+    pub(crate) fn log_engine_maintenance_error(
+        identity: Option<IdentityTags>,
+        e: &crate::store::error::StoreError,
+    ) {
+        // A detached task may run under a different subscriber than its caller.
+        // Keep the legacy logger when tracing is disabled at emission time.
+        let mut traced = false;
+        tracing::warn!(
+            target: "Client/Keepalive",
+            lid = {
+                traced = true;
+                identity.as_ref().and_then(|tags| tags.lid.as_deref())
+            },
+            pn = identity.as_ref().and_then(|tags| tags.pn.as_deref()),
+            "Storage maintenance error: {e}"
+        );
+        if !traced {
+            log::warn!(target: "Client/Keepalive", "Storage maintenance error: {e}");
+        }
+    }
+
+    /// An instrumented method's span may be filtered out while its caller's
+    /// span is enabled. Check the defining module too: a host can reuse the
+    /// documented operation name and target without owning our callsite.
+    #[cfg(feature = "tracing")]
+    pub(crate) fn record_identity_on_current_span(&self, operation: &str, target: &str) {
+        let span = tracing::Span::current();
+        if span.metadata().is_some_and(|metadata| {
+            metadata.name() == operation
+                && metadata.target() == target
+                && metadata.module_path() == Some(target)
+        }) {
+            self.record_identity_on_span(&span);
+        }
+    }
+
     /// Shared so every identity-tagged span leaves a field absent (not `""`) when unknown —
     /// duplicating this per call site would drift out of sync. Skips the snapshot read when
     /// the span is disabled.
@@ -657,27 +850,21 @@ impl Client {
         }
     }
 
-    pub(crate) fn require_pn(&self) -> Result<Jid> {
-        self.pn().ok_or(ClientError::NotLoggedIn.into())
+    pub(crate) fn require_pn(&self) -> Result<Jid, ClientError> {
+        self.pn().ok_or(ClientError::NotLoggedIn)
     }
 
     /// Resolve our own JID for a group, respecting its addressing mode.
     ///
     /// Returns LID for LID-addressing groups, PN otherwise.
     /// Matches WhatsApp Web's `getMeUserLidOrJidForChat`.
-    pub(crate) async fn get_own_jid_for_group(
-        &self,
-        group_jid: &Jid,
-    ) -> Result<Jid, anyhow::Error> {
+    pub(crate) async fn get_own_jid_for_group(&self, group_jid: &Jid) -> Result<Jid, ClientError> {
         let device_snapshot = self.persistence_manager.get_device_snapshot();
-        let own_pn = device_snapshot
-            .pn
-            .clone()
-            .ok_or_else(|| anyhow::Error::from(ClientError::NotLoggedIn))?;
+        let own_pn = device_snapshot.pn.clone().ok_or(ClientError::NotLoggedIn)?;
 
         let addressing_mode = self
             .groups()
-            .query_info(group_jid)
+            .routing_info(group_jid)
             .await
             .map(|info| info.addressing_mode)
             .unwrap_or(crate::types::message::AddressingMode::Pn);
@@ -727,7 +914,7 @@ impl Client {
 
     /// Register a waiter for an incoming node matching the given filter.
     ///
-    /// Returns a receiver that resolves when a matching node arrives.
+    /// Returns an owned future that resolves when a matching node arrives.
     /// The waiter starts buffering immediately, so register it **before**
     /// performing the action that triggers the expected node.
     ///
@@ -742,18 +929,8 @@ impl Client {
     /// client.groups().add_participants(&group_jid, &[jid_c]).await?;
     /// let node = waiter.await.expect("notification arrived");
     /// ```
-    pub fn wait_for_node(
-        &self,
-        filter: NodeFilter,
-    ) -> futures::channel::oneshot::Receiver<Arc<wacore_binary::OwnedNodeRef>> {
-        let (tx, rx) = futures::channel::oneshot::channel();
-        self.node_waiter_count.fetch_add(1, Ordering::Release);
-        let mut waiters = self
-            .node_waiters
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        waiters.push(NodeWaiter { filter, tx });
-        rx
+    pub fn wait_for_node(&self, filter: NodeFilter) -> NodeWaiter<wacore_binary::OwnedNodeRef> {
+        register_node_waiter(&self.node_waiters, &self.node_waiter_count, filter)
     }
 
     /// Register a waiter for an outgoing node before it is encrypted and sent.
@@ -761,18 +938,12 @@ impl Client {
     /// This is intended for tests and diagnostics that need to inspect the raw
     /// stanza built by the client, such as asserting whether `<tctoken>` or
     /// `<cstoken>` was attached.
-    pub fn wait_for_sent_node(
-        &self,
-        filter: NodeFilter,
-    ) -> futures::channel::oneshot::Receiver<Arc<Node>> {
-        let (tx, rx) = futures::channel::oneshot::channel();
-        self.sent_node_waiter_count.fetch_add(1, Ordering::Release);
-        let mut waiters = self
-            .sent_node_waiters
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        waiters.push(SentNodeWaiter { filter, tx });
-        rx
+    pub fn wait_for_sent_node(&self, filter: NodeFilter) -> NodeWaiter<Node> {
+        register_node_waiter(
+            &self.sent_node_waiters,
+            &self.sent_node_waiter_count,
+            filter,
+        )
     }
 
     /// Poison-recovering lock of the `response_waiters` map. Centralizes the
@@ -789,28 +960,21 @@ impl Client {
     /// Check pending node waiters against an incoming node.
     /// Only called when `node_waiter_count > 0`.
     pub(crate) fn resolve_node_waiters(&self, node: &Arc<wacore_binary::OwnedNodeRef>) {
-        resolve_waiters(&self.node_waiters, &self.node_waiter_count, node);
+        resolve_waiters(
+            &self.node_waiters,
+            &self.node_waiter_count,
+            node,
+            node.get(),
+        );
     }
 
     pub(crate) fn resolve_sent_node_waiters(&self, node: &Arc<Node>) {
-        let nr = node.as_node_ref();
-        let mut waiters = self
-            .sent_node_waiters
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let mut i = 0;
-        while i < waiters.len() {
-            if waiters[i].tx.is_canceled() {
-                waiters.swap_remove(i);
-                self.sent_node_waiter_count.fetch_sub(1, Ordering::Release);
-            } else if waiters[i].filter.matches(&nr) {
-                let w = waiters.swap_remove(i);
-                self.sent_node_waiter_count.fetch_sub(1, Ordering::Release);
-                let _ = w.tx.send(Arc::clone(node));
-            } else {
-                i += 1;
-            }
-        }
+        resolve_waiters(
+            &self.sent_node_waiters,
+            &self.sent_node_waiter_count,
+            node,
+            &node.as_node_ref(),
+        );
     }
 
     pub(crate) fn clear_sent_node_waiters(&self) {
@@ -818,70 +982,36 @@ impl Client {
             .sent_node_waiters
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let count = waiters.len();
-        if count > 0 {
-            waiters.clear();
-            self.sent_node_waiter_count
-                .fetch_sub(count, Ordering::Release);
-        }
+        let removed = std::mem::take(&mut *waiters);
+        self.sent_node_waiter_count
+            .fetch_sub(removed.len(), Ordering::Release);
+        drop(waiters);
+        drop(removed);
     }
 
-    fn should_downgrade_sync_error(&self, err: &anyhow::Error) -> bool {
+    fn should_downgrade_sync_error(&self, err: &(dyn std::error::Error + 'static)) -> bool {
         if self.is_shutting_down() {
             return true;
         }
 
-        matches!(
-            err.downcast_ref::<crate::request::IqError>(),
-            Some(
-                crate::request::IqError::NotConnected
-                    | crate::request::IqError::InternalChannelClosed
+        crate::error::ErrorChainExt::sources(err).any(|cause| {
+            matches!(
+                cause.downcast_ref::<crate::request::IqError>(),
+                Some(
+                    crate::request::IqError::NotConnected
+                        | crate::request::IqError::InternalChannelClosed
+                )
             )
-        )
+        })
     }
 
     /// Log a sync error, downgrading to debug level during shutdown/disconnect.
-    pub(crate) fn log_sync_error(&self, context: &str, err: &anyhow::Error) {
+    pub(crate) fn log_sync_error(&self, context: &str, err: &(dyn std::error::Error + 'static)) {
         if self.should_downgrade_sync_error(err) {
             debug!("Skipping {context} during shutdown: {err}");
         } else {
             warn!("Failed {context}: {err}");
         }
-    }
-
-    /// Create and configure the stanza router with all the handlers.
-    pub(crate) fn create_stanza_router() -> crate::handlers::router::StanzaRouter {
-        use crate::handlers::{
-            basic::{AckHandler, FailureHandler, StreamErrorHandler, SuccessHandler},
-            chatstate::ChatstateHandler,
-            ib::IbHandler,
-            iq::IqHandler,
-            message::MessageHandler,
-            notification::NotificationHandler,
-            receipt::ReceiptHandler,
-            router::StanzaRouter,
-        };
-
-        let mut router = StanzaRouter::new();
-
-        // Register all handlers
-        router.register(Arc::new(MessageHandler));
-        router.register(Arc::new(ReceiptHandler));
-        router.register(Arc::new(IqHandler));
-        router.register(Arc::new(SuccessHandler));
-        router.register(Arc::new(FailureHandler));
-        router.register(Arc::new(StreamErrorHandler));
-        router.register(Arc::new(IbHandler));
-        router.register(Arc::new(NotificationHandler));
-        router.register(Arc::new(AckHandler));
-        router.register(Arc::new(ChatstateHandler));
-
-        router.register(Arc::new(crate::handlers::call::CallHandler));
-
-        // Register unimplemented handlers
-        router.register(Arc::new(crate::handlers::presence::PresenceHandler));
-
-        router
     }
 }
 

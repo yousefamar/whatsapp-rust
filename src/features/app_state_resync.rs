@@ -61,10 +61,11 @@ pub enum AppStateResyncMode {
     /// *dispatched to the event bus* by then, and the collection's own state is
     /// persisted. It does not mean handlers have run. Delivery from there is the
     /// bus's, and under
-    /// [`EventDelivery::Concurrent`](crate::bot::EventDelivery::Concurrent) each
+    /// [`EventDelivery::ConcurrentUnbounded`](crate::bot::EventDelivery::ConcurrentUnbounded) each
     /// callback runs in a task of its own, while
-    /// [`EventDelivery::Ordered`](crate::bot::EventDelivery::Ordered) queues and
-    /// drops on a full mailbox. A report is evidence about the sync, not about a
+    /// [`EventDelivery::Ordered`](crate::bot::EventDelivery::Ordered) and the
+    /// bounded concurrent default buffer events in a mailbox and drop the newest
+    /// event when it is full. A report is evidence about the sync, not about a
     /// consumer's mirror.
     ///
     /// A collection can also come back `synced` having replayed nothing, because
@@ -306,7 +307,7 @@ mod tests {
         Arc<crate::transport::mock::CapturingMockTransport>,
     ) {
         let (client, transport) = crate::test_utils::create_iq_test_client().await;
-        client.is_logged_in.store(true, Ordering::Relaxed);
+        client.set_logged_in_for_test(true, Ordering::Relaxed);
         client.authenticated_generation.store(
             client.connection_generation.load(Ordering::SeqCst),
             Ordering::SeqCst,
@@ -350,7 +351,7 @@ mod tests {
             .optional_string("id")
             .expect("every IQ carries an id")
             .into_owned();
-        client.connection_generation.fetch_add(1, Ordering::SeqCst);
+        client.advance_generation_for_test(1, Ordering::SeqCst);
         crate::test_utils::answer_iq(&client, &id, &batch_result(&id, &[("regular", None)])).await;
 
         let _ = tokio::time::timeout(Duration::from_secs(5), resync).await;
@@ -589,7 +590,7 @@ mod tests {
         .await;
 
         // The socket this request was admitted on is replaced.
-        client.connection_generation.fetch_add(1, Ordering::SeqCst);
+        client.advance_generation_for_test(1, Ordering::SeqCst);
         drop(held);
 
         let error = tokio::time::timeout(Duration::from_secs(5), resync)
@@ -638,7 +639,7 @@ mod tests {
 
         // Not the generation: leaving it alone is what makes `send_iq` the first
         // thing to notice, rather than the scope check before it.
-        client.is_running.store(false, Ordering::Release);
+        client.set_driver_running_for_test(false, Ordering::Release);
         drop(held);
 
         let report = tokio::time::timeout(Duration::from_secs(5), resync)
@@ -688,7 +689,7 @@ mod tests {
         .await;
 
         // The socket this rebuild was admitted on is replaced while it waits.
-        client.connection_generation.fetch_add(1, Ordering::SeqCst);
+        client.advance_generation_for_test(1, Ordering::SeqCst);
         drop(held);
 
         let error = tokio::time::timeout(Duration::from_secs(5), resync)
@@ -1180,6 +1181,43 @@ mod tests {
             answered.load(Ordering::Relaxed),
             1,
             "releasing the send must let the resync run, exactly once"
+        );
+    }
+
+    #[tokio::test]
+    async fn snapshot_request_returning_nonzero_version_without_snapshot_is_retryable() {
+        let (client, transport) = create_reachable_client().await;
+        let (result, _) = resync_against(
+            &client,
+            &transport,
+            vec![WAPatchName::Regular],
+            AppStateResyncMode::Snapshot,
+            |_, id| {
+                NodeBuilder::new("iq")
+                    .attr("id", id)
+                    .attr("type", "result")
+                    .children([NodeBuilder::new("sync")
+                        .children([NodeBuilder::new("collection")
+                            .attr("name", "regular")
+                            .attr("version", "42")
+                            .attr("has_more_patches", "false")
+                            .build()])
+                        .build()])
+                    .build()
+            },
+        )
+        .await;
+        let report = result.expect("response parsed cleanly");
+        assert!(report.synced.is_empty());
+        assert_eq!(report.retryable, vec![WAPatchName::Regular]);
+        assert!(
+            client
+                .persistence_manager
+                .backend()
+                .get_version(WAPatchName::Regular.as_str())
+                .await
+                .unwrap()
+                .is_none()
         );
     }
 }

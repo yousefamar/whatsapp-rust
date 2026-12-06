@@ -1,16 +1,55 @@
 use crate::client::Client;
 use crate::request::IqError;
 use futures::FutureExt;
-use log::{debug, warn};
 use rand::RngExt;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 use wacore::iq::spec::IqSpec;
 use wacore::protocol::keepalive::{
-    KEEP_ALIVE_INTERVAL_MAX, KEEP_ALIVE_INTERVAL_MIN, KEEP_ALIVE_RESPONSE_DEADLINE, elapsed_since,
+    KEEP_ALIVE_INTERVAL_MAX, KEEP_ALIVE_INTERVAL_MIN, KEEP_ALIVE_RESPONSE_DEADLINE,
     elapsed_since_at, is_dead_socket_at,
 };
+
+// Keep direct loop events attributable without keeping a client-lifetime span.
+// Read one snapshot only for an enabled event; borrow its JIDs so formatting
+// remains the subscriber's choice. Field evaluation happens only after the
+// actual event callsite is enabled; a separate probe can receive a different
+// metadata filter decision. A log-only host keeps the existing output.
+macro_rules! client_log {
+    ($client:expr, $level:ident, target: $target:expr, $($args:tt)*) => {{
+        #[cfg(feature = "tracing")]
+        {
+            let snapshot = std::cell::OnceCell::new();
+            let mut traced = false;
+            tracing::$level!(
+                target: $target,
+                lid = {
+                    traced = true;
+                    snapshot.get_or_init(|| $client.persistence_manager.get_device_snapshot())
+                        .lid.as_ref().map(tracing::field::display)
+                },
+                pn = snapshot.get_or_init(|| $client.persistence_manager.get_device_snapshot())
+                    .pn.as_ref().map(|pn| tracing::field::display(pn.observe())),
+                $($args)*
+            );
+            if !traced {
+                log::$level!(target: $target, $($args)*);
+            }
+        }
+        #[cfg(not(feature = "tracing"))]
+        log::$level!(target: $target, $($args)*);
+    }};
+    ($client:expr, $level:ident, $($args:tt)*) => {
+        client_log!($client, $level, target: module_path!(), $($args)*)
+    };
+}
+pub(crate) use client_log;
+
+#[cfg(test)]
+mod silent_iq_tests;
+#[cfg(test)]
+mod tcp_e2e_tests;
 
 /// Keepalive ticks between two mid-session maintenance passes (~6 h).
 ///
@@ -39,15 +78,10 @@ const fn ticks_for(period_secs: u64) -> u32 {
     (period_secs / midpoint) as u32
 }
 
-#[derive(Debug, PartialEq)]
-enum KeepaliveResult {
-    /// Server responded to the ping.
-    Ok,
-    /// Ping failed but the connection may recover (e.g. timeout, server error).
-    TransientFailure,
-    /// Connection is dead — loop should exit immediately.
-    FatalFailure,
-}
+use wacore::protocol::health::{
+    ConnectionHealth, HealthAction, MaintenanceSchedule, ProbeOutcome as KeepaliveResult,
+    failures_are_terminal as keepalive_failures_are_terminal,
+};
 
 /// Classifies an IQ error into a keepalive result.
 ///
@@ -81,31 +115,6 @@ fn classify_keepalive_error(e: &IqError) -> KeepaliveResult {
     }
 }
 
-/// Consecutive unanswered pings after which the connection is torn down rather
-/// than pinged again.
-///
-/// Three, because a ping is only sent when the link has been *idle* for at
-/// least `KEEP_ALIVE_INTERVAL_MIN` (the recent-activity early return skips it
-/// otherwise), so three of them in a row is roughly a minute in which nothing
-/// arrived AND nothing we sent was answered. A busy connection cannot reach
-/// this count: every inbound frame resets it on the activity path, and most
-/// ticks on such a connection never ping at all.
-///
-/// The hole this closes is the half-open socket the dead-socket watchdog is
-/// blind to by design: `is_dead_socket_at` is cancelled by any receive, so a
-/// link that still delivers inbound frames while our writes go nowhere looks
-/// alive to it forever — and every send, ack and receipt is silently lost for
-/// the rest of the session. Reconnect-looping against a merely slow server is
-/// bounded by the two resets (`Ok` and recent activity) and by
-/// `should_reset_backoff`, which keeps escalating the Fibonacci delay until a
-/// connection stays up 30 s.
-fn keepalive_failures_are_terminal(error_count: u32) -> bool {
-    error_count >= KEEPALIVE_MAX_CONSECUTIVE_FAILURES
-}
-
-/// See [`keepalive_failures_are_terminal`].
-const KEEPALIVE_MAX_CONSECUTIVE_FAILURES: u32 = 3;
-
 /// Whether a keepalive ping error is just collateral of a teardown already
 /// being handled elsewhere (the connection is gone, so the ping had nowhere to
 /// go) rather than a genuine failure the keepalive surfaced first.
@@ -129,35 +138,55 @@ impl Client {
     /// WA Web: `sendPing` → `onClockSkewUpdate(Math.round((start + rtt/2) / 1000 - serverTime))`
     #[cfg_attr(
         feature = "tracing",
-        tracing::instrument(name = "wa.conn.keepalive.ping", level = "debug", skip_all)
+        tracing::instrument(name = "wa.conn.keepalive.ping", level = "debug", skip_all, fields(lid = tracing::field::Empty, pn = tracing::field::Empty))
     )]
     async fn send_keepalive(&self) -> KeepaliveResult {
-        if !self.is_connected() {
+        #[cfg(feature = "tracing")]
+        self.record_identity_on_current_span("wa.conn.keepalive.ping", module_path!());
+        if !self.is_socket_connected() {
             return KeepaliveResult::FatalFailure;
         }
 
-        // WA Web: skip ping if there are pending IQs
-        // (`activePing || ackHandlers.length || pendingIqs.size`)
+        // WA Web's maybeScheduleHealthCheck defers routine pings while responses
+        // are pending; sendPing itself permits an explicit probe. Our periodic
+        // watchdog deliberately probes before reconnecting: an ignored IQ alone
+        // must not tear down a connection that still answers keepalives.
         let has_pending = !self.response_waiters_guard().is_empty();
         if has_pending {
-            debug!(target: "Client/Keepalive", "Skipping ping: IQ responses pending");
-            return KeepaliveResult::Ok;
+            let now = self.runtime.monotonic_time();
+            let last_recv = self.stats.last_data_received();
+            let watchdog_expired =
+                is_dead_socket_at(self.stats.first_send_since_recv(), last_recv, now);
+            let silent_too_long = elapsed_since_at(last_recv, now)
+                .is_none_or(|elapsed| elapsed >= KEEP_ALIVE_INTERVAL_MAX);
+            if !watchdog_expired && !silent_too_long {
+                client_log!(self, debug, target: "Client/Keepalive", "Skipping routine ping: responses pending");
+                return KeepaliveResult::Skipped;
+            }
+            client_log!(self, debug, target: "Client/Keepalive", "Watchdog expired with responses pending; probing before reconnect");
         }
 
-        debug!(target: "Client/Keepalive", "Sending keepalive ping");
+        client_log!(self, debug, target: "Client/Keepalive", "Sending keepalive ping");
 
         // wall_rtt_ms feeds the WA Web onClockSkewUpdate formula, which
         // mixes start_ms with serverTime — both halves must be wall-clock.
         // rtt_monotonic is for the log only.
-        let start_ms = wacore::time::now_millis();
-        let rtt_start = wacore::time::Instant::now();
+        let start_ms = self.runtime.wall_time_millis();
+        let rtt_start = self.runtime.monotonic_time();
         let iq = wacore::iq::keepalive::KeepaliveSpec::with_timeout(KEEP_ALIVE_RESPONSE_DEADLINE)
             .build_iq();
         match self.send_iq(iq).await {
             Ok(response_node) => {
-                let rtt_monotonic = rtt_start.elapsed();
-                let wall_rtt_ms = wacore::time::now_millis().saturating_sub(start_ms).max(0);
-                debug!(target: "Client/Keepalive", "Received keepalive pong (RTT: {rtt_monotonic:.2?})");
+                let rtt_monotonic = self
+                    .runtime
+                    .monotonic_time()
+                    .saturating_duration_since(rtt_start);
+                let wall_rtt_ms = self
+                    .runtime
+                    .wall_time_millis()
+                    .saturating_sub(start_ms)
+                    .max(0);
+                client_log!(self, debug, target: "Client/Keepalive", "Received keepalive pong (RTT: {rtt_monotonic:.2?})");
                 self.unified_session.update_server_time_offset_with_rtt(
                     response_node.get(),
                     start_ms,
@@ -174,13 +203,25 @@ impl Client {
                 // failure the keepalive may see first, so it stays loud — as do all
                 // transient failures.
                 if is_benign_teardown(&e) {
-                    debug!(target: "Client/Keepalive", "Keepalive skipped, connection already closing: {e:?}");
+                    client_log!(self, debug, target: "Client/Keepalive", "Keepalive skipped, connection already closing: {e:?}");
                 } else {
-                    warn!(target: "Client/Keepalive", "Keepalive ping failed: {e:?}");
+                    client_log!(self, warn, target: "Client/Keepalive", "Keepalive ping failed: {e:?}");
                 }
                 result
             }
         }
+    }
+
+    /// Start the keepalive for the connection `generation` names.
+    ///
+    /// The shutdown signal is subscribed here, before the spawn, for the reason
+    /// [`keepalive_loop`](Self::keepalive_loop) takes it as an argument.
+    pub(crate) fn spawn_keepalive(self: &Arc<Self>, generation: u64) {
+        let shutdown_signal = self.connection_shutdown_signal();
+        let keepalive = self.clone();
+        self.runtime.spawn_detached(Box::pin(async move {
+            keepalive.keepalive_loop(shutdown_signal, generation).await
+        }));
     }
 
     // Deliberately NOT instrumented: a span here would live for the whole
@@ -201,10 +242,8 @@ impl Client {
         shutdown_signal: wacore::runtime::ShutdownSignal,
         generation: u64,
     ) {
-        let mut error_count = 0u32;
-        let mut cleanup_counter = 0u32;
-        let mut maintenance_counter = 0u32;
-        let mut engine_maintenance_counter = 0u32;
+        let mut health = ConnectionHealth::default();
+        let mut maintenance = MaintenanceSchedule::default();
         let sent_msg_ttl = self.cache_config.sent_message_ttl_secs;
         // Seeded once, not per tick: a fresh `StdRng` costs OS entropy and a
         // 320-byte state to draw one number, and this loop wakes every 15-30 s
@@ -213,7 +252,7 @@ impl Client {
         // clients do not synchronise their pings.
         let mut interval_rng = rand::make_rng::<rand::rngs::StdRng>();
 
-        loop {
+        'keepalive: loop {
             // Fresh listener each iteration (event_listener is edge-triggered);
             // the Weak underneath stays pinned to this connection's notifier.
             let shutdown = wacore::runtime::wait_for_shutdown(&shutdown_signal);
@@ -225,8 +264,8 @@ impl Client {
 
             futures::select! {
                 _ = self.runtime.sleep(interval).fuse() => {
-                    if !self.is_connected() {
-                        debug!(target: "Client/Keepalive", "Not connected, exiting keepalive loop.");
+                    if !self.is_socket_connected() {
+                        client_log!(self, debug, target: "Client/Keepalive", "Not connected, exiting keepalive loop.");
                         return;
                     }
                     // The connected flag alone cannot tell "still my connection"
@@ -238,34 +277,22 @@ impl Client {
                         Ordering::Acquire,
                     );
                     if current != generation {
-                        debug!(
+                        client_log!(self, debug,
                             target: "Client/Keepalive",
                             "Connection generation moved on ({generation} -> {current}), exiting keepalive loop.",
                         );
                         return;
                     }
 
-                    // Periodic DB retention (~every 12 ticks ≈ 5 min). Driven by
-                    // the interval tick itself, BEFORE the idle-ping early-return,
-                    // so busy connections (which skip the ping) still prune.
-                    cleanup_counter += 1;
-                    if cleanup_counter >= 12 {
-                        cleanup_counter = 0;
+                    let due = maintenance.tick(MAINTENANCE_TICKS, ENGINE_MAINTENANCE_TICKS);
+                    if due.retention {
                         self.spawn_retention_cleanup(sent_msg_ttl);
                         self.spawn_cache_maintenance();
                     }
-
-                    // Same placement and the same reason, on a much coarser
-                    // counter: see MAINTENANCE_TICKS.
-                    maintenance_counter += 1;
-                    if maintenance_counter >= MAINTENANCE_TICKS {
-                        maintenance_counter = 0;
+                    if due.session {
                         self.spawn_session_maintenance();
                     }
-
-                    engine_maintenance_counter += 1;
-                    if engine_maintenance_counter >= ENGINE_MAINTENANCE_TICKS {
-                        engine_maintenance_counter = 0;
+                    if due.engine {
                         self.spawn_engine_maintenance();
                     }
 
@@ -277,81 +304,86 @@ impl Client {
                     // outstanding IQ.
                     self.response_waiters_guard().drop_expired_phash();
 
-                    let last_recv = self.stats.last_data_received();
-
-                    // WA Web: maybeScheduleHealthCheck — only send ping when idle.
-                    // If we recently received data, the connection is proven alive;
-                    // skip the ping and reschedule (same as WA Web rescheduling the
-                    // healthCheckTimer after activity).
-                    if let Some(since_recv) = elapsed_since(last_recv)
-                        && since_recv < KEEP_ALIVE_INTERVAL_MIN
-                    {
-                        // Connection alive — reset error state, skip ping.
-                        if error_count > 0 {
-                            debug!(target: "Client/Keepalive", "Keepalive restored (recent activity).");
-                            error_count = 0;
+                    let previous_failures = health.failures();
+                    let action = health.before_probe(
+                        self.runtime.monotonic_time(),
+                        self.stats.last_data_received(),
+                        self.stats.first_send_since_recv(),
+                    );
+                    match action {
+                        HealthAction::Skip => {
+                            if previous_failures > 0 {
+                                client_log!(self, debug, target: "Client/Keepalive", "Keepalive restored (recent activity).");
+                            }
+                            continue;
                         }
-                        continue;
+                        HealthAction::Reconnect => {
+                            client_log!(self, warn, target: "Client/Keepalive", "Watchdog expired after a failed keepalive attempt, forcing reconnect.");
+                            break 'keepalive;
+                        }
+                        HealthAction::Probe => {}
+                        HealthAction::Stop => return,
                     }
 
-                    // Probe the connection BEFORE checking dead-socket so that a
-                    // successful pong updates last_received_ms and prevents a
-                    // false-positive dead-socket trigger on an idle-but-healthy
-                    // connection.  WA Web uses a separate 20 s timer that is
-                    // cancelled on any receive; our periodic loop needs to send the
-                    // ping first to give the server a chance to prove it is alive.
-                    match self.send_keepalive().await {
+                    let receive_before_probe = self.stats.last_data_received();
+                    let outcome = self.send_keepalive().await;
+                    let previous_failures = health.failures();
+                    let action = health.probe_completed(
+                        outcome,
+                        self.runtime.monotonic_time(),
+                        receive_before_probe,
+                        self.stats.last_data_received(),
+                        self.stats.first_send_since_recv(),
+                    );
+                    let error_count = health.failures();
+                    match outcome {
+                        KeepaliveResult::Skipped => continue,
                         KeepaliveResult::Ok => {
-                            if error_count > 0 {
-                                debug!(target: "Client/Keepalive", "Keepalive restored after {error_count} failure(s).");
+                            if previous_failures > 0 {
+                                client_log!(self, debug, target: "Client/Keepalive", "Keepalive restored after {previous_failures} failure(s).");
                             }
-                            error_count = 0;
                         }
                         KeepaliveResult::FatalFailure => {
-                            debug!(target: "Client/Keepalive", "Fatal keepalive failure, exiting loop.");
+                            client_log!(self, debug, target: "Client/Keepalive", "Fatal keepalive failure, exiting loop.");
                             return;
                         }
                         KeepaliveResult::TransientFailure => {
-                            error_count += 1;
-                            warn!(target: "Client/Keepalive", "Keepalive timeout, error count: {error_count}");
+                            client_log!(self, warn, target: "Client/Keepalive", "Keepalive timeout, error count: {error_count}");
                             if keepalive_failures_are_terminal(error_count) {
-                                warn!(
-                                    target: "Client/Keepalive",
-                                    "{error_count} consecutive unanswered pings, forcing reconnect.",
-                                );
-                                self.reconnect_immediately().await;
-                                return;
+                                client_log!(self, warn, target: "Client/Keepalive", "{error_count} consecutive unanswered pings, forcing reconnect.");
+                                break 'keepalive;
                             }
                         }
                     }
 
                     // WA Web: deadSocketTimer is an independent 20s watchdog armed on
                     // the FIRST send after a receive (onOrBefore keeps the earliest
-                    // deadline) and cancelled on every receive. We approximate this by
-                    // checking is_dead_socket on EVERY keepalive tick — not just after
-                    // a failed ping. This catches scenarios where pending IQs caused
-                    // the ping to be skipped, or where the ping "succeeded" but the
-                    // connection died immediately after.
-                    let first_send = self.stats.first_send_since_recv();
-                    let last_recv = self.stats.last_data_received();
-                    let now = wacore::time::Instant::now();
-                    if is_dead_socket_at(first_send, last_recv, now) {
+                    // deadline) and cancelled on every receive. Unlike Web's
+                    // independent timer, this periodic watchdog gives an idle
+                    // connection one bounded ping attempt before tearing it down,
+                    // including when an application IQ is still pending. Re-read
+                    // activity after that attempt: any receive cancels the watchdog.
+                    if action == HealthAction::Reconnect {
+                        let first_send = self.stats.first_send_since_recv();
+                        let now = self.runtime.monotonic_time();
                         let elapsed = elapsed_since_at(first_send, now).unwrap_or_default();
-                        warn!(
+                        let pending = self.response_waiters_guard().len();
+                        client_log!(self, warn,
                             target: "Client/Keepalive",
-                            "No data received for {:.1}s after send (dead socket), forcing reconnect.",
+                            "No inbound data for {:.1}s after first send; pending response waiters: {pending}; watchdog expired after keepalive attempt, forcing reconnect.",
                             elapsed.as_secs_f64()
                         );
-                        self.reconnect_immediately().await;
-                        return;
+                        break 'keepalive;
                     }
                 },
                 _ = shutdown.fuse() => {
-                    debug!(target: "Client/Keepalive", "Shutdown signaled, exiting keepalive loop.");
+                    client_log!(self, debug, target: "Client/Keepalive", "Shutdown signaled, exiting keepalive loop.");
                     return;
                 }
             }
         }
+        // Idle connections retain this task, and only the watchdog needs the teardown future.
+        Box::pin(self.reconnect_immediately()).await;
     }
 
     /// Sweep expired entries out of the in-process caches.
@@ -381,8 +413,27 @@ impl Client {
         self.lid_pn_cache.run_pending_tasks().await;
         // `get()`, not `get_group_cache()`: maintenance must not be what
         // builds a cache the client never used.
-        if let Some(group_cache) = self.group_cache.get() {
+        if let Some(group_cache) = self.initialized_group_cache() {
             group_cache.run_pending_tasks().await;
+
+            let orphaned = self
+                .group_devices_memo
+                .fold_entries(Vec::new(), |mut orphaned, group, memo| {
+                    if memo.group_info.strong_count() == 0 {
+                        orphaned.push((group.clone(), Arc::clone(memo)));
+                    }
+                    orphaned
+                })
+                .await;
+            // A producer with no strong owners cannot return. Compare memo
+            // identity so a concurrent replacement survives the sweep.
+            for (group, memo) in orphaned {
+                drop(
+                    self.group_devices_memo
+                        .remove_if(&group, &|current| Arc::ptr_eq(current, &memo))
+                        .await,
+                );
+            }
         }
     }
 
@@ -448,7 +499,7 @@ impl Client {
     /// buffer is pruned. See [`Self::run_startup_retention_cleanup`] for why
     /// the startup caller passes `false`.
     async fn run_retention_cleanup_scope(&self, sent_msg_ttl: u64, sweep_pending_inbound: bool) {
-        let now = wacore::time::now_secs();
+        let now = self.runtime.wall_time_secs();
         let cutoff_for = |ttl: u64| now.saturating_sub(i64::try_from(ttl).unwrap_or(i64::MAX));
 
         let backend = self.persistence_manager.backend();
@@ -475,17 +526,17 @@ impl Client {
         if let Some(cutoff) = sent_cutoff
             && let Err(e) = backend.delete_expired_sent_messages(cutoff).await
         {
-            warn!(target: "Client/Keepalive", "Sent message cleanup error: {e}");
+            client_log!(self, warn, target: "Client/Keepalive", "Sent message cleanup error: {e}");
         }
 
         if sweep_pending_inbound
             && let Err(e) = backend.delete_expired_pending_inbound(pending_cutoff).await
         {
-            warn!(target: "Client/Keepalive", "Pending inbound cleanup error: {e}");
+            client_log!(self, warn, target: "Client/Keepalive", "Pending inbound cleanup error: {e}");
         }
 
         if let Err(e) = backend.delete_expired_base_keys(base_key_cutoff).await {
-            warn!(target: "Client/Keepalive", "Base key cleanup error: {e}");
+            client_log!(self, warn, target: "Client/Keepalive", "Base key cleanup error: {e}");
         }
 
         // msg_secrets retention: prune rows whose per-row deadline has passed.
@@ -494,11 +545,11 @@ impl Client {
         if prune_msg_secrets {
             match backend.delete_expired_msg_secrets(now).await {
                 Ok(n) if n > 0 => {
-                    debug!(target: "Client/Keepalive", "Pruned {n} expired msg_secrets");
+                    client_log!(self, debug, target: "Client/Keepalive", "Pruned {n} expired msg_secrets");
                 }
                 Ok(_) => {}
                 Err(e) => {
-                    warn!(target: "Client/Keepalive", "msg_secrets cleanup error: {e}");
+                    client_log!(self, warn, target: "Client/Keepalive", "msg_secrets cleanup error: {e}");
                 }
             }
         }
@@ -523,8 +574,12 @@ impl Client {
     /// re-commit it instead of the redelivery being acked as a duplicate.
     pub(crate) fn run_startup_maintenance(self: &Arc<Self>) {
         let client = Arc::clone(self);
+        #[cfg(feature = "bench-harness")]
+        let startup_task = self.bench_startup.begin();
         self.runtime
             .spawn(Box::pin(async move {
+                #[cfg(feature = "bench-harness")]
+                let _startup_task = startup_task;
                 client.run_startup_retention_cleanup().await;
             }))
             .detach();
@@ -553,11 +608,20 @@ impl Client {
     /// it, and cheap enough for a live connection by contract
     /// (`DeviceStore::maintenance`).
     fn spawn_engine_maintenance(&self) {
-        let backend = self.persistence_manager.backend();
+        let backend = self.persistence_manager.backend_lease();
+        // This detached task must not retain the client or its device snapshot.
+        // Attribute its result to the identity that scheduled this operation.
+        #[cfg(feature = "tracing")]
+        // The detached task can inherit a different subscriber. Capture only tags,
+        // then let the actual event callsite decide whether to emit them.
+        let identity = Some(self.identity_tags());
         self.runtime
             .spawn(Box::pin(async move {
                 if let Err(e) = backend.maintenance().await {
-                    warn!(target: "Client/Keepalive", "Storage maintenance error: {e}");
+                    #[cfg(feature = "tracing")]
+                    Client::log_engine_maintenance_error(identity, &e);
+                    #[cfg(not(feature = "tracing"))]
+                    log::warn!(target: "Client/Keepalive", "Storage maintenance error: {e}");
                 }
             }))
             .detach();
@@ -576,7 +640,7 @@ impl Client {
             if let Err(e) = rotation
                 && !self.is_shutting_down()
             {
-                warn!(target: "Client/Keepalive", "Signed pre-key rotation check failed: {e:?}");
+                client_log!(self, warn, target: "Client/Keepalive", "Signed pre-key rotation check failed: {e:?}");
             }
         }
 
@@ -584,7 +648,7 @@ impl Client {
         if let Err(e) = pruned
             && !self.is_shutting_down()
         {
-            warn!(target: "Client/Keepalive", "Failed to prune expired tc_tokens: {e:?}");
+            client_log!(self, warn, target: "Client/Keepalive", "Failed to prune expired tc_tokens: {e:?}");
         }
     }
 }
@@ -594,6 +658,35 @@ mod tests {
     use super::*;
     use crate::socket::error::{EncryptSendError, SocketError};
     use wacore_binary::builder::NodeBuilder;
+
+    #[tokio::test]
+    async fn storage_maintenance_keeps_its_lease_after_client_drop() {
+        use crate::store::release::tests::ProbeBackend;
+        let (mut backend, dropped) = ProbeBackend::new();
+        let (unpark, parked) = async_channel::bounded(1);
+        let (entered, entry) = async_channel::bounded(1);
+        backend.gate_method = "maintenance";
+        backend.gate = Some(parked);
+        backend.entered = Some(entered);
+        let client = crate::test_utils::create_test_client_with_backend(Arc::new(backend)).await;
+        let release = client.store_release();
+        let weak = Arc::downgrade(&client);
+        client.spawn_engine_maintenance();
+        tokio::time::timeout(Duration::from_secs(5), entry.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        drop(client);
+        crate::test_utils::poll_until("last client reference", || weak.upgrade().is_none()).await;
+        let mut waiter = Box::pin(release.wait());
+        assert!(futures::poll!(waiter.as_mut()).is_pending());
+        assert!(!dropped.load(Ordering::SeqCst));
+        unpark.send(()).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(5), waiter)
+            .await
+            .unwrap();
+        assert!(dropped.load(Ordering::SeqCst));
+    }
 
     // The maintenance cadence is a tick count, so the interval it really lands
     // on depends on where each randomized tick falls. Both ends must stay in
@@ -648,7 +741,7 @@ mod tests {
 
     /// A keepalive belongs to the connection it was started for. Its first poll
     /// can land after that connection is gone — the spawn only promises the
-    /// task will run — and `is_connected()` is true again by then if a
+    /// task will run — and `is_socket_connected()` is true again by then if a
     /// reconnect has completed, so without the generation check the old loop
     /// would go on pinging the new connection's socket alongside its own
     /// keepalive: two pingers on one socket, and one more with every reconnect.
@@ -658,7 +751,7 @@ mod tests {
         let stale_generation = client.connection_generation.load(Ordering::Acquire);
         // The connection this loop was started for is retired, and (as after a
         // reconnect) the client is connected again on a newer one.
-        client.connection_generation.fetch_add(1, Ordering::SeqCst);
+        client.advance_generation_for_test(1, Ordering::SeqCst);
 
         tokio::time::timeout(
             Duration::from_secs(600),
@@ -757,7 +850,9 @@ mod tests {
     #[test]
     fn test_classify_parse_error_is_transient() {
         assert_eq!(
-            classify_keepalive_error(&IqError::ParseError(anyhow::anyhow!("bad response"))),
+            classify_keepalive_error(&IqError::ParseError(
+                anyhow::anyhow!("bad response").into_boxed_dyn_error()
+            )),
             KeepaliveResult::TransientFailure,
             "ParseError should be transient — bad response, not a dead connection"
         );
@@ -796,13 +891,13 @@ mod tests {
         assert!(!is_benign_teardown(&IqError::EncryptSend(
             EncryptSendError::transport(anyhow::anyhow!("broken pipe"))
         )));
-        assert!(!is_benign_teardown(&IqError::EncodeError(anyhow::anyhow!(
-            "encode failed"
-        ))));
+        assert!(!is_benign_teardown(&IqError::EncodeError(
+            crate::request::IqEncodeError::RequestIdMismatch
+        )));
         assert!(!is_benign_teardown(&IqError::Timeout));
-        assert!(!is_benign_teardown(&IqError::ParseError(anyhow::anyhow!(
-            "bad response"
-        ))));
+        assert!(!is_benign_teardown(&IqError::ParseError(
+            anyhow::anyhow!("bad response").into_boxed_dyn_error()
+        )));
         assert!(!is_benign_teardown(&crate::test_utils::server_error_iq(
             500, "internal", None, None
         )));
@@ -812,4 +907,274 @@ mod tests {
     }
 
     // elapsed_since, is_dead_socket, and constants tests live in wacore::protocol::keepalive
+}
+
+#[cfg(all(test, feature = "tracing"))]
+mod identity_event_tests {
+    use super::*;
+    use crate::request::tracing_tests::{Capture, set_identity};
+    use tracing::instrument::WithSubscriber;
+
+    #[tokio::test]
+    async fn keepalive_failure_keeps_warning_and_client_identity() {
+        let capture = Capture::default();
+        for level in [tracing::Level::DEBUG, tracing::Level::INFO] {
+            let dispatch = capture.dispatch(level);
+            async {
+                for n in [1, 2] {
+                    let (client, transport) = crate::test_utils::create_iq_test_client().await;
+                    set_identity(&client, n).await;
+                    let ping = client.send_keepalive();
+                    let answer = async {
+                        let sent = crate::test_utils::decode_sent_iq(&transport, 0).await;
+                        let id = sent.attrs().optional_string("id").unwrap().into_owned();
+                        crate::test_utils::answer_iq(
+                            &client,
+                            &id,
+                            &wacore_binary::builder::NodeBuilder::new("iq")
+                                .attr("id", id.as_str())
+                                .attr("type", "error")
+                                .children([wacore_binary::builder::NodeBuilder::new("error")
+                                    .attr("code", "500")
+                                    .build()])
+                                .build(),
+                        )
+                        .await;
+                    };
+                    let (outcome, _) = futures::join!(ping, answer);
+                    assert!(matches!(outcome, KeepaliveResult::TransientFailure));
+                    let records = capture.records();
+                    let warning = records
+                        .iter()
+                        .rev()
+                        .find(|r| r.level == tracing::Level::WARN)
+                        .unwrap();
+                    assert_eq!(
+                        warning.fields.get("lid"),
+                        client.identity_tags().lid.as_ref()
+                    );
+                    assert_eq!(warning.fields.get("pn"), client.identity_tags().pn.as_ref());
+                    assert_eq!(warning.name, "Client/Keepalive");
+                    if level == tracing::Level::DEBUG {
+                        let span = warning.spans.last().unwrap();
+                        assert_eq!(span.0, "wa.conn.keepalive.ping");
+                        assert_eq!(span.1.get("lid"), client.identity_tags().lid.as_ref());
+                    } else {
+                        assert!(warning.spans.is_empty());
+                    }
+                }
+            }
+            .with_subscriber(dispatch)
+            .await;
+        }
+    }
+
+    #[tokio::test]
+    async fn review_detached_warning_keeps_log_fallback() {
+        use crate::test_utils::log_capture;
+        if log_capture::delegated_to_child(
+            "keepalive::identity_event_tests::review_detached_warning_keeps_log_fallback",
+        ) {
+            return;
+        }
+        let logs = log_capture::session();
+        let capture = Capture::default();
+        let client = crate::test_utils::create_test_client().await;
+        set_identity(&client, 1).await;
+        let task =
+            tracing::dispatcher::with_default(&capture.dispatch(tracing::Level::WARN), || {
+                assert!(tracing::event_enabled!(target: "Client/Keepalive", tracing::Level::WARN));
+                let identity = Some(client.identity_tags());
+                tokio::spawn(async move {
+                    Client::log_engine_maintenance_error(
+                        identity,
+                        &crate::store::error::StoreError::Validation(
+                            "synthetic-maintenance-failure".into(),
+                        ),
+                    );
+                })
+            });
+        task.await.unwrap();
+        assert!(
+            logs.records_for("Client/Keepalive")
+                .iter()
+                .any(|(level, message)| *level == log::Level::Warn
+                    && message.contains("synthetic-maintenance-failure"))
+        );
+    }
+
+    #[tokio::test]
+    async fn detached_field_filtered_warning_keeps_scheduling_identity() {
+        use crate::store::release::tests::ProbeBackend;
+        use wacore::runtime::{AbortHandle, BoxFuture, Runtime};
+        #[derive(Default)]
+        struct QueuedRuntime(std::sync::Mutex<Vec<BoxFuture<'static, ()>>>);
+        #[async_trait::async_trait]
+        impl Runtime for QueuedRuntime {
+            fn spawn(&self, future: BoxFuture<'static, ()>) -> AbortHandle {
+                self.0.lock().unwrap().push(future);
+                AbortHandle::new(|| {})
+            }
+            fn sleep(&self, duration: Duration) -> BoxFuture<'static, ()> {
+                Box::pin(tokio::time::sleep(duration))
+            }
+            fn spawn_blocking(
+                &self,
+                f: Box<dyn FnOnce() + Send + 'static>,
+            ) -> BoxFuture<'static, ()> {
+                crate::runtime_impl::TokioRuntime.spawn_blocking(f)
+            }
+            fn yield_now(&self) -> Option<BoxFuture<'static, ()>> {
+                crate::runtime_impl::TokioRuntime.yield_now()
+            }
+        }
+        use tracing_subscriber::{Layer, prelude::*};
+        let (mut backend, _) = ProbeBackend::new();
+        backend.fail_maintenance = true;
+        let pm = Arc::new(
+            crate::store::persistence_manager::PersistenceManager::new(Arc::new(backend))
+                .await
+                .unwrap(),
+        );
+        let runtime = Arc::new(QueuedRuntime::default());
+        let (client, _) = Client::builder()
+            .with_runtime_arc(runtime.clone())
+            .with_persistence_manager(pm)
+            .with_transport_factory_arc(Arc::new(
+                crate::transport::mock::MockTransportFactory::new(),
+            ))
+            .with_http_client_arc(Arc::new(crate::test_utils::MockHttpClient))
+            .build()
+            .await
+            .unwrap()
+            .into_parts();
+        set_identity(&client, 1).await;
+        runtime.0.lock().unwrap().clear();
+        let identity = client.identity_tags();
+        let weak = Arc::downgrade(&client);
+        tracing::subscriber::with_default(tracing::subscriber::NoSubscriber::default(), || {
+            client.spawn_engine_maintenance();
+        });
+        let future = runtime.0.lock().unwrap().pop().unwrap();
+        drop(client);
+        assert!(weak.upgrade().is_none());
+        let capture = Capture::default();
+        let subscriber = tracing_subscriber::registry().with(capture.clone().with_filter(
+            tracing_subscriber::filter::filter_fn(|metadata| {
+                metadata.is_event() && metadata.fields().field("lid").is_some()
+            }),
+        ));
+        future.with_subscriber(subscriber).await;
+        let records = capture.records();
+        let warning = records
+            .iter()
+            .find(|record| {
+                record
+                    .fields
+                    .get("message")
+                    .is_some_and(|text| text.contains("synthetic maintenance failure"))
+            })
+            .expect("detached maintenance warning");
+        assert_eq!(
+            warning.fields.get("lid"),
+            identity.lid.as_ref().map(|s| format!("{s:?}")).as_ref()
+        );
+        assert_eq!(
+            warning.fields.get("pn"),
+            identity.pn.as_ref().map(|s| format!("{s:?}")).as_ref()
+        );
+    }
+
+    #[tokio::test]
+    async fn field_filtered_events_keep_identity_and_logout_warning() {
+        use tracing_subscriber::{Layer, prelude::*};
+        let client = crate::test_utils::create_test_client().await;
+        set_identity(&client, 1).await;
+        let capture = Capture::default();
+        let subscriber = tracing_subscriber::registry().with(capture.clone().with_filter(
+            tracing_subscriber::filter::filter_fn(|metadata| {
+                metadata.is_event()
+                    && *metadata.level() <= tracing::Level::WARN
+                    && metadata.fields().field("lid").is_some()
+                    && metadata.fields().field("pn").is_some()
+            }),
+        ));
+        async {
+            client_log!(&client, warn, "field-filtered warning");
+            Client::log_engine_maintenance_error(
+                Some(client.identity_tags()),
+                &crate::store::error::StoreError::Validation("field-filtered maintenance".into()),
+            );
+            client.set_connected_for_test(true);
+            let report = client.logout().await;
+            assert!(matches!(
+                report.deregistration,
+                crate::DeregistrationOutcome::Failed { .. }
+            ));
+        }
+        .with_subscriber(subscriber)
+        .await;
+        let records = capture.records();
+        for message in [
+            "field-filtered warning",
+            "field-filtered maintenance",
+            "Failed to send logout IQ",
+        ] {
+            let events: Vec<_> = records
+                .iter()
+                .filter(|record| {
+                    record
+                        .fields
+                        .get("message")
+                        .is_some_and(|text| text.contains(message))
+                })
+                .collect();
+            assert_eq!(
+                events.len(),
+                1,
+                "missing or duplicated {message}: {records:?}"
+            );
+            let identity = client.identity_tags();
+            for (field, value) in [("lid", identity.lid), ("pn", identity.pn)] {
+                let expected = value.map(|value| {
+                    if message == "field-filtered maintenance" {
+                        format!("{value:?}")
+                    } else {
+                        value
+                    }
+                });
+                assert_eq!(events[0].fields.get(field), expected.as_ref());
+            }
+            assert!(events[0].spans.is_empty());
+        }
+    }
+
+    #[test]
+    fn filtered_events_do_not_read_identity() {
+        fn client() -> &'static Client {
+            panic!("disabled event evaluated its client")
+        }
+        tracing::subscriber::with_default(tracing::subscriber::NoSubscriber::default(), || {
+            client_log!(client(), debug, "filtered event");
+        });
+    }
+}
+
+#[cfg(all(
+    test,
+    target_pointer_width = "64",
+    not(target_arch = "wasm32"),
+    not(any(feature = "tracing", feature = "client-lifecycle"))
+))]
+#[test]
+fn keepalive_future_stays_within_baseline_budget() {
+    fn bytes<F, A, B, C>(_: impl FnOnce(A, B, C) -> F) -> usize {
+        size_of::<F>()
+    }
+    let bytes = bytes(Client::keepalive_loop);
+    // 3016 before the drain permit pool; +24 for the quiescence acquire on the
+    // reconnect path, which now holds a Vec of every drain permit instead of a
+    // single guard. +8 for `reconnect_immediately()` waking a parked reconnect
+    // backoff after its teardown (#1903), which this loop awaits inline.
+    assert!(bytes <= 3048, "keepalive future grew to {bytes} bytes");
 }

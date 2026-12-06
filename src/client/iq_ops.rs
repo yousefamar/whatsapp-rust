@@ -9,9 +9,23 @@ impl Client {
     }
 
     pub async fn fetch_props(&self) -> Result<(), crate::request::IqError> {
+        let _fetch = self.ab_props.lock_fetch().await;
+        self.fetch_props_inner().await
+    }
+
+    pub(crate) async fn fetch_initial_props(&self) -> Result<(), crate::request::IqError> {
+        let _fetch = self.ab_props.lock_fetch().await;
+        if self.ab_props.is_seeded() {
+            return Ok(());
+        }
+        self.fetch_props_inner().await
+    }
+
+    async fn fetch_props_inner(&self) -> Result<(), crate::request::IqError> {
         use wacore::iq::props::PropsSpec;
         use wacore::store::commands::DeviceCommand;
 
+        let generation = self.connection_generation.load(Ordering::Acquire);
         let stored_hash = self
             .persistence_manager
             .get_device_snapshot()
@@ -52,10 +66,22 @@ impl Client {
             );
         }
 
-        self.ab_props
-            .apply_props(response.delta_update, response.experiment_props.into_iter())
-            .await;
-        self.latch_lid_migrated_from_props().await;
+        let Some(accepted) = self
+            .ab_props
+            .apply_props_for_generation(
+                generation,
+                response.delta_update,
+                response.experiment_props.into_iter(),
+            )
+            .await
+        else {
+            debug!("Discarding stale props response from connection generation {generation}");
+            return Ok(());
+        };
+        self.latch_lid_migrated_observation(
+            accepted.is_enabled(wacore::iq::abprops::web::LID_ONE_ON_ONE_MIGRATION_ENABLED),
+        )
+        .await;
 
         if let Some(new_hash) = response.hash {
             self.persistence_manager
@@ -68,6 +94,17 @@ impl Client {
 
     pub(crate) fn ab_props(&self) -> &wacore::store::ab_props::AbPropsCache {
         &self.ab_props
+    }
+
+    /// The server's value for a boolean A/B prop, or `None` when the client
+    /// holds none: the prop is not watched (see
+    /// [`ClientBuilder::with_watched_ab_props`](crate::ClientBuilder::with_watched_ab_props)),
+    /// the catalog has not been fetched yet (it is on every connect, unless
+    /// [`with_ab_props_fetch`](crate::ClientBuilder::with_ab_props_fetch)
+    /// turned that off), or the server did not send it. WA Web falls back to
+    /// the registry default in that case, which is `prop.default`.
+    pub async fn ab_prop_enabled(&self, prop: wacore::iq::abprops::AbProp) -> Option<bool> {
+        self.ab_props.get_bool(prop).await
     }
 
     pub async fn fetch_privacy_settings(
@@ -147,7 +184,8 @@ impl Client {
                     .into(),
             ));
         }
-        let msg = build_ephemeral_setting_message(duration, wacore::time::now_secs_u64() as i64);
+        let msg =
+            build_ephemeral_setting_message(duration, self.runtime.wall_time_secs_u64() as i64);
         self.send_message(chat, msg).await
     }
 
@@ -207,19 +245,22 @@ impl Client {
 /// `disappearingModeTrigger: Unknown`).
 fn build_ephemeral_setting_message(duration: u32, now_secs: i64) -> waproto::whatsapp::Message {
     use waproto::whatsapp as wa;
-    wa::Message {
-        protocol_message: buffa::MessageField::some(wa::message::ProtocolMessage {
-            r#type: Some(wa::message::protocol_message::Type::EphemeralSetting),
-            ephemeral_expiration: Some(duration),
-            ephemeral_setting_timestamp: Some(now_secs),
-            disappearing_mode: buffa::MessageField::some(wa::DisappearingMode {
-                initiator: Some(wa::disappearing_mode::Initiator::ChangedInChat),
-                trigger: Some(wa::disappearing_mode::Trigger::Unknown),
-                ..Default::default()
-            }),
-            ..Default::default()
-        }),
-        ..Default::default()
+    {
+        let mut proto_ = wa::Message::default();
+        proto_.protocol_message = waproto::protobuf::MessageField::some({
+            let mut proto_ = wa::message::ProtocolMessage::default();
+            proto_.r#type = Some(wa::message::protocol_message::Type::EphemeralSetting);
+            proto_.ephemeral_expiration = Some(duration);
+            proto_.ephemeral_setting_timestamp = Some(now_secs);
+            proto_.disappearing_mode = waproto::protobuf::MessageField::some({
+                let mut proto = wa::DisappearingMode::default();
+                proto.initiator = Some(wa::disappearing_mode::Initiator::ChangedInChat);
+                proto.trigger = Some(wa::disappearing_mode::Trigger::Unknown);
+                proto
+            });
+            proto_
+        });
+        proto_
     }
 }
 

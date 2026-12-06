@@ -1,4 +1,4 @@
-//! Auto-generated WAM catalog (WhatsApp 2.3000.1045368834). DO NOT EDIT.
+//! Auto-generated WAM catalog (WhatsApp 2.3000.1054751086). DO NOT EDIT.
 //!
 //! Regenerate with `cargo run -p whatspec-codegen`. Every event, enum,
 //! global and constant WA Web declares is here; which of them this client
@@ -80,10 +80,14 @@ pub const PRIVATE_STATS_IDS: &[PrivateStatsId] = &[
 
 /// Every enum a WAM field or global is typed by.
 ///
-/// Each is closed: WA Web validates a field against the frozen member set
-/// and throws otherwise, so a value outside it is not representable here
-/// either. `wire()` is the integer that reaches the buffer.
+/// Historical SDK members are explicitly marked; their retention does not
+/// claim current Web validation or emission. `wire()` is the integer
+/// that reaches the buffer. Consult current call-site evidence before sending.
 pub mod enums {
+    pub use crate::unlisted::{
+        PlaybackOriginType, PlaybackStateType, RingtoneEntryType, VideoPlayOrigin, VideoPlayResult,
+        VideoPlayType,
+    };
     /// `ABOUT_CONSUMPTION_SURFACE_TYPE` (`WAWebWamEnumAboutConsumptionSurfaceType`).
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
     pub enum AboutConsumptionSurfaceType {
@@ -137,6 +141,8 @@ pub mod enums {
         DeepLink,
         /// `ONE_ON_ONE_CHAT` = 5.
         OneOnOneChat,
+        /// `CONTACTS_TAB` = 6.
+        ContactsTab,
     }
 
     impl AboutEntrypointType {
@@ -148,6 +154,7 @@ pub mod enums {
                 Self::MeTab => 3,
                 Self::DeepLink => 4,
                 Self::OneOnOneChat => 5,
+                Self::ContactsTab => 6,
             }
         }
     }
@@ -316,6 +323,72 @@ pub mod enums {
                 Self::ServerRejected => 2,
                 Self::TransportError => 3,
                 Self::UnknownResponse => 4,
+            }
+        }
+    }
+
+    /// `ACP_INTERACTION_TYPE` (`WAWebWamEnumAcpInteractionType`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum AcpInteractionType {
+        /// `IMPRESSION` = 1.
+        Impression,
+        /// `SETTING_UPDATE` = 2.
+        SettingUpdate,
+    }
+
+    impl AcpInteractionType {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::Impression => 1,
+                Self::SettingUpdate => 2,
+            }
+        }
+    }
+
+    /// `ACP_SURFACE_TYPE` (`WAWebWamEnumAcpSurfaceType`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum AcpSurfaceType {
+        /// `ACP_SETTINGS_PAGE` = 1.
+        AcpSettingsPage,
+        /// `ACP_V2_UPGRADE_SECTION` = 2.
+        AcpV2UpgradeSection,
+        /// `ACP_V1_DISABLE_CONFIRMATION_DIALOG` = 3.
+        AcpV1DisableConfirmationDialog,
+        /// `ACP_V2_UPGRADE_CONFIRMATION_DIALOG` = 4.
+        AcpV2UpgradeConfirmationDialog,
+        /// `ACP_V2_COMPANION_NUX` = 5.
+        AcpV2CompanionNux,
+    }
+
+    impl AcpSurfaceType {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::AcpSettingsPage => 1,
+                Self::AcpV2UpgradeSection => 2,
+                Self::AcpV1DisableConfirmationDialog => 3,
+                Self::AcpV2UpgradeConfirmationDialog => 4,
+                Self::AcpV2CompanionNux => 5,
+            }
+        }
+    }
+
+    /// `ACP_VERSION_TYPE` (`WAWebWamEnumAcpVersionType`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum AcpVersionType {
+        /// `ACP_V1` = 1.
+        AcpV1,
+        /// `ACP_V2` = 2.
+        AcpV2,
+    }
+
+    impl AcpVersionType {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::AcpV1 => 1,
+                Self::AcpV2 => 2,
             }
         }
     }
@@ -713,6 +786,10 @@ pub mod enums {
         BiometricsVerifySuccess,
         /// `BIOMETRICS_VERIFY_FAIL` = 82.
         BiometricsVerifyFail,
+        /// `TRUSTED_DEVICE_OPT_IN` = 83.
+        TrustedDeviceOptIn,
+        /// `TRUSTED_DEVICE_OPT_OUT` = 84.
+        TrustedDeviceOptOut,
     }
 
     impl ActionType {
@@ -802,6 +879,8 @@ pub mod enums {
                 Self::AutoLogin => 80,
                 Self::BiometricsVerifySuccess => 81,
                 Self::BiometricsVerifyFail => 82,
+                Self::TrustedDeviceOptIn => 83,
+                Self::TrustedDeviceOptOut => 84,
             }
         }
     }
@@ -921,6 +1000,12 @@ pub mod enums {
         CommunityEmptySubgroup,
         /// `GROUP_MEMBERS_LIST_ADD_BUTTON` = 16.
         GroupMembersListAddButton,
+        /// `ADD_CONTACT_TO_GROUPS_PICKER` = 17.
+        AddContactToGroupsPicker,
+        /// `MEMBERSHIP_APPROVAL_REQUESTS` = 18.
+        MembershipApprovalRequests,
+        /// `LINKED_GROUP_CALL` = 19.
+        LinkedGroupCall,
     }
 
     impl AddMembersEntrypointType {
@@ -944,6 +1029,9 @@ pub mod enums {
                 Self::CommunityContextCard => 14,
                 Self::CommunityEmptySubgroup => 15,
                 Self::GroupMembersListAddButton => 16,
+                Self::AddContactToGroupsPicker => 17,
+                Self::MembershipApprovalRequests => 18,
+                Self::LinkedGroupCall => 19,
             }
         }
     }
@@ -1001,6 +1089,242 @@ pub mod enums {
             match self {
                 Self::Creation => 1,
                 Self::Edit => 2,
+            }
+        }
+    }
+
+    /// `AEA_CHAT_ENCRYPTION_STATE` (`WAWebWamEnumAeaChatEncryptionState`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum AeaChatEncryptionState {
+        /// `UNKNOWN` = 0.
+        Unknown,
+        /// `UNSET` = 1.
+        Unset,
+        /// `DEFAULT_E2EE` = 2.
+        DefaultE2Ee,
+        /// `NON_E2EE` = 3.
+        NonE2Ee,
+        /// `CAPI` = 4.
+        Capi,
+        /// `COEX` = 5.
+        Coex,
+        /// `BOT` = 6.
+        Bot,
+        /// `BSP_MANAGED` = 7.
+        BspManaged,
+        /// `GUEST_E2EE` = 8.
+        GuestE2Ee,
+        /// `OPEN_BOT_GROUP` = 9.
+        OpenBotGroup,
+        /// `PRIVATE_BOT_GROUP` = 10.
+        PrivateBotGroup,
+        /// `PENDING_INVITE_E2EE` = 11.
+        PendingInviteE2Ee,
+        /// `UNRESOLVED_NON_E2EE` = 13.
+        UnresolvedNonE2Ee,
+        /// `WORK` = 14.
+        Work,
+    }
+
+    impl AeaChatEncryptionState {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::Unknown => 0,
+                Self::Unset => 1,
+                Self::DefaultE2Ee => 2,
+                Self::NonE2Ee => 3,
+                Self::Capi => 4,
+                Self::Coex => 5,
+                Self::Bot => 6,
+                Self::BspManaged => 7,
+                Self::GuestE2Ee => 8,
+                Self::OpenBotGroup => 9,
+                Self::PrivateBotGroup => 10,
+                Self::PendingInviteE2Ee => 11,
+                Self::UnresolvedNonE2Ee => 13,
+                Self::Work => 14,
+            }
+        }
+    }
+
+    /// `AEA_EVENT_TYPE` (`WAWebWamEnumAeaEventType`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum AeaEventType {
+        /// `VERIFICATION_SUCCESS` = 1.
+        VerificationSuccess,
+        /// `VERIFICATION_FAILED` = 2.
+        VerificationFailed,
+        /// `VERIFICATION_FAILED_KEY_CHANGE_FALLBACK` = 3.
+        VerificationFailedKeyChangeFallback,
+        /// `ADV_STATE_CONFLICT` = 4.
+        AdvStateConflict,
+        /// `AUTOMATIC_E2EE_UPDATE` = 5.
+        AutomaticE2EeUpdate,
+        /// `AUTOMATIC_NON_E2EE_UPDATE` = 6.
+        AutomaticNonE2EeUpdate,
+        /// `SEND_REJECT` = 7.
+        SendReject,
+        /// `STATE_ACCEPT_IMPLICIT_DOWNGRADE` = 8.
+        StateAcceptImplicitDowngrade,
+        /// `RECEIVE_GOSSIP_MISMATCH` = 9.
+        ReceiveGossipMismatch,
+        /// `ATTESTATION_BACKFILL` = 10.
+        AttestationBackfill,
+        /// `USYNC_IGNORED_DURING_COOLDOWN` = 11.
+        UsyncIgnoredDuringCooldown,
+        /// `USYNC_AEA_THREAD_UPDATE` = 12.
+        UsyncAeaThreadUpdate,
+        /// `WASS_GOSSIP_KEY_CHANGE` = 13.
+        WassGossipKeyChange,
+        /// `STATE_UPDATE` = 14.
+        StateUpdate,
+        /// `RETRY_SEND_REJECT` = 15.
+        RetrySendReject,
+        /// `SEND_RECONCILATION_SUCCESS` = 16.
+        SendReconcilationSuccess,
+    }
+
+    impl AeaEventType {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::VerificationSuccess => 1,
+                Self::VerificationFailed => 2,
+                Self::VerificationFailedKeyChangeFallback => 3,
+                Self::AdvStateConflict => 4,
+                Self::AutomaticE2EeUpdate => 5,
+                Self::AutomaticNonE2EeUpdate => 6,
+                Self::SendReject => 7,
+                Self::StateAcceptImplicitDowngrade => 8,
+                Self::ReceiveGossipMismatch => 9,
+                Self::AttestationBackfill => 10,
+                Self::UsyncIgnoredDuringCooldown => 11,
+                Self::UsyncAeaThreadUpdate => 12,
+                Self::WassGossipKeyChange => 13,
+                Self::StateUpdate => 14,
+                Self::RetrySendReject => 15,
+                Self::SendReconcilationSuccess => 16,
+            }
+        }
+    }
+
+    /// `AEA_FAILURE_REASON_TYPE` (`WAWebWamEnumAeaFailureReasonType`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum AeaFailureReasonType {
+        /// `MALFORMED_ATTESTATION` = 1.
+        MalformedAttestation,
+        /// `SIGNATURE_INVALID` = 2.
+        SignatureInvalid,
+        /// `INVALID_ACCOUNT_TYPE` = 3.
+        InvalidAccountType,
+        /// `PRIMARY_KEY_MISSING` = 4.
+        PrimaryKeyMissing,
+        /// `ATTESTATION_MISSING` = 5.
+        AttestationMissing,
+        /// `DECODE_FAILED` = 6.
+        DecodeFailed,
+        /// `UNRECOGNIZED_ACCOUNT_TYPE` = 7.
+        UnrecognizedAccountType,
+        /// `STANZA_PROTOBUF_TYPE_MISMATCH` = 8.
+        StanzaProtobufTypeMismatch,
+    }
+
+    impl AeaFailureReasonType {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::MalformedAttestation => 1,
+                Self::SignatureInvalid => 2,
+                Self::InvalidAccountType => 3,
+                Self::PrimaryKeyMissing => 4,
+                Self::AttestationMissing => 5,
+                Self::DecodeFailed => 6,
+                Self::UnrecognizedAccountType => 7,
+                Self::StanzaProtobufTypeMismatch => 8,
+            }
+        }
+    }
+
+    /// `AEA_STATE_UPDATE_REASON` (`WAWebWamEnumAeaStateUpdateReason`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum AeaStateUpdateReason {
+        /// `FIRST_OBSERVATION` = 1.
+        FirstObservation,
+        /// `KEY_CHANGE` = 2.
+        KeyChange,
+        /// `KEY_CHANGE_FALLBACK` = 3.
+        KeyChangeFallback,
+        /// `SAME_KEY_DOWNGRADE` = 4.
+        SameKeyDowngrade,
+        /// `FORCE_OVERRIDE` = 5.
+        ForceOverride,
+        /// `CROSS_NON_E2EE` = 6.
+        CrossNonE2Ee,
+        /// `BACKFILL_DEFAULT_E2EE` = 7.
+        BackfillDefaultE2Ee,
+        /// `RESET` = 8.
+        Reset,
+        /// `SELF_ATTESTATION_SIGNED` = 9.
+        SelfAttestationSigned,
+    }
+
+    impl AeaStateUpdateReason {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::FirstObservation => 1,
+                Self::KeyChange => 2,
+                Self::KeyChangeFallback => 3,
+                Self::SameKeyDowngrade => 4,
+                Self::ForceOverride => 5,
+                Self::CrossNonE2Ee => 6,
+                Self::BackfillDefaultE2Ee => 7,
+                Self::Reset => 8,
+                Self::SelfAttestationSigned => 9,
+            }
+        }
+    }
+
+    /// `AEA_STATE_UPDATE_SOURCE` (`WAWebWamEnumAeaStateUpdateSource`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum AeaStateUpdateSource {
+        /// `KEY_FETCH` = 1.
+        KeyFetch,
+        /// `ICDC_GOSSIP` = 2.
+        IcdcGossip,
+        /// `ATTESTATION_GOSSIP` = 3.
+        AttestationGossip,
+        /// `WASS_GOSSIP` = 4.
+        WassGossip,
+        /// `CONSUMER_BACKFILL` = 5.
+        ConsumerBackfill,
+        /// `SELF_ATTESTATION` = 6.
+        SelfAttestation,
+        /// `IDENTITY_SAVE` = 7.
+        IdentitySave,
+        /// `DEBUG_TOOL` = 8.
+        DebugTool,
+        /// `GET_IDENTITIES` = 9.
+        GetIdentities,
+        /// `RETRY_RECEIPT` = 10.
+        RetryReceipt,
+    }
+
+    impl AeaStateUpdateSource {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::KeyFetch => 1,
+                Self::IcdcGossip => 2,
+                Self::AttestationGossip => 3,
+                Self::WassGossip => 4,
+                Self::ConsumerBackfill => 5,
+                Self::SelfAttestation => 6,
+                Self::IdentitySave => 7,
+                Self::DebugTool => 8,
+                Self::GetIdentities => 9,
+                Self::RetryReceipt => 10,
             }
         }
     }
@@ -1151,6 +1475,192 @@ pub mod enums {
                 Self::GridLowRes => 3,
                 Self::InlineHighRes => 4,
                 Self::InlineLowRes => 5,
+            }
+        }
+    }
+
+    /// `AI_QP_SURFACE_TYPE` (`WAWebWamEnumAiQpSurfaceType`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum AiQpSurfaceType {
+        /// `SUGGESTED_PROMPT` = 1.
+        SuggestedPrompt,
+        /// `HERO_CARD` = 2.
+        HeroCard,
+    }
+
+    impl AiQpSurfaceType {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::SuggestedPrompt => 1,
+                Self::HeroCard => 2,
+            }
+        }
+    }
+
+    /// `AI_SUB_BLOCK_SOURCE` (`WAWebWamEnumAiSubBlockSource`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum AiSubBlockSource {
+        /// `CACHE` = 1.
+        Cache,
+        /// `SERVER` = 2.
+        Server,
+    }
+
+    impl AiSubBlockSource {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::Cache => 1,
+                Self::Server => 2,
+            }
+        }
+    }
+
+    /// `AI_SUB_COMPONENT` (`WAWebWamEnumAiSubComponent`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum AiSubComponent {
+        /// `UNIFIED_RESPONSE_UPSELL` = 1.
+        UnifiedResponseUpsell,
+        /// `CREDITS_EXHAUSTED_SNACKBAR` = 2.
+        CreditsExhaustedSnackbar,
+        /// `UPSELL_BANNER` = 3.
+        UpsellBanner,
+        /// `CONTACT_INFO_ROW` = 4.
+        ContactInfoRow,
+    }
+
+    impl AiSubComponent {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::UnifiedResponseUpsell => 1,
+                Self::CreditsExhaustedSnackbar => 2,
+                Self::UpsellBanner => 3,
+                Self::ContactInfoRow => 4,
+            }
+        }
+    }
+
+    /// `AI_SUB_ENTRYPOINT` (`WAWebWamEnumAiSubEntrypoint`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum AiSubEntrypoint {
+        /// `THINKING` = 1.
+        Thinking,
+        /// `IMAGINE` = 2.
+        Imagine,
+        /// `VIDEO` = 3.
+        Video,
+        /// `META_AI_SETTINGS` = 4.
+        MetaAiSettings,
+        /// `IMAGINE_INTENTS_BOTTOM_SHEET` = 5.
+        ImagineIntentsBottomSheet,
+        /// `IMAGINE_INTENTS_CREATE_IMAGE` = 6.
+        ImagineIntentsCreateImage,
+        /// `IMAGINE_INTENTS_EDIT_IMAGE` = 7.
+        ImagineIntentsEditImage,
+        /// `IMAGINE_INTENTS_PRESETS` = 8.
+        ImagineIntentsPresets,
+        /// `IMAGINE_INTENTS_RESTYLE` = 9.
+        ImagineIntentsRestyle,
+        /// `IMAGINE_INTENTS_ANIMATE` = 10.
+        ImagineIntentsAnimate,
+        /// `IMAGINE_INTENTS_REGENERATE` = 11.
+        ImagineIntentsRegenerate,
+        /// `MEDIA_EDITOR_BOTTOM_SHEET` = 12.
+        MediaEditorBottomSheet,
+        /// `MEDIA_EDITOR_RESTYLE` = 13.
+        MediaEditorRestyle,
+        /// `MEDIA_EDITOR_EDIT_OPTION` = 14.
+        MediaEditorEditOption,
+        /// `MEDIA_EDITOR_ANIMATE` = 15.
+        MediaEditorAnimate,
+        /// `MEDIA_EDITOR_VIDEO_RESTYLE` = 16.
+        MediaEditorVideoRestyle,
+        /// `MEDIA_EDITOR_REGENERATE` = 17.
+        MediaEditorRegenerate,
+        /// `MEDIA_EDITOR_EXPAND` = 18.
+        MediaEditorExpand,
+    }
+
+    impl AiSubEntrypoint {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::Thinking => 1,
+                Self::Imagine => 2,
+                Self::Video => 3,
+                Self::MetaAiSettings => 4,
+                Self::ImagineIntentsBottomSheet => 5,
+                Self::ImagineIntentsCreateImage => 6,
+                Self::ImagineIntentsEditImage => 7,
+                Self::ImagineIntentsPresets => 8,
+                Self::ImagineIntentsRestyle => 9,
+                Self::ImagineIntentsAnimate => 10,
+                Self::ImagineIntentsRegenerate => 11,
+                Self::MediaEditorBottomSheet => 12,
+                Self::MediaEditorRestyle => 13,
+                Self::MediaEditorEditOption => 14,
+                Self::MediaEditorAnimate => 15,
+                Self::MediaEditorVideoRestyle => 16,
+                Self::MediaEditorRegenerate => 17,
+                Self::MediaEditorExpand => 18,
+            }
+        }
+    }
+
+    /// `AI_SUB_SCREEN` (`WAWebWamEnumAiSubScreen`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum AiSubScreen {
+        /// `CHAT_THREAD_THINKING` = 1.
+        ChatThreadThinking,
+        /// `CHAT_THREAD_IMAGINE` = 2.
+        ChatThreadImagine,
+        /// `CHAT_THREAD_VIDEO` = 3.
+        ChatThreadVideo,
+        /// `META_AI_SETTINGS` = 4.
+        MetaAiSettings,
+        /// `AI_TAB_THINKING` = 5.
+        AiTabThinking,
+        /// `IMAGINE_INTENTS` = 6.
+        ImagineIntents,
+        /// `MEDIA_EDITOR` = 7.
+        MediaEditor,
+    }
+
+    impl AiSubScreen {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::ChatThreadThinking => 1,
+                Self::ChatThreadImagine => 2,
+                Self::ChatThreadVideo => 3,
+                Self::MetaAiSettings => 4,
+                Self::AiTabThinking => 5,
+                Self::ImagineIntents => 6,
+                Self::MediaEditor => 7,
+            }
+        }
+    }
+
+    /// `AI_SUB_USER_ACTION` (`WAWebWamEnumAiSubUserAction`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum AiSubUserAction {
+        /// `VIEW` = 1.
+        View,
+        /// `CLICK` = 2.
+        Click,
+        /// `DISMISS` = 3.
+        Dismiss,
+    }
+
+    impl AiSubUserAction {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::View => 1,
+                Self::Click => 2,
+                Self::Dismiss => 3,
             }
         }
     }
@@ -1498,6 +2008,31 @@ pub mod enums {
         }
     }
 
+    /// `ATTESTATION_ACCOUNT_TYPE_ENUM` (`WAWebWamEnumAttestationAccountTypeEnum`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum AttestationAccountTypeEnum {
+        /// `NOT_SET` = 1.
+        NotSet,
+        /// `E2EE` = 2.
+        E2Ee,
+        /// `HYBRID_E2EE` = 3.
+        HybridE2Ee,
+        /// `NON_E2EE` = 4.
+        NonE2Ee,
+    }
+
+    impl AttestationAccountTypeEnum {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::NotSet => 1,
+                Self::E2Ee => 2,
+                Self::HybridE2Ee => 3,
+                Self::NonE2Ee => 4,
+            }
+        }
+    }
+
     /// `AUDIENCE_EVENT_SURFACE_TYPE` (`WAWebWamEnumAudienceEventSurfaceType`).
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
     pub enum AudienceEventSurfaceType {
@@ -1580,6 +2115,8 @@ pub mod enums {
         AllContacts,
         /// `LABEL` = 6.
         Label,
+        /// `GROUP` = 7.
+        Group,
     }
 
     impl AudiencePredicateTypeEnum {
@@ -1593,6 +2130,7 @@ pub mod enums {
                 Self::LargestList => 4,
                 Self::AllContacts => 5,
                 Self::Label => 6,
+                Self::Group => 7,
             }
         }
     }
@@ -1808,6 +2346,28 @@ pub mod enums {
         AeOnboardingBiometricError,
         /// `AE_PRECHECK_FINISH` = 34.
         AePrecheckFinish,
+        /// `AE_OFFBOARDING_SURVEY_SCREEN` = 35.
+        AeOffboardingSurveyScreen,
+        /// `AE_OFFBOARDING_SURVEY_SUBMIT` = 36.
+        AeOffboardingSurveySubmit,
+        /// `AE_OFFBOARDING_SURVEY_CLOSE` = 37.
+        AeOffboardingSurveyClose,
+        /// `AE_OFFBOARDING_SURVEY_REASON_DIDNT_MEAN_TO_TURN_ON` = 38.
+        AeOffboardingSurveyReasonDidntMeanToTurnOn,
+        /// `AE_OFFBOARDING_SURVEY_REASON_NOT_SURE` = 39.
+        AeOffboardingSurveyReasonNotSure,
+        /// `AE_OFFBOARDING_SURVEY_REASON_WRONG_LIST` = 40.
+        AeOffboardingSurveyReasonWrongList,
+        /// `AE_OFFBOARDING_SURVEY_REASON_LISTS_DONT_FIT` = 41.
+        AeOffboardingSurveyReasonListsDontFit,
+        /// `AE_OFFBOARDING_SURVEY_REASON_CREATE_LISTS_MANUALLY` = 42.
+        AeOffboardingSurveyReasonCreateListsManually,
+        /// `AE_OFFBOARDING_SURVEY_REASON_OTHER` = 43.
+        AeOffboardingSurveyReasonOther,
+        /// `AE_ONBOARDING_NUX_DISMISS` = 44.
+        AeOnboardingNuxDismiss,
+        /// `AE_OFFBOARDING_NUX_DISMISS` = 45.
+        AeOffboardingNuxDismiss,
     }
 
     impl AutomaticEventsTargetComponentEnum {
@@ -1849,6 +2409,17 @@ pub mod enums {
                 Self::AeOnboardingBiometricCancelled => 32,
                 Self::AeOnboardingBiometricError => 33,
                 Self::AePrecheckFinish => 34,
+                Self::AeOffboardingSurveyScreen => 35,
+                Self::AeOffboardingSurveySubmit => 36,
+                Self::AeOffboardingSurveyClose => 37,
+                Self::AeOffboardingSurveyReasonDidntMeanToTurnOn => 38,
+                Self::AeOffboardingSurveyReasonNotSure => 39,
+                Self::AeOffboardingSurveyReasonWrongList => 40,
+                Self::AeOffboardingSurveyReasonListsDontFit => 41,
+                Self::AeOffboardingSurveyReasonCreateListsManually => 42,
+                Self::AeOffboardingSurveyReasonOther => 43,
+                Self::AeOnboardingNuxDismiss => 44,
+                Self::AeOffboardingNuxDismiss => 45,
             }
         }
     }
@@ -2157,8 +2728,6 @@ pub mod enums {
         P2MPixOrderHomeBanner,
         /// `DESKTOP_CROSS_SELL` = 68.
         DesktopCrossSell,
-        /// `SQUID` = 69.
-        Squid,
         /// `GOOGLE_STORAGE_50_PERCENT_FULL` = 70.
         GoogleStorage50PercentFull,
         /// `GOOGLE_STORAGE_60_PERCENT_FULL` = 71.
@@ -2205,10 +2774,6 @@ pub mod enums {
         RecoverGoogleBackup,
         /// `CONVERSATION_STARTER` = 93.
         ConversationStarter,
-        /// `CF_MIGRATION` = 94.
-        CfMigration,
-        /// `AVATAR_BOTTOMSHEET` = 95.
-        AvatarBottomsheet,
         /// `QP_BANNER_META_AI_CONTACT_INFO` = 96.
         QpBannerMetaAiContactInfo,
         /// `WEB_META_AI_GLASSES_CTA_BANNER` = 97.
@@ -2229,8 +2794,6 @@ pub mod enums {
         QpBannerStickerStore,
         /// `QP_BANNER_UPDATES_TAB_STATUS_HEADER` = 105.
         QpBannerUpdatesTabStatusHeader,
-        /// `AVATAR_DEPRECATION` = 106.
-        AvatarDeprecation,
         /// `QP_BANNER_STICKER_TRAY` = 107.
         QpBannerStickerTray,
         /// `QP_BANNER_UPDATES_TAB_CHANNELS_HEADER` = 108.
@@ -2267,6 +2830,52 @@ pub mod enums {
         BackupsAuthError,
         /// `META_AI_THREADING_WIND_DOWN` = 124.
         MetaAiThreadingWindDown,
+        /// `WEB_CALLING_ACTIVATION_BANNER` = 125.
+        WebCallingActivationBanner,
+        /// `STATUS_OPT_IN_UPSELL_BANNER` = 126.
+        StatusOptInUpsellBanner,
+        /// `QP_UPSELL_BANNER_MEDIA_PICKER_INTERSTITIAL` = 127.
+        QpUpsellBannerMediaPickerInterstitial,
+        /// `CHANNELS_MIGRATION` = 128.
+        ChannelsMigration,
+        /// `MESSAGE_YOURSELF_CPX_UPSELL` = 129.
+        MessageYourselfCpxUpsell,
+        /// `WHATSAPP_STORAGE_70_PERCENT_FULL` = 130.
+        WhatsappStorage70PercentFull,
+        /// `WHATSAPP_STORAGE_80_PERCENT_FULL` = 131.
+        WhatsappStorage80PercentFull,
+        /// `WHATSAPP_STORAGE_90_PERCENT_FULL` = 132.
+        WhatsappStorage90PercentFull,
+        /// `WHATSAPP_STORAGE_FULL` = 133.
+        WhatsappStorageFull,
+        /// `WHATSAPP_BACKUP_FIX_ENCRYPTION` = 134.
+        WhatsappBackupFixEncryption,
+        /// `WHATSAPP_BACKUP_RESTORE_INCOMPLETE` = 135.
+        WhatsappBackupRestoreIncomplete,
+        /// `WHATSAPP_BACKUP_ROLLBACK` = 136.
+        WhatsappBackupRollback,
+        /// `BACKUP_SETUP_INCOMPLETE` = 137.
+        BackupSetupIncomplete,
+        /// `GOOGLE_STORAGE_FULL` = 138.
+        GoogleStorageFull,
+        /// `MAGIC_CUE_USER_EDUCATION` = 139.
+        MagicCueUserEducation,
+        /// `SMB_ORDERS_DEPRECATION_BANNER` = 140.
+        SmbOrdersDeprecationBanner,
+        /// `NOTIFICATION_SETTINGS_BLOCKER` = 141.
+        NotificationSettingsBlocker,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `SQUID` = 69.
+        Squid,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `CF_MIGRATION` = 94.
+        CfMigration,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `AVATAR_BOTTOMSHEET` = 95.
+        AvatarBottomsheet,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `AVATAR_DEPRECATION` = 106.
+        AvatarDeprecation,
     }
 
     impl BannerTypes {
@@ -2330,7 +2939,6 @@ pub mod enums {
                 Self::PaymentsPixOnboardingBanner => 66,
                 Self::P2MPixOrderHomeBanner => 67,
                 Self::DesktopCrossSell => 68,
-                Self::Squid => 69,
                 Self::GoogleStorage50PercentFull => 70,
                 Self::GoogleStorage60PercentFull => 71,
                 Self::GoogleStorage70PercentFull => 72,
@@ -2354,8 +2962,6 @@ pub mod enums {
                 Self::QpUpsellBannerChatDocumentGallery => 91,
                 Self::RecoverGoogleBackup => 92,
                 Self::ConversationStarter => 93,
-                Self::CfMigration => 94,
-                Self::AvatarBottomsheet => 95,
                 Self::QpBannerMetaAiContactInfo => 96,
                 Self::WebMetaAiGlassesCtaBanner => 97,
                 Self::QpBannerContactPicker => 98,
@@ -2366,7 +2972,6 @@ pub mod enums {
                 Self::PaymentsHomeMigrationBanner => 103,
                 Self::QpBannerStickerStore => 104,
                 Self::QpBannerUpdatesTabStatusHeader => 105,
-                Self::AvatarDeprecation => 106,
                 Self::QpBannerStickerTray => 107,
                 Self::QpBannerUpdatesTabChannelsHeader => 108,
                 Self::QpNewUserChecklistMeTab => 109,
@@ -2385,6 +2990,27 @@ pub mod enums {
                 Self::ChannelAdminProfilesAdoption => 122,
                 Self::BackupsAuthError => 123,
                 Self::MetaAiThreadingWindDown => 124,
+                Self::WebCallingActivationBanner => 125,
+                Self::StatusOptInUpsellBanner => 126,
+                Self::QpUpsellBannerMediaPickerInterstitial => 127,
+                Self::ChannelsMigration => 128,
+                Self::MessageYourselfCpxUpsell => 129,
+                Self::WhatsappStorage70PercentFull => 130,
+                Self::WhatsappStorage80PercentFull => 131,
+                Self::WhatsappStorage90PercentFull => 132,
+                Self::WhatsappStorageFull => 133,
+                Self::WhatsappBackupFixEncryption => 134,
+                Self::WhatsappBackupRestoreIncomplete => 135,
+                Self::WhatsappBackupRollback => 136,
+                Self::BackupSetupIncomplete => 137,
+                Self::GoogleStorageFull => 138,
+                Self::MagicCueUserEducation => 139,
+                Self::SmbOrdersDeprecationBanner => 140,
+                Self::NotificationSettingsBlocker => 141,
+                Self::Squid => 69,
+                Self::CfMigration => 94,
+                Self::AvatarBottomsheet => 95,
+                Self::AvatarDeprecation => 106,
             }
         }
     }
@@ -2495,6 +3121,25 @@ pub mod enums {
             match self {
                 Self::Shops => 0,
                 Self::Native => 1,
+            }
+        }
+    }
+
+    /// `BIZ_OPT_OUT_CATEGORY` (`WAWebWamEnumBizOptOutCategory`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum BizOptOutCategory {
+        /// `MARKETING_MESSAGES` = 0.
+        MarketingMessages,
+        /// `CALLS` = 1.
+        Calls,
+    }
+
+    impl BizOptOutCategory {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::MarketingMessages => 0,
+                Self::Calls => 1,
             }
         }
     }
@@ -2649,6 +3294,12 @@ pub mod enums {
         OneToOneSpamBannerBlockServerFlaggedSuspicious,
         /// `TRUST_QUESTION_BOTTOMSHEET_BLOCK_SERVER_FLAGGED_SUSPICIOUS` = 60.
         TrustQuestionBottomsheetBlockServerFlaggedSuspicious,
+        /// `CHAT_LIST_SWIPE_DELETE_BLOCK_UPSELL` = 61.
+        ChatListSwipeDeleteBlockUpsell,
+        /// `CHAT_LIST_SWIPE_DELETE_REPORT_UPSELL` = 62.
+        ChatListSwipeDeleteReportUpsell,
+        /// `CHAT_THEME_SCREEN_OVERFLOW_MENU_REPORT` = 63.
+        ChatThemeScreenOverflowMenuReport,
     }
 
     impl BlockEntryPoint {
@@ -2716,6 +3367,9 @@ pub mod enums {
                 Self::ChatFmxCardBlockServerFlaggedSuspicious => 58,
                 Self::OneToOneSpamBannerBlockServerFlaggedSuspicious => 59,
                 Self::TrustQuestionBottomsheetBlockServerFlaggedSuspicious => 60,
+                Self::ChatListSwipeDeleteBlockUpsell => 61,
+                Self::ChatListSwipeDeleteReportUpsell => 62,
+                Self::ChatThemeScreenOverflowMenuReport => 63,
             }
         }
     }
@@ -3047,6 +3701,12 @@ pub mod enums {
         AiWebIntroPanel,
         /// `AI_CONTACTS_TAB` = 49.
         AiContactsTab,
+        /// `MEDIA_VIEWER` = 50.
+        MediaViewer,
+        /// `BIRTHDAY_BANNER` = 51.
+        BirthdayBanner,
+        /// `AI_TEXT_ACTION_SCHEDULED_TASK` = 52.
+        AiTextActionScheduledTask,
     }
 
     impl BotEntryPointType {
@@ -3102,6 +3762,9 @@ pub mod enums {
                 Self::AiWebNavigationBar => 47,
                 Self::AiWebIntroPanel => 48,
                 Self::AiContactsTab => 49,
+                Self::MediaViewer => 50,
+                Self::BirthdayBanner => 51,
+                Self::AiTextActionScheduledTask => 52,
             }
         }
     }
@@ -3145,6 +3808,25 @@ pub mod enums {
                 Self::Ptt => 9,
                 Self::Collection => 10,
                 Self::Document => 11,
+            }
+        }
+    }
+
+    /// `BOT_SESSION_TYPE` (`WAWebWamEnumBotSessionType`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum BotSessionType {
+        /// `TEXT` = 1.
+        Text,
+        /// `VOICE` = 2.
+        Voice,
+    }
+
+    impl BotSessionType {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::Text => 1,
+                Self::Voice => 2,
             }
         }
     }
@@ -3236,6 +3918,12 @@ pub mod enums {
         BugReportEntryPointBloks,
         /// `BUG_REPORT_ENTRY_POINT_SIDEBAR_BUGNUB` = 8.
         BugReportEntryPointSidebarBugnub,
+        /// `BUG_REPORT_ENTRY_POINT_RESTORE_TRANSFER_SELECTOR` = 9.
+        BugReportEntryPointRestoreTransferSelector,
+        /// `BUG_REPORT_ENTRY_POINT_RESTORE_FROM_BACKUP` = 10.
+        BugReportEntryPointRestoreFromBackup,
+        /// `BUG_REPORT_ENTRY_POINT_CHAT_TRANSFER` = 11.
+        BugReportEntryPointChatTransfer,
     }
 
     impl BugReportEntryPointName {
@@ -3250,6 +3938,9 @@ pub mod enums {
                 Self::BugReportEntryPointVoipCallMenu => 6,
                 Self::BugReportEntryPointBloks => 7,
                 Self::BugReportEntryPointSidebarBugnub => 8,
+                Self::BugReportEntryPointRestoreTransferSelector => 9,
+                Self::BugReportEntryPointRestoreFromBackup => 10,
+                Self::BugReportEntryPointChatTransfer => 11,
             }
         }
     }
@@ -3732,6 +4423,8 @@ pub mod enums {
         PaymentsHome,
         /// `MISSED_CALL_FOLLOWUP` = 27.
         MissedCallFollowup,
+        /// `CONTENT_HUB` = 28.
+        ContentHub,
     }
 
     impl BusinessToolsItemType {
@@ -3766,6 +4459,7 @@ pub mod enums {
                 Self::BusinessBroadcast => 25,
                 Self::PaymentsHome => 26,
                 Self::MissedCallFollowup => 27,
+                Self::ContentHub => 28,
             }
         }
     }
@@ -3829,6 +4523,205 @@ pub mod enums {
                 Self::PstnRinging => 0,
                 Self::PstnOffhook => 1,
                 Self::WaCallRingingOrPending => 2,
+            }
+        }
+    }
+
+    /// `BUTTON_ACTION_TYPE` (`WAWebWamEnumButtonActionType`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum ButtonActionType {
+        /// `UNKNOWN` = 0.
+        Unknown,
+        /// `QUICK_REPLY` = 1.
+        QuickReply,
+        /// `CTA_URL` = 2.
+        CtaUrl,
+        /// `CTA_CALL` = 3.
+        CtaCall,
+        /// `LANDLINE_CALL` = 4.
+        LandlineCall,
+        /// `VOICE_CALL` = 5.
+        VoiceCall,
+        /// `VIDEO_CALL` = 6.
+        VideoCall,
+        /// `CALL_PERMISSION_REQUEST` = 7.
+        CallPermissionRequest,
+        /// `CTA_COPY` = 8.
+        CtaCopy,
+        /// `OTP_COPY_CODE` = 9.
+        OtpCopyCode,
+        /// `OTP_ONE_TAP` = 10.
+        OtpOneTap,
+        /// `CTA_REMINDER` = 11.
+        CtaReminder,
+        /// `CTA_CANCEL_REMINDER` = 12.
+        CtaCancelReminder,
+        /// `SEND_LOCATION` = 13.
+        SendLocation,
+        /// `LOCATION_REQUEST` = 14.
+        LocationRequest,
+        /// `SINGLE_SELECT` = 15.
+        SingleSelect,
+        /// `CTA_CATALOG` = 16.
+        CtaCatalog,
+        /// `CATALOG_MESSAGE` = 17.
+        CatalogMessage,
+        /// `VIEW_CATALOG_GREETING` = 18.
+        ViewCatalogGreeting,
+        /// `VIEW_PRODUCT` = 19.
+        ViewProduct,
+        /// `MPM` = 20.
+        Mpm,
+        /// `SPM` = 21.
+        Spm,
+        /// `CTA_APP_LINK` = 22.
+        CtaAppLink,
+        /// `OPEN_WEBVIEW` = 23.
+        OpenWebview,
+        /// `FLOW` = 24.
+        Flow,
+        /// `FORM_MESSAGE` = 25.
+        FormMessage,
+        /// `ADDRESS_MESSAGE` = 26.
+        AddressMessage,
+        /// `REVIEW_AND_PAY` = 27.
+        ReviewAndPay,
+        /// `REVIEW_ORDER` = 28.
+        ReviewOrder,
+        /// `ORDER_DETAILS` = 29.
+        OrderDetails,
+        /// `ORDER_STATUS` = 30.
+        OrderStatus,
+        /// `PAYMENT_INFO` = 31.
+        PaymentInfo,
+        /// `PAYMENT_KEY_INFO` = 32.
+        PaymentKeyInfo,
+        /// `PIX_CODE_COPY` = 33.
+        PixCodeCopy,
+        /// `PAYMENT_METHOD` = 34.
+        PaymentMethod,
+        /// `PAYMENT_STATUS` = 35.
+        PaymentStatus,
+        /// `BR_PAYMENT_STATE` = 36.
+        BrPaymentState,
+        /// `SEND_PAYMENT` = 37.
+        SendPayment,
+        /// `PAYMENT_REQUEST` = 38.
+        PaymentRequest,
+        /// `UNIVERSAL_PAYMENT_REQUEST` = 39.
+        UniversalPaymentRequest,
+        /// `SPLIT_PAYMENT` = 40.
+        SplitPayment,
+        /// `PAYMENT_REMINDER` = 41.
+        PaymentReminder,
+        /// `OFFER_PAYMENT_ACCOUNT` = 42.
+        OfferPaymentAccount,
+        /// `PAYMENT_TRANSACTION_DETAILS` = 43.
+        PaymentTransactionDetails,
+        /// `PAYMENT_LEARN_MORE` = 44.
+        PaymentLearnMore,
+        /// `PAYMENT_PIN_RESET` = 45.
+        PaymentPinReset,
+        /// `PAYMENTS_CARE_CSAT` = 46.
+        PaymentsCareCsat,
+        /// `MESSAGE_WITH_LINK_STATUS` = 47.
+        MessageWithLinkStatus,
+        /// `BOOKING_CONFIRMATION` = 48.
+        BookingConfirmation,
+        /// `BOOKING_STATUS` = 49.
+        BookingStatus,
+        /// `APPOINTMENT` = 50.
+        Appointment,
+        /// `INAPP_SIGNUP` = 51.
+        InappSignup,
+        /// `API_SIGNUP` = 52.
+        ApiSignup,
+        /// `ACCOUNT_AUTHENTICATION_REQUEST` = 53.
+        AccountAuthenticationRequest,
+        /// `REQUEST_CONTACT_INFO` = 54.
+        RequestContactInfo,
+        /// `AGENT_API_KEY` = 55.
+        AgentApiKey,
+        /// `PSI_OPT_IN` = 56.
+        PsiOptIn,
+        /// `PSI_OPT_OUT` = 57.
+        PsiOptOut,
+        /// `PASSKEY` = 58.
+        Passkey,
+        /// `POSTBACK` = 59.
+        Postback,
+        /// `A2UI_REPLY_ACTION` = 60.
+        A2UiReplyAction,
+        /// `LEGACY_RESPONSE` = 61.
+        LegacyResponse,
+    }
+
+    impl ButtonActionType {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::Unknown => 0,
+                Self::QuickReply => 1,
+                Self::CtaUrl => 2,
+                Self::CtaCall => 3,
+                Self::LandlineCall => 4,
+                Self::VoiceCall => 5,
+                Self::VideoCall => 6,
+                Self::CallPermissionRequest => 7,
+                Self::CtaCopy => 8,
+                Self::OtpCopyCode => 9,
+                Self::OtpOneTap => 10,
+                Self::CtaReminder => 11,
+                Self::CtaCancelReminder => 12,
+                Self::SendLocation => 13,
+                Self::LocationRequest => 14,
+                Self::SingleSelect => 15,
+                Self::CtaCatalog => 16,
+                Self::CatalogMessage => 17,
+                Self::ViewCatalogGreeting => 18,
+                Self::ViewProduct => 19,
+                Self::Mpm => 20,
+                Self::Spm => 21,
+                Self::CtaAppLink => 22,
+                Self::OpenWebview => 23,
+                Self::Flow => 24,
+                Self::FormMessage => 25,
+                Self::AddressMessage => 26,
+                Self::ReviewAndPay => 27,
+                Self::ReviewOrder => 28,
+                Self::OrderDetails => 29,
+                Self::OrderStatus => 30,
+                Self::PaymentInfo => 31,
+                Self::PaymentKeyInfo => 32,
+                Self::PixCodeCopy => 33,
+                Self::PaymentMethod => 34,
+                Self::PaymentStatus => 35,
+                Self::BrPaymentState => 36,
+                Self::SendPayment => 37,
+                Self::PaymentRequest => 38,
+                Self::UniversalPaymentRequest => 39,
+                Self::SplitPayment => 40,
+                Self::PaymentReminder => 41,
+                Self::OfferPaymentAccount => 42,
+                Self::PaymentTransactionDetails => 43,
+                Self::PaymentLearnMore => 44,
+                Self::PaymentPinReset => 45,
+                Self::PaymentsCareCsat => 46,
+                Self::MessageWithLinkStatus => 47,
+                Self::BookingConfirmation => 48,
+                Self::BookingStatus => 49,
+                Self::Appointment => 50,
+                Self::InappSignup => 51,
+                Self::ApiSignup => 52,
+                Self::AccountAuthenticationRequest => 53,
+                Self::RequestContactInfo => 54,
+                Self::AgentApiKey => 55,
+                Self::PsiOptIn => 56,
+                Self::PsiOptOut => 57,
+                Self::Passkey => 58,
+                Self::Postback => 59,
+                Self::A2UiReplyAction => 60,
+                Self::LegacyResponse => 61,
             }
         }
     }
@@ -3950,6 +4843,472 @@ pub mod enums {
                 Self::RetrySuccess => 4,
                 Self::RetryFailure => 5,
                 Self::RetryCancel => 6,
+            }
+        }
+    }
+
+    /// `CALL_ACTION_TYPE` (`WAWebWamEnumCallActionType`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum CallActionType {
+        /// `TAP_MUTE` = 1.
+        TapMute,
+        /// `TAP_UNMUTE` = 2.
+        TapUnmute,
+        /// `TAP_ADD_PARTICIPANT` = 3.
+        TapAddParticipant,
+        /// `START_VOICE_CHAT` = 4.
+        StartVoiceChat,
+        /// `RING_ALL` = 5.
+        RingAll,
+        /// `REJOIN_VOICE_CHAT` = 6.
+        RejoinVoiceChat,
+        /// `OPEN_VOICE_CHAT_BOTTOM_SHEET` = 7.
+        OpenVoiceChatBottomSheet,
+        /// `CLICK_NOTIFICATION` = 8.
+        ClickNotification,
+        /// `TURN_ON_SPEAKER` = 9.
+        TurnOnSpeaker,
+        /// `TURN_OFF_SPEAKER` = 10.
+        TurnOffSpeaker,
+        /// `TURN_ON_BLUETOOTH` = 11.
+        TurnOnBluetooth,
+        /// `TURN_OFF_BLUETOOTH` = 12.
+        TurnOffBluetooth,
+        /// `MINIMIZE_CALL` = 13.
+        MinimizeCall,
+        /// `TAP_GO_TO_CHAT` = 14.
+        TapGoToChat,
+        /// `OPEN_SEARCH_BAR` = 15.
+        OpenSearchBar,
+        /// `TYPE_CHARACTER` = 16.
+        TypeCharacter,
+        /// `TAP_CANCEL_ADD_PARTICIPANT` = 17.
+        TapCancelAddParticipant,
+        /// `TAP_DISMISS_BUTTON` = 18.
+        TapDismissButton,
+        /// `TAP_CONFIRM_ADD_PARTICIPANT` = 19.
+        TapConfirmAddParticipant,
+        /// `SELECT_CONTACT` = 20.
+        SelectContact,
+        /// `OPEN_PARTICIPANT_LIST` = 21.
+        OpenParticipantList,
+        /// `RING_PARTICIPANT` = 22.
+        RingParticipant,
+        /// `CANCEL` = 23.
+        Cancel,
+        /// `END_CALL` = 24.
+        EndCall,
+        /// `OPEN_VOICE_CHAT_LOBBY` = 25.
+        OpenVoiceChatLobby,
+        /// `SHOW_VOICE_CHAT_NOT_ELIGIBLE_DIALOG` = 26.
+        ShowVoiceChatNotEligibleDialog,
+        /// `FLIP_CAMERA` = 27.
+        FlipCamera,
+        /// `TURN_ON_CAMERA` = 28.
+        TurnOnCamera,
+        /// `TURN_OFF_CAMERA` = 29.
+        TurnOffCamera,
+        /// `SHOW_CALL_CONTROL` = 30.
+        ShowCallControl,
+        /// `HIDE_CALL_CONTROL` = 31.
+        HideCallControl,
+        /// `SWAP_SELF_VIEW` = 32.
+        SwapSelfView,
+        /// `TAP_E2EE` = 33.
+        TapE2Ee,
+        /// `OPEN_FOCUS_VIEW` = 34.
+        OpenFocusView,
+        /// `MESSAGE_OTHER_FOCUS_VIEW` = 35.
+        MessageOtherFocusView,
+        /// `MUTE_OTHER_FOCUS_VIEW` = 36.
+        MuteOtherFocusView,
+        /// `MAXIMIZE_CALL` = 37.
+        MaximizeCall,
+        /// `TAP_FAVORITES_ADD` = 38.
+        TapFavoritesAdd,
+        /// `TAP_FAVORITES_DONE_BUTTON` = 39.
+        TapFavoritesDoneButton,
+        /// `TAP_FAVORITES_CANCEL_BUTTON` = 40.
+        TapFavoritesCancelButton,
+        /// `TAP_FAVORITES_EDIT_BUTTON` = 41.
+        TapFavoritesEditButton,
+        /// `TAP_FAVORITES_DELETE_BUTTON` = 42.
+        TapFavoritesDeleteButton,
+        /// `TAP_FAVORITES_SEE_ALL` = 43.
+        TapFavoritesSeeAll,
+        /// `REORDER_FAVORITES` = 44.
+        ReorderFavorites,
+        /// `PAGINATE` = 45.
+        Paginate,
+        /// `PIN` = 46.
+        Pin,
+        /// `UNPIN` = 47.
+        Unpin,
+        /// `SWITCH_TO_GALLERY_VIEW` = 48.
+        SwitchToGalleryView,
+        /// `SWITCH_TO_SPEAKER_VIEW` = 49.
+        SwitchToSpeakerView,
+        /// `MUTE_OTHER` = 50.
+        MuteOther,
+        /// `REMOVE_USER` = 51.
+        RemoveUser,
+        /// `TAP_MORE` = 52.
+        TapMore,
+        /// `TURN_ON_EARPIECE` = 53.
+        TurnOnEarpiece,
+        /// `TURN_OFF_EARPIECE` = 54.
+        TurnOffEarpiece,
+        /// `TAP_DIALER_ENTRY` = 55.
+        TapDialerEntry,
+        /// `TAP_DIALER_MESSAGE_BUTTON` = 56.
+        TapDialerMessageButton,
+        /// `TAP_DIALER_ADD_CONTACT` = 57.
+        TapDialerAddContact,
+        /// `TAP_DIALER_CALL_BUTTON` = 58.
+        TapDialerCallButton,
+        /// `TAP_DIALER_CALL_BUTTON_NATIVE` = 59.
+        TapDialerCallButtonNative,
+        /// `TAP_DIALER_CANCEL` = 60.
+        TapDialerCancel,
+        /// `TAP_AR_EFFECTS_BUTTON` = 61.
+        TapArEffectsButton,
+        /// `LONG_PRESS_TO_OPEN_AR_EFFECTS` = 62.
+        LongPressToOpenArEffects,
+        /// `ADJUST_ZOOM_LEVEL` = 63.
+        AdjustZoomLevel,
+        /// `SCREEN_SHARE_TOOLTIP_PRESENTED` = 64.
+        ScreenShareTooltipPresented,
+        /// `ADD_PARTICIPANT_TOOLTIP_PRESENTED` = 65.
+        AddParticipantTooltipPresented,
+        /// `AR_EFFECT_TOOLTIP_PRESENTED` = 66.
+        ArEffectTooltipPresented,
+        /// `SCREEN_SHARE_TOOLTIP_DISMISSED_TIMEOUT` = 67.
+        ScreenShareTooltipDismissedTimeout,
+        /// `ADD_PARTICIPANT_TOOLTIP_DISMISSED_TIMEOUT` = 68.
+        AddParticipantTooltipDismissedTimeout,
+        /// `AR_EFFECT_TOOLTIP_DISMISSED_TIMEOUT` = 69.
+        ArEffectTooltipDismissedTimeout,
+        /// `SCREEN_SHARE_TOOLTIP_DISMISSED_BUTTON_TAP` = 70.
+        ScreenShareTooltipDismissedButtonTap,
+        /// `ADD_PARTICIPANT_TOOLTIP_DISMISSED_BUTTON_TAP` = 71.
+        AddParticipantTooltipDismissedButtonTap,
+        /// `AR_EFFECT_TOOLTIP_DISMISSED_BUTTON_TAP` = 72.
+        ArEffectTooltipDismissedButtonTap,
+        /// `CLICK_CALL_LINK_SHARE` = 73.
+        ClickCallLinkShare,
+        /// `TAP_WAVE_ONE` = 74.
+        TapWaveOne,
+        /// `TAP_WAVE_ALL` = 75.
+        TapWaveAll,
+        /// `TAP_CHAT_HEADER_AUDIO_BUTTON` = 76.
+        TapChatHeaderAudioButton,
+        /// `TAP_CHAT_HEADER_VIDEO_BUTTON` = 77.
+        TapChatHeaderVideoButton,
+        /// `TAP_CHAT_HEADER_AUDIO_PLUS_BUTTON` = 78.
+        TapChatHeaderAudioPlusButton,
+        /// `TAP_CONFIRM_ADD_PARTICIPANT_FROM_CHAT` = 79.
+        TapConfirmAddParticipantFromChat,
+        /// `END_CALL_TO_START_VOICE_CALL` = 80.
+        EndCallToStartVoiceCall,
+        /// `END_CALL_TO_START_VIDEO_CALL` = 81.
+        EndCallToStartVideoCall,
+        /// `CLICK_VIEW_UNKNOWN_PEER_VIDEO` = 82.
+        ClickViewUnknownPeerVideo,
+        /// `CLICK_NOTIFICATION_VIDEO_UPGRADE_AUTO_ACCEPT` = 83.
+        ClickNotificationVideoUpgradeAutoAccept,
+        /// `OPEN_AUDIO_DEVICE_OPTIONS` = 84.
+        OpenAudioDeviceOptions,
+        /// `OPEN_VIDEO_DEVICE_OPTIONS` = 85.
+        OpenVideoDeviceOptions,
+        /// `OPEN_DEVICE_OPTIONS` = 86.
+        OpenDeviceOptions,
+        /// `START_SCREEN_SHARE` = 87.
+        StartScreenShare,
+        /// `TAP_REACTION` = 88.
+        TapReaction,
+        /// `TAP_RAISE_HAND` = 89.
+        TapRaiseHand,
+        /// `TAP_LOWER_HAND` = 90.
+        TapLowerHand,
+        /// `OPEN_CHAT` = 93.
+        OpenChat,
+        /// `OPEN_VIDEO_PICKER` = 94.
+        OpenVideoPicker,
+        /// `OPEN_AUDIO_PICKER` = 95.
+        OpenAudioPicker,
+        /// `SWITCH_VIDEO_SOURCE_WEARABLE` = 96.
+        SwitchVideoSourceWearable,
+        /// `SWITCH_VIDEO_SOURCE_PHONE` = 97.
+        SwitchVideoSourcePhone,
+        /// `VIDEO_SOURCE_PICKER_TOOLTIP_PRESENTED` = 98.
+        VideoSourcePickerTooltipPresented,
+        /// `INVITE_BANNER_SHOWN` = 99.
+        InviteBannerShown,
+        /// `CLICK_BANNER_INVITE_BUTTON` = 100.
+        ClickBannerInviteButton,
+        /// `INVITEE_JOINED_BANNER_SHOWN` = 101.
+        InviteeJoinedBannerShown,
+        /// `CLICK_BANNER_RING_INVITEE_BUTTON` = 102.
+        ClickBannerRingInviteeButton,
+        /// `TAP_PARTICIPANT` = 103.
+        TapParticipant,
+        /// `WEARABLE_ATTRIBUTION_SENT` = 104.
+        WearableAttributionSent,
+        /// `WEARABLE_ATTRIBUTION_PRESENTED` = 105.
+        WearableAttributionPresented,
+        /// `TAP_KEEP_WAITING` = 106.
+        TapKeepWaiting,
+        /// `SELF_VIEW_HIDE` = 107.
+        SelfViewHide,
+        /// `SELF_VIEW_RESTORE` = 108.
+        SelfViewRestore,
+        /// `DRAG_RESIZE_HSCROLL` = 109.
+        DragResizeHscroll,
+        /// `TAP_SCREEN_SHARE` = 110.
+        TapScreenShare,
+        /// `SCREEN_SHARE_VIDEO_CALL_ACCEPT` = 111.
+        ScreenShareVideoCallAccept,
+        /// `SCREEN_SHARE_VIDEO_CALL_DECLINE` = 112.
+        ScreenShareVideoCallDecline,
+        /// `MESSAGE_BUTTON_CALL_HEADER` = 113.
+        MessageButtonCallHeader,
+        /// `MESSAGE_SEND_IN_LINKED_CHAT` = 114.
+        MessageSendInLinkedChat,
+        /// `MESSAGE_BUTTON_FIRST_PRESENTED` = 115.
+        MessageButtonFirstPresented,
+        /// `TOGGLE_NOISE_CANCELLATION_ON` = 116.
+        ToggleNoiseCancellationOn,
+        /// `TOGGLE_NOISE_CANCELLATION_OFF` = 117.
+        ToggleNoiseCancellationOff,
+        /// `PRESENT_NATIVE_AUDIO_ROUTE_PICKER` = 118.
+        PresentNativeAudioRoutePicker,
+        /// `DISMISS_NATIVE_AUDIO_ROUTE_PICKER` = 119.
+        DismissNativeAudioRoutePicker,
+        /// `TAP_ADD_PARTICIPANT_LGC` = 120.
+        TapAddParticipantLgc,
+        /// `ADD_PARTICIPANT_CONFIRMED_LGC` = 121.
+        AddParticipantConfirmedLgc,
+        /// `PARTICIPANT_ADDED_TO_LGC_GROUP_FAILED` = 123.
+        ParticipantAddedToLgcGroupFailed,
+        /// `PARTICIPANT_ADDED_TO_CALL_SUCCESS` = 125.
+        ParticipantAddedToCallSuccess,
+        /// `PARTICIPANT_ADDED_TO_CALL_FAILED` = 126.
+        ParticipantAddedToCallFailed,
+        /// `PICK_META_AI_PARTICIPANT` = 127.
+        PickMetaAiParticipant,
+        /// `META_AI_CONNECTED` = 128.
+        MetaAiConnected,
+        /// `TAP_CONFIRM_REMOVE_META_AI` = 129.
+        TapConfirmRemoveMetaAi,
+        /// `META_AI_ADDER_NUX` = 130.
+        MetaAiAdderNux,
+        /// `META_AI_PARTICIPANT_NUX` = 131.
+        MetaAiParticipantNux,
+        /// `META_AI_ADDED_BANNER_DISPLAYED` = 132.
+        MetaAiAddedBannerDisplayed,
+        /// `META_AI_ADDED_BANNER_CLICK` = 133.
+        MetaAiAddedBannerClick,
+        /// `UNSUPPORTED_APP_VERSION_ERROR` = 134.
+        UnsupportedAppVersionError,
+        /// `META_AI_ADD_SERVER_ERROR` = 135.
+        MetaAiAddServerError,
+        /// `META_AI_NO_ACCESS_ERROR` = 136.
+        MetaAiNoAccessError,
+        /// `META_AI_VIDEO_CALL_ERROR` = 137.
+        MetaAiVideoCallError,
+        /// `META_AI_AUDIO_NUX_NEW_START` = 138.
+        MetaAiAudioNuxNewStart,
+        /// `META_AI_AUDIO_NUX_FIRST_CALL_START` = 139.
+        MetaAiAudioNuxFirstCallStart,
+        /// `META_AI_AUDIO_NUX_END` = 140.
+        MetaAiAudioNuxEnd,
+        /// `META_AI_GROUP_CALL_NUX_ACCEPTED` = 141.
+        MetaAiGroupCallNuxAccepted,
+        /// `TAP_NETWORK_INFO` = 142.
+        TapNetworkInfo,
+        /// `TOGGLE_CENTER_STAGE_ON` = 143.
+        ToggleCenterStageOn,
+        /// `TOGGLE_CENTER_STAGE_OFF` = 144.
+        ToggleCenterStageOff,
+        /// `AR_ATTRIBUTION_BANNER_SHOWN` = 145.
+        ArAttributionBannerShown,
+        /// `AR_ATTRIBUTION_BANNER_BUTTON_TAPPED` = 146.
+        ArAttributionBannerButtonTapped,
+        /// `VIDEO_UPGRADE_PROMPT_SHOWN` = 147.
+        VideoUpgradePromptShown,
+        /// `VIDEO_UPGRADE_PROMPT_SWITCH` = 148.
+        VideoUpgradePromptSwitch,
+        /// `VIDEO_UPGRADE_PROMPT_CANCEL` = 149.
+        VideoUpgradePromptCancel,
+        /// `OPEN_POPOUT_WINDOW` = 150.
+        OpenPopoutWindow,
+        /// `RETURN_TO_MAIN_WINDOW` = 151.
+        ReturnToMainWindow,
+        /// `SELF_VIEW_ENLARGE` = 152.
+        SelfViewEnlarge,
+        /// `SELF_VIEW_NORMAL_SIZE` = 153.
+        SelfViewNormalSize,
+        /// `CALL_START_BLOCKED_BY_MIC_PERMISSION` = 154.
+        CallStartBlockedByMicPermission,
+        /// `CALL_START_BLOCKED_BY_CAMERA_PERMISSION` = 155.
+        CallStartBlockedByCameraPermission,
+    }
+
+    impl CallActionType {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::TapMute => 1,
+                Self::TapUnmute => 2,
+                Self::TapAddParticipant => 3,
+                Self::StartVoiceChat => 4,
+                Self::RingAll => 5,
+                Self::RejoinVoiceChat => 6,
+                Self::OpenVoiceChatBottomSheet => 7,
+                Self::ClickNotification => 8,
+                Self::TurnOnSpeaker => 9,
+                Self::TurnOffSpeaker => 10,
+                Self::TurnOnBluetooth => 11,
+                Self::TurnOffBluetooth => 12,
+                Self::MinimizeCall => 13,
+                Self::TapGoToChat => 14,
+                Self::OpenSearchBar => 15,
+                Self::TypeCharacter => 16,
+                Self::TapCancelAddParticipant => 17,
+                Self::TapDismissButton => 18,
+                Self::TapConfirmAddParticipant => 19,
+                Self::SelectContact => 20,
+                Self::OpenParticipantList => 21,
+                Self::RingParticipant => 22,
+                Self::Cancel => 23,
+                Self::EndCall => 24,
+                Self::OpenVoiceChatLobby => 25,
+                Self::ShowVoiceChatNotEligibleDialog => 26,
+                Self::FlipCamera => 27,
+                Self::TurnOnCamera => 28,
+                Self::TurnOffCamera => 29,
+                Self::ShowCallControl => 30,
+                Self::HideCallControl => 31,
+                Self::SwapSelfView => 32,
+                Self::TapE2Ee => 33,
+                Self::OpenFocusView => 34,
+                Self::MessageOtherFocusView => 35,
+                Self::MuteOtherFocusView => 36,
+                Self::MaximizeCall => 37,
+                Self::TapFavoritesAdd => 38,
+                Self::TapFavoritesDoneButton => 39,
+                Self::TapFavoritesCancelButton => 40,
+                Self::TapFavoritesEditButton => 41,
+                Self::TapFavoritesDeleteButton => 42,
+                Self::TapFavoritesSeeAll => 43,
+                Self::ReorderFavorites => 44,
+                Self::Paginate => 45,
+                Self::Pin => 46,
+                Self::Unpin => 47,
+                Self::SwitchToGalleryView => 48,
+                Self::SwitchToSpeakerView => 49,
+                Self::MuteOther => 50,
+                Self::RemoveUser => 51,
+                Self::TapMore => 52,
+                Self::TurnOnEarpiece => 53,
+                Self::TurnOffEarpiece => 54,
+                Self::TapDialerEntry => 55,
+                Self::TapDialerMessageButton => 56,
+                Self::TapDialerAddContact => 57,
+                Self::TapDialerCallButton => 58,
+                Self::TapDialerCallButtonNative => 59,
+                Self::TapDialerCancel => 60,
+                Self::TapArEffectsButton => 61,
+                Self::LongPressToOpenArEffects => 62,
+                Self::AdjustZoomLevel => 63,
+                Self::ScreenShareTooltipPresented => 64,
+                Self::AddParticipantTooltipPresented => 65,
+                Self::ArEffectTooltipPresented => 66,
+                Self::ScreenShareTooltipDismissedTimeout => 67,
+                Self::AddParticipantTooltipDismissedTimeout => 68,
+                Self::ArEffectTooltipDismissedTimeout => 69,
+                Self::ScreenShareTooltipDismissedButtonTap => 70,
+                Self::AddParticipantTooltipDismissedButtonTap => 71,
+                Self::ArEffectTooltipDismissedButtonTap => 72,
+                Self::ClickCallLinkShare => 73,
+                Self::TapWaveOne => 74,
+                Self::TapWaveAll => 75,
+                Self::TapChatHeaderAudioButton => 76,
+                Self::TapChatHeaderVideoButton => 77,
+                Self::TapChatHeaderAudioPlusButton => 78,
+                Self::TapConfirmAddParticipantFromChat => 79,
+                Self::EndCallToStartVoiceCall => 80,
+                Self::EndCallToStartVideoCall => 81,
+                Self::ClickViewUnknownPeerVideo => 82,
+                Self::ClickNotificationVideoUpgradeAutoAccept => 83,
+                Self::OpenAudioDeviceOptions => 84,
+                Self::OpenVideoDeviceOptions => 85,
+                Self::OpenDeviceOptions => 86,
+                Self::StartScreenShare => 87,
+                Self::TapReaction => 88,
+                Self::TapRaiseHand => 89,
+                Self::TapLowerHand => 90,
+                Self::OpenChat => 93,
+                Self::OpenVideoPicker => 94,
+                Self::OpenAudioPicker => 95,
+                Self::SwitchVideoSourceWearable => 96,
+                Self::SwitchVideoSourcePhone => 97,
+                Self::VideoSourcePickerTooltipPresented => 98,
+                Self::InviteBannerShown => 99,
+                Self::ClickBannerInviteButton => 100,
+                Self::InviteeJoinedBannerShown => 101,
+                Self::ClickBannerRingInviteeButton => 102,
+                Self::TapParticipant => 103,
+                Self::WearableAttributionSent => 104,
+                Self::WearableAttributionPresented => 105,
+                Self::TapKeepWaiting => 106,
+                Self::SelfViewHide => 107,
+                Self::SelfViewRestore => 108,
+                Self::DragResizeHscroll => 109,
+                Self::TapScreenShare => 110,
+                Self::ScreenShareVideoCallAccept => 111,
+                Self::ScreenShareVideoCallDecline => 112,
+                Self::MessageButtonCallHeader => 113,
+                Self::MessageSendInLinkedChat => 114,
+                Self::MessageButtonFirstPresented => 115,
+                Self::ToggleNoiseCancellationOn => 116,
+                Self::ToggleNoiseCancellationOff => 117,
+                Self::PresentNativeAudioRoutePicker => 118,
+                Self::DismissNativeAudioRoutePicker => 119,
+                Self::TapAddParticipantLgc => 120,
+                Self::AddParticipantConfirmedLgc => 121,
+                Self::ParticipantAddedToLgcGroupFailed => 123,
+                Self::ParticipantAddedToCallSuccess => 125,
+                Self::ParticipantAddedToCallFailed => 126,
+                Self::PickMetaAiParticipant => 127,
+                Self::MetaAiConnected => 128,
+                Self::TapConfirmRemoveMetaAi => 129,
+                Self::MetaAiAdderNux => 130,
+                Self::MetaAiParticipantNux => 131,
+                Self::MetaAiAddedBannerDisplayed => 132,
+                Self::MetaAiAddedBannerClick => 133,
+                Self::UnsupportedAppVersionError => 134,
+                Self::MetaAiAddServerError => 135,
+                Self::MetaAiNoAccessError => 136,
+                Self::MetaAiVideoCallError => 137,
+                Self::MetaAiAudioNuxNewStart => 138,
+                Self::MetaAiAudioNuxFirstCallStart => 139,
+                Self::MetaAiAudioNuxEnd => 140,
+                Self::MetaAiGroupCallNuxAccepted => 141,
+                Self::TapNetworkInfo => 142,
+                Self::ToggleCenterStageOn => 143,
+                Self::ToggleCenterStageOff => 144,
+                Self::ArAttributionBannerShown => 145,
+                Self::ArAttributionBannerButtonTapped => 146,
+                Self::VideoUpgradePromptShown => 147,
+                Self::VideoUpgradePromptSwitch => 148,
+                Self::VideoUpgradePromptCancel => 149,
+                Self::OpenPopoutWindow => 150,
+                Self::ReturnToMainWindow => 151,
+                Self::SelfViewEnlarge => 152,
+                Self::SelfViewNormalSize => 153,
+                Self::CallStartBlockedByMicPermission => 154,
+                Self::CallStartBlockedByCameraPermission => 155,
             }
         }
     }
@@ -4135,6 +5494,12 @@ pub mod enums {
         GroupInfoBottomSheetChatsTab,
         /// `GROUP_INFO_BOTTOM_SHEET_CALLS_TAB` = 89.
         GroupInfoBottomSheetCallsTab,
+        /// `CONTACTS_TAB` = 90.
+        ContactsTab,
+        /// `ALEXA_VUI` = 91.
+        AlexaVui,
+        /// `INCOMING_CALL_SCREEN` = 92.
+        IncomingCallScreen,
     }
 
     impl CallFromUi {
@@ -4230,6 +5595,9 @@ pub mod enums {
                 Self::CallInfoCallLinkMiniContactSheet => 87,
                 Self::GroupInfoBottomSheetChatsTab => 88,
                 Self::GroupInfoBottomSheetCallsTab => 89,
+                Self::ContactsTab => 90,
+                Self::AlexaVui => 91,
+                Self::IncomingCallScreen => 92,
             }
         }
     }
@@ -4782,6 +6150,28 @@ pub mod enums {
         ScreenShare,
         /// `UNKNOWN` = 18.
         Unknown,
+        /// `REMINDER` = 19.
+        Reminder,
+        /// `RECONFIGURE_BOT` = 20.
+        ReconfigureBot,
+        /// `READY` = 21.
+        Ready,
+        /// `RELAY_INFO_UPDATE` = 22.
+        RelayInfoUpdate,
+        /// `RAISE_HAND` = 23.
+        RaiseHand,
+        /// `SCREEN` = 24.
+        Screen,
+        /// `USER_ACTION` = 25.
+        UserAction,
+        /// `WAITING_ROOM_UPDATE` = 26.
+        WaitingRoomUpdate,
+        /// `SWITCHABLE` = 27.
+        Switchable,
+        /// `TRANSFER` = 28.
+        Transfer,
+        /// `ABPROP_BUCKET` = 29.
+        AbpropBucket,
     }
 
     impl CallStanzaType {
@@ -4807,6 +6197,17 @@ pub mod enums {
                 Self::Mute => 16,
                 Self::ScreenShare => 17,
                 Self::Unknown => 18,
+                Self::Reminder => 19,
+                Self::ReconfigureBot => 20,
+                Self::Ready => 21,
+                Self::RelayInfoUpdate => 22,
+                Self::RaiseHand => 23,
+                Self::Screen => 24,
+                Self::UserAction => 25,
+                Self::WaitingRoomUpdate => 26,
+                Self::Switchable => 27,
+                Self::Transfer => 28,
+                Self::AbpropBucket => 29,
             }
         }
     }
@@ -4892,6 +6293,14 @@ pub mod enums {
         FailedToSetVideoDisplaySurface,
         /// `FATAL_NACK` = 39.
         FatalNack,
+        /// `ACCOUNT_LOGGED_OUT` = 40.
+        AccountLoggedOut,
+        /// `E2E_SESSION_FAILURE` = 41.
+        E2ESessionFailure,
+        /// `OS_MEDIA_FAILURE` = 42.
+        OsMediaFailure,
+        /// `UNRECOGNIZED_TERMINATE_REASON` = 43.
+        UnrecognizedTerminateReason,
     }
 
     impl CallTermReason {
@@ -4937,6 +6346,10 @@ pub mod enums {
                 Self::VideoPortCreateError => 37,
                 Self::FailedToSetVideoDisplaySurface => 38,
                 Self::FatalNack => 39,
+                Self::AccountLoggedOut => 40,
+                Self::E2ESessionFailure => 41,
+                Self::OsMediaFailure => 42,
+                Self::UnrecognizedTerminateReason => 43,
             }
         }
     }
@@ -4953,6 +6366,59 @@ pub mod enums {
         pub const fn wire(self) -> i64 {
             match self {
                 Self::TestValue => 0,
+            }
+        }
+    }
+
+    /// `CALL_TRANSFER_RESULT` (`WAWebWamEnumCallTransferResult`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum CallTransferResult {
+        /// `CONNECTED` = 1.
+        Connected,
+        /// `NACK_RETRYABLE` = 2.
+        NackRetryable,
+        /// `NACK_TERMINAL` = 3.
+        NackTerminal,
+        /// `REJECTED` = 4.
+        Rejected,
+        /// `TIMEOUT` = 5.
+        Timeout,
+        /// `SETUP_FAILED` = 6.
+        SetupFailed,
+        /// `CANCELLED` = 7.
+        Cancelled,
+    }
+
+    impl CallTransferResult {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::Connected => 1,
+                Self::NackRetryable => 2,
+                Self::NackTerminal => 3,
+                Self::Rejected => 4,
+                Self::Timeout => 5,
+                Self::SetupFailed => 6,
+                Self::Cancelled => 7,
+            }
+        }
+    }
+
+    /// `CALL_TRANSFER_ROLE` (`WAWebWamEnumCallTransferRole`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum CallTransferRole {
+        /// `REQUESTER` = 1.
+        Requester,
+        /// `RECEIVER` = 2.
+        Receiver,
+    }
+
+    impl CallTransferRole {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::Requester => 1,
+                Self::Receiver => 2,
             }
         }
     }
@@ -4996,6 +6462,8 @@ pub mod enums {
         FcmPushPayload,
         /// `FBNS_PUSH_PAYLOAD` = 3.
         FbnsPushPayload,
+        /// `ADM_PUSH_PAYLOAD` = 4.
+        AdmPushPayload,
     }
 
     impl CallTrigger {
@@ -5006,6 +6474,7 @@ pub mod enums {
                 Self::OfflineStanza => 1,
                 Self::FcmPushPayload => 2,
                 Self::FbnsPushPayload => 3,
+                Self::AdmPushPayload => 4,
             }
         }
     }
@@ -5105,6 +6574,34 @@ pub mod enums {
                 Self::RimPush => 6,
                 Self::WnsPush => 7,
                 Self::GcmCallPush => 8,
+            }
+        }
+    }
+
+    /// `CALLER_DISPLAY_NAME_TYPE` (`WAWebWamEnumCallerDisplayNameType`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum CallerDisplayNameType {
+        /// `SAVED_NAME` = 1.
+        SavedName,
+        /// `PUSH_NAME` = 2.
+        PushName,
+        /// `USERNAME` = 3.
+        Username,
+        /// `PHONE_NUMBER` = 4.
+        PhoneNumber,
+        /// `UNKNOWN` = 5.
+        Unknown,
+    }
+
+    impl CallerDisplayNameType {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::SavedName => 1,
+                Self::PushName => 2,
+                Self::Username => 3,
+                Self::PhoneNumber => 4,
+                Self::Unknown => 5,
             }
         }
     }
@@ -5235,6 +6732,12 @@ pub mod enums {
         CredRequestFailedTimeout,
         /// `CRED_REQUEST_FAILED_ERROR` = 12.
         CredRequestFailedError,
+        /// `LID_VALIDATION` = 13.
+        LidValidation,
+        /// `NOISE_AUTH_CHALLENGE` = 14.
+        NoiseAuthChallenge,
+        /// `NOISE_AUTH_TOKEN` = 15.
+        NoiseAuthToken,
     }
 
     impl CanonicalEntRecoveryCompanionEvent {
@@ -5254,6 +6757,28 @@ pub mod enums {
                 Self::CredRequestSucceededViaRecovery => 10,
                 Self::CredRequestFailedTimeout => 11,
                 Self::CredRequestFailedError => 12,
+                Self::LidValidation => 13,
+                Self::NoiseAuthChallenge => 14,
+                Self::NoiseAuthToken => 15,
+            }
+        }
+    }
+
+    /// `CAPI_PAIR_BUSINESS_CHANNEL_TYPE` (`WAWebWamEnumCapiPairBusinessChannelType`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum CapiPairBusinessChannelType {
+        /// `CLOUD_API` = 1.
+        CloudApi,
+        /// `COEX` = 2.
+        Coex,
+    }
+
+    impl CapiPairBusinessChannelType {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::CloudApi => 1,
+                Self::Coex => 2,
             }
         }
     }
@@ -5596,6 +7121,8 @@ pub mod enums {
         CatalogEntryPointBusinessHome,
         /// `CATALOG_ENTRY_POINT_LEARNING_HUB` = 26.
         CatalogEntryPointLearningHub,
+        /// `CATALOG_ENTRY_POINT_TRUST_CARD_V2` = 27.
+        CatalogEntryPointTrustCardV2,
     }
 
     impl CatalogEntryPoint {
@@ -5628,6 +7155,7 @@ pub mod enums {
                 Self::CatalogEntryPointBizAiHome => 24,
                 Self::CatalogEntryPointBusinessHome => 25,
                 Self::CatalogEntryPointLearningHub => 26,
+                Self::CatalogEntryPointTrustCardV2 => 27,
             }
         }
     }
@@ -6208,6 +7736,8 @@ pub mod enums {
         ArchivedChats,
         /// `NEWSLETTER_CREATION_CHAT_LIST` = 29.
         NewsletterCreationChatList,
+        /// `CHANNELS_MIGRATION` = 30.
+        ChannelsMigration,
     }
 
     impl ChannelEntryPoint {
@@ -6244,6 +7774,7 @@ pub mod enums {
                 Self::ChatList => 27,
                 Self::ArchivedChats => 28,
                 Self::NewsletterCreationChatList => 29,
+                Self::ChannelsMigration => 30,
             }
         }
     }
@@ -6372,6 +7903,14 @@ pub mod enums {
         AdminProfileSettingEnable,
         /// `ADMIN_PROFILE_SETTING_DISABLE` = 17.
         AdminProfileSettingDisable,
+        /// `PIN` = 18.
+        Pin,
+        /// `UNPIN` = 19.
+        Unpin,
+        /// `ARCHIVE` = 20.
+        Archive,
+        /// `UNARCHIVE` = 21.
+        Unarchive,
     }
 
     impl ChannelEventType {
@@ -6395,6 +7934,10 @@ pub mod enums {
                 Self::AdminProfileDelete => 15,
                 Self::AdminProfileSettingEnable => 16,
                 Self::AdminProfileSettingDisable => 17,
+                Self::Pin => 18,
+                Self::Unpin => 19,
+                Self::Archive => 20,
+                Self::Unarchive => 21,
             }
         }
     }
@@ -6558,6 +8101,65 @@ pub mod enums {
         }
     }
 
+    /// `CHANNEL_POST_INTERACTION_TYPE` (`WAWebWamEnumChannelPostInteractionType`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum ChannelPostInteractionType {
+        /// `EXTERNAL_LINK_OPEN_TAP` = 1.
+        ExternalLinkOpenTap,
+        /// `EXTERNAL_LINK_COPY_TAP` = 2.
+        ExternalLinkCopyTap,
+        /// `INTERNAL_LINK_OPEN_TAP` = 3.
+        InternalLinkOpenTap,
+        /// `INTERNAL_LINK_COPY_TAP` = 4.
+        InternalLinkCopyTap,
+        /// `RESPONSE_DELETE` = 5.
+        ResponseDelete,
+    }
+
+    impl ChannelPostInteractionType {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::ExternalLinkOpenTap => 1,
+                Self::ExternalLinkCopyTap => 2,
+                Self::InternalLinkOpenTap => 3,
+                Self::InternalLinkCopyTap => 4,
+                Self::ResponseDelete => 5,
+            }
+        }
+    }
+
+    /// `CHANNEL_POST_LINK_PLACEMENT` (`WAWebWamEnumChannelPostLinkPlacement`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum ChannelPostLinkPlacement {
+        /// `POST_TEXT` = 1.
+        PostText,
+        /// `LINK_PREVIEW` = 2.
+        LinkPreview,
+        /// `VIDEO_PREVIEW` = 3.
+        VideoPreview,
+        /// `CONTEXT_MENU` = 4.
+        ContextMenu,
+        /// `MEDIA_CAPTION` = 5.
+        MediaCaption,
+        /// `CTA_BUTTON` = 6.
+        CtaButton,
+    }
+
+    impl ChannelPostLinkPlacement {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::PostText => 1,
+                Self::LinkPreview => 2,
+                Self::VideoPreview => 3,
+                Self::ContextMenu => 4,
+                Self::MediaCaption => 5,
+                Self::CtaButton => 6,
+            }
+        }
+    }
+
     /// `CHANNEL_PRODUCER_INSIGHTS_ACTION_TYPE` (`WAWebWamEnumChannelProducerInsightsActionType`).
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
     pub enum ChannelProducerInsightsActionType {
@@ -6674,6 +8276,10 @@ pub mod enums {
         BroadcastList,
         /// `CHANNEL` = 5.
         Channel,
+        /// `META_AI` = 6.
+        MetaAi,
+        /// `META_AI_THREAD` = 7.
+        MetaAiThread,
     }
 
     impl ChatActionChatType {
@@ -6685,6 +8291,8 @@ pub mod enums {
                 Self::Business => 3,
                 Self::BroadcastList => 4,
                 Self::Channel => 5,
+                Self::MetaAi => 6,
+                Self::MetaAiThread => 7,
             }
         }
     }
@@ -6714,6 +8322,10 @@ pub mod enums {
         DependentMessageRequestsFolder,
         /// `DEPENDENT_CONVERSATION_MESAGE_REQUEST` = 11.
         DependentConversationMesageRequest,
+        /// `SETTINGS` = 12.
+        Settings,
+        /// `MESSAGE` = 13.
+        Message,
     }
 
     impl ChatActionEntryPoint {
@@ -6731,6 +8343,8 @@ pub mod enums {
                 Self::SpamFolder => 9,
                 Self::DependentMessageRequestsFolder => 10,
                 Self::DependentConversationMesageRequest => 11,
+                Self::Settings => 12,
+                Self::Message => 13,
             }
         }
     }
@@ -6758,6 +8372,14 @@ pub mod enums {
         Read,
         /// `SUSPEND_CHAT_DELETE` = 10.
         SuspendChatDelete,
+        /// `UNARCHIVE` = 11.
+        Unarchive,
+        /// `UNPIN` = 12.
+        Unpin,
+        /// `ENABLE_ANNOUNCEMENTS` = 13.
+        EnableAnnouncements,
+        /// `DISABLE_ANNOUNCEMENTS` = 14.
+        DisableAnnouncements,
     }
 
     impl ChatActionType {
@@ -6774,6 +8396,10 @@ pub mod enums {
                 Self::Unread => 8,
                 Self::Read => 9,
                 Self::SuspendChatDelete => 10,
+                Self::Unarchive => 11,
+                Self::Unpin => 12,
+                Self::EnableAnnouncements => 13,
+                Self::DisableAnnouncements => 14,
             }
         }
     }
@@ -7417,6 +9043,26 @@ pub mod enums {
         AgentProfileView,
         /// `AGENT_REMOVE` = 284.
         AgentRemove,
+        /// `AI_QP_IMPRESSION` = 285.
+        AiQpImpression,
+        /// `AI_QP_TAP` = 286.
+        AiQpTap,
+        /// `GROUP_INVITE_ROW_CLICK` = 287.
+        GroupInviteRowClick,
+        /// `GROUP_INVITE_SHEET_JOIN_TAP` = 288.
+        GroupInviteSheetJoinTap,
+        /// `GROUP_INVITE_SHEET_DISMISSED` = 289.
+        GroupInviteSheetDismissed,
+        /// `GROUP_INVITE_ROW_DECLINE_TAP` = 290.
+        GroupInviteRowDeclineTap,
+        /// `AI_CHAT_ROW_IMPRESSION` = 291.
+        AiChatRowImpression,
+        /// `AI_FAB_IMPRESSION` = 292.
+        AiFabImpression,
+        /// `AI_ONBOARDING_ENTRY_IMPRESSION` = 293.
+        AiOnboardingEntryImpression,
+        /// `AI_ONBOARDING_THREAD_OPEN` = 294.
+        AiOnboardingThreadOpen,
     }
 
     impl ChatFilterActionTypes {
@@ -7702,6 +9348,16 @@ pub mod enums {
                 Self::AgentCreateFail => 282,
                 Self::AgentProfileView => 283,
                 Self::AgentRemove => 284,
+                Self::AiQpImpression => 285,
+                Self::AiQpTap => 286,
+                Self::GroupInviteRowClick => 287,
+                Self::GroupInviteSheetJoinTap => 288,
+                Self::GroupInviteSheetDismissed => 289,
+                Self::GroupInviteRowDeclineTap => 290,
+                Self::AiChatRowImpression => 291,
+                Self::AiFabImpression => 292,
+                Self::AiOnboardingEntryImpression => 293,
+                Self::AiOnboardingThreadOpen => 294,
             }
         }
     }
@@ -7783,6 +9439,16 @@ pub mod enums {
         CampaignReplies,
         /// `BUSINESS_FOLDER` = 28.
         BusinessFolder,
+        /// `TO_YOU` = 29.
+        ToYou,
+        /// `META_AI` = 30.
+        MetaAi,
+        /// `ONE_ON_ONE` = 31.
+        OneOnOne,
+        /// `EVENTS` = 32.
+        Events,
+        /// `POLLS` = 33.
+        Polls,
     }
 
     impl ChatFilterTypes {
@@ -7818,6 +9484,11 @@ pub mod enums {
                 Self::Drafts => 26,
                 Self::CampaignReplies => 27,
                 Self::BusinessFolder => 28,
+                Self::ToYou => 29,
+                Self::MetaAi => 30,
+                Self::OneOnOne => 31,
+                Self::Events => 32,
+                Self::Polls => 33,
             }
         }
     }
@@ -8161,6 +9832,103 @@ pub mod enums {
         }
     }
 
+    /// `CLICK_COMPONENT_TYPE` (`WAWebWamEnumClickComponentType`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum ClickComponentType {
+        /// `UNKNOWN` = 0.
+        Unknown,
+        /// `TEXT_WEB_URL` = 1.
+        TextWebUrl,
+        /// `TEXT_MARKDOWN_LINK` = 2.
+        TextMarkdownLink,
+        /// `TEXT_PHONE_NUMBER` = 3.
+        TextPhoneNumber,
+        /// `TEXT_EMAIL` = 4.
+        TextEmail,
+        /// `TEXT_ADDRESS` = 5.
+        TextAddress,
+        /// `TEXT_DATE_TIME` = 6.
+        TextDateTime,
+        /// `TEXT_OTP_CODE` = 7.
+        TextOtpCode,
+        /// `TEXT_PAYMENT_DETECTION` = 8.
+        TextPaymentDetection,
+        /// `TEXT_PAYMENT_LINK` = 9.
+        TextPaymentLink,
+        /// `LINK_PREVIEW` = 10.
+        LinkPreview,
+        /// `LINK_PREVIEW_INLINE_VIDEO` = 11.
+        LinkPreviewInlineVideo,
+        /// `CTWA_AD_HEADER` = 12.
+        CtwaAdHeader,
+        /// `HEADER_MEDIA` = 13.
+        HeaderMedia,
+        /// `HEADER_PRODUCT` = 14.
+        HeaderProduct,
+        /// `HEADER_LINK` = 15.
+        HeaderLink,
+        /// `BODY_LINK` = 16.
+        BodyLink,
+        /// `FOOTER_LINK` = 17.
+        FooterLink,
+        /// `BUTTON` = 18.
+        Button,
+        /// `LIST_OPEN` = 19.
+        ListOpen,
+        /// `LIST_ROW` = 20.
+        ListRow,
+        /// `PRODUCT_LIST_ITEM` = 21.
+        ProductListItem,
+        /// `CAROUSEL_CARD_MEDIA` = 22.
+        CarouselCardMedia,
+        /// `CAROUSEL_CARD_BUTTON` = 23.
+        CarouselCardButton,
+        /// `PRODUCT_CARD` = 24.
+        ProductCard,
+        /// `CATALOG_CARD` = 25.
+        CatalogCard,
+        /// `BUSINESS_PILL` = 26.
+        BusinessPill,
+        /// `BLOKS_WIDGET` = 27.
+        BloksWidget,
+    }
+
+    impl ClickComponentType {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::Unknown => 0,
+                Self::TextWebUrl => 1,
+                Self::TextMarkdownLink => 2,
+                Self::TextPhoneNumber => 3,
+                Self::TextEmail => 4,
+                Self::TextAddress => 5,
+                Self::TextDateTime => 6,
+                Self::TextOtpCode => 7,
+                Self::TextPaymentDetection => 8,
+                Self::TextPaymentLink => 9,
+                Self::LinkPreview => 10,
+                Self::LinkPreviewInlineVideo => 11,
+                Self::CtwaAdHeader => 12,
+                Self::HeaderMedia => 13,
+                Self::HeaderProduct => 14,
+                Self::HeaderLink => 15,
+                Self::BodyLink => 16,
+                Self::FooterLink => 17,
+                Self::Button => 18,
+                Self::ListOpen => 19,
+                Self::ListRow => 20,
+                Self::ProductListItem => 21,
+                Self::CarouselCardMedia => 22,
+                Self::CarouselCardButton => 23,
+                Self::ProductCard => 24,
+                Self::CatalogCard => 25,
+                Self::BusinessPill => 26,
+                Self::BloksWidget => 27,
+            }
+        }
+    }
+
     /// `CLIENT_GROUP_SIZE_BUCKET` (`WAWebWamEnumClientGroupSizeBucket`).
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
     pub enum ClientGroupSizeBucket {
@@ -8274,6 +10042,87 @@ pub mod enums {
                 Self::ClientReadyToSend => 6,
                 Self::ClientEncrypt => 7,
                 Self::ClientPrekeysFetch => 8,
+            }
+        }
+    }
+
+    /// `CLOUD_API_SIGNAL_CTA_ACTION` (`WAWebWamEnumCloudApiSignalCtaAction`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum CloudApiSignalCtaAction {
+        /// `COPY_PIX_CODE` = 0.
+        CopyPixCode,
+        /// `COPY_PIX_KEY` = 1.
+        CopyPixKey,
+        /// `COPY_BOLETO_CODE` = 2.
+        CopyBoletoCode,
+        /// `PAY_WITH_PIX` = 3.
+        PayWithPix,
+        /// `OPEN_PAYMENT_LINK` = 4.
+        OpenPaymentLink,
+        /// `REVIEW_AND_PAY` = 5.
+        ReviewAndPay,
+        /// `VIEW_DETAILS` = 6.
+        ViewDetails,
+        /// `PAY_WITH_CARD` = 7.
+        PayWithCard,
+        /// `OFFSITE_CARD` = 8.
+        OffsiteCard,
+        /// `MORE_OPTIONS` = 9.
+        MoreOptions,
+    }
+
+    impl CloudApiSignalCtaAction {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::CopyPixCode => 0,
+                Self::CopyPixKey => 1,
+                Self::CopyBoletoCode => 2,
+                Self::PayWithPix => 3,
+                Self::OpenPaymentLink => 4,
+                Self::ReviewAndPay => 5,
+                Self::ViewDetails => 6,
+                Self::PayWithCard => 7,
+                Self::OffsiteCard => 8,
+                Self::MoreOptions => 9,
+            }
+        }
+    }
+
+    /// `CLOUD_API_SIGNAL_TEMPLATE_TYPE` (`WAWebWamEnumCloudApiSignalTemplateType`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum CloudApiSignalTemplateType {
+        /// `ORDER_DETAILS` = 0.
+        OrderDetails,
+        /// `PAYMENT_REQUEST` = 1.
+        PaymentRequest,
+    }
+
+    impl CloudApiSignalTemplateType {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::OrderDetails => 0,
+                Self::PaymentRequest => 1,
+            }
+        }
+    }
+
+    /// `CLOUD_API_SIGNAL_TYPE` (`WAWebWamEnumCloudApiSignalType`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum CloudApiSignalType {
+        /// `PAYMENT_TEMPLATE_CLICK` = 0.
+        PaymentTemplateClick,
+        /// `URL_CTA_CLICK` = 1.
+        UrlCtaClick,
+    }
+
+    impl CloudApiSignalType {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::PaymentTemplateClick => 0,
+                Self::UrlCtaClick => 1,
             }
         }
     }
@@ -8690,6 +10539,8 @@ pub mod enums {
         Impression,
         /// `INVITE_SEND` = 1.
         InviteSend,
+        /// `INVITE_INTENT` = 2.
+        InviteIntent,
     }
 
     impl CompanionInviteActionType {
@@ -8698,6 +10549,7 @@ pub mod enums {
             match self {
                 Self::Impression => 0,
                 Self::InviteSend => 1,
+                Self::InviteIntent => 2,
             }
         }
     }
@@ -8863,6 +10715,59 @@ pub mod enums {
                 Self::Hostname => 0,
                 Self::Ip4 => 1,
                 Self::Ip6 => 2,
+            }
+        }
+    }
+
+    /// `CONNECTOR_PERMISSION_FLOW` (`WAWebWamEnumConnectorPermissionFlow`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum ConnectorPermissionFlow {
+        /// `UNKNOWN` = 0.
+        Unknown,
+        /// `NEW_AUTH_NEEDED` = 1.
+        NewAuthNeeded,
+        /// `DEVICE` = 2.
+        Device,
+    }
+
+    impl ConnectorPermissionFlow {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::Unknown => 0,
+                Self::NewAuthNeeded => 1,
+                Self::Device => 2,
+            }
+        }
+    }
+
+    /// `CONNECTOR_TYPE` (`WAWebWamEnumConnectorType`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum ConnectorType {
+        /// `UNKNOWN` = 0.
+        Unknown,
+        /// `WEB` = 1.
+        Web,
+        /// `NATIVE` = 2.
+        Native,
+        /// `DEVICE` = 3.
+        Device,
+        /// `CUSTOM` = 4.
+        Custom,
+        /// `FIRST_PARTY` = 5.
+        FirstParty,
+    }
+
+    impl ConnectorType {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::Unknown => 0,
+                Self::Web => 1,
+                Self::Native => 2,
+                Self::Device => 3,
+                Self::Custom => 4,
+                Self::FirstParty => 5,
             }
         }
     }
@@ -9457,6 +11362,59 @@ pub mod enums {
         }
     }
 
+    /// `CREATION_FAILURE_REASON` (`WAWebWamEnumCreationFailureReason`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum CreationFailureReason {
+        /// `OFFLINE` = 1.
+        Offline,
+        /// `SERVER_ERROR` = 2.
+        ServerError,
+        /// `TIMEOUT` = 3.
+        Timeout,
+        /// `UNKNOWN` = 4.
+        Unknown,
+        /// `BOT_LIMIT_REACHED` = 5.
+        BotLimitReached,
+        /// `ACCOUNT_API_NOT_ENABLED` = 6.
+        AccountApiNotEnabled,
+        /// `REGISTRATION_IN_PROGRESS` = 7.
+        RegistrationInProgress,
+    }
+
+    impl CreationFailureReason {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::Offline => 1,
+                Self::ServerError => 2,
+                Self::Timeout => 3,
+                Self::Unknown => 4,
+                Self::BotLimitReached => 5,
+                Self::AccountApiNotEnabled => 6,
+                Self::RegistrationInProgress => 7,
+            }
+        }
+    }
+
+    /// `CREATION_STATUS` (`WAWebWamEnumCreationStatus`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum CreationStatus {
+        /// `CREATED` = 1.
+        Created,
+        /// `FAILED` = 2.
+        Failed,
+    }
+
+    impl CreationStatus {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::Created => 1,
+                Self::Failed => 2,
+            }
+        }
+    }
+
     /// `CROSSPOST_DESTINATION_TYPE` (`WAWebWamEnumCrosspostDestinationType`).
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
     pub enum CrosspostDestinationType {
@@ -9674,6 +11632,8 @@ pub mod enums {
         CallOver120S,
         /// `BIZ_CONV_FEEDBACK` = 30.
         BizConvFeedback,
+        /// `PROFILE_VISIT` = 31.
+        ProfileVisit,
     }
 
     impl Ctwa1pdConversionType {
@@ -9711,6 +11671,7 @@ pub mod enums {
                 Self::MessageOnDelivery => 28,
                 Self::CallOver120S => 29,
                 Self::BizConvFeedback => 30,
+                Self::ProfileVisit => 31,
             }
         }
     }
@@ -10557,6 +12518,30 @@ pub mod enums {
         DeepLinkSettingsAccountPassword,
         /// `DEEP_LINK_BUSINESS_FOLDER` = 256.
         DeepLinkBusinessFolder,
+        /// `DEEP_LINK_HATCH_INSTALL` = 257.
+        DeepLinkHatchInstall,
+        /// `DEEP_LINK_SETTINGS_SCAM_ALERT` = 258.
+        DeepLinkSettingsScamAlert,
+        /// `DEEP_LINK_PAYMENT_BR_ADD_PIX_KEY` = 261.
+        DeepLinkPaymentBrAddPixKey,
+        /// `DEEP_LINK_SMB_MX_CLABE` = 262.
+        DeepLinkSmbMxClabe,
+        /// `DEEP_LINK_SETTINGS_EVENTS_HOME` = 263.
+        DeepLinkSettingsEventsHome,
+        /// `DEEP_LINK_ADVANTAGE_PLUS_AUDIENCE` = 264.
+        DeepLinkAdvantagePlusAudience,
+        /// `DEEP_LINK_MIDFLIGHT_DURATION` = 265.
+        DeepLinkMidflightDuration,
+        /// `DEEP_LINK_SMB_UPR_PAYMENTS_HOME` = 272.
+        DeepLinkSmbUprPaymentsHome,
+        /// `DEEP_LINK_CHAT_THEME` = 273.
+        DeepLinkChatTheme,
+        /// `DEEP_LINK_PAYMENT_UPI_MOBILE_RECHARGES` = 274.
+        DeepLinkPaymentUpiMobileRecharges,
+        /// `DEEP_LINK_PAYMENT_UPI_BILL_PAYMENTS` = 275.
+        DeepLinkPaymentUpiBillPayments,
+        /// `DEEP_LINK_META_AI` = 276.
+        DeepLinkMetaAi,
     }
 
     impl DeepLinkType {
@@ -10818,6 +12803,18 @@ pub mod enums {
                 Self::DeepLinkAgeCollection => 254,
                 Self::DeepLinkSettingsAccountPassword => 255,
                 Self::DeepLinkBusinessFolder => 256,
+                Self::DeepLinkHatchInstall => 257,
+                Self::DeepLinkSettingsScamAlert => 258,
+                Self::DeepLinkPaymentBrAddPixKey => 261,
+                Self::DeepLinkSmbMxClabe => 262,
+                Self::DeepLinkSettingsEventsHome => 263,
+                Self::DeepLinkAdvantagePlusAudience => 264,
+                Self::DeepLinkMidflightDuration => 265,
+                Self::DeepLinkSmbUprPaymentsHome => 272,
+                Self::DeepLinkChatTheme => 273,
+                Self::DeepLinkPaymentUpiMobileRecharges => 274,
+                Self::DeepLinkPaymentUpiBillPayments => 275,
+                Self::DeepLinkMetaAi => 276,
             }
         }
     }
@@ -10910,6 +12907,10 @@ pub mod enums {
         Im,
         /// `MS_IPMESSAGING` = 4.
         MsIpmessaging,
+        /// `WHATSAPP` = 5.
+        Whatsapp,
+        /// `LAUNCH_ARGUMENTS` = 6.
+        LaunchArguments,
     }
 
     impl DefaultProtocolSchemeType {
@@ -10921,6 +12922,8 @@ pub mod enums {
                 Self::MsVoipVideo => 2,
                 Self::Im => 3,
                 Self::MsIpmessaging => 4,
+                Self::Whatsapp => 5,
+                Self::LaunchArguments => 6,
             }
         }
     }
@@ -11233,6 +13236,14 @@ pub mod enums {
         ArGlass,
         /// `WEARABLES_WHATSAPI` = 7.
         WearablesWhatsapi,
+        /// `AUTOMOTIVE` = 8.
+        Automotive,
+        /// `SMART_DISPLAY` = 9.
+        SmartDisplay,
+        /// `SMART_SPEAKER` = 10.
+        SmartSpeaker,
+        /// `AGENT` = 11.
+        Agent,
         /// `UNDEFINED` = 100.
         Undefined,
     }
@@ -11249,6 +13260,10 @@ pub mod enums {
                 Self::Foldable => 5,
                 Self::ArGlass => 6,
                 Self::WearablesWhatsapi => 7,
+                Self::Automotive => 8,
+                Self::SmartDisplay => 9,
+                Self::SmartSpeaker => 10,
+                Self::Agent => 11,
                 Self::Undefined => 100,
             }
         }
@@ -11958,6 +13973,10 @@ pub mod enums {
         RichOrderStatus,
         /// `WA_BACKUP` = 20.
         WaBackup,
+        /// `EVENT_PRESET` = 21.
+        EventPreset,
+        /// `EVENT_COVER` = 22.
+        EventCover,
     }
 
     impl DownloadOriginType {
@@ -11984,6 +14003,8 @@ pub mod enums {
                 Self::WamoPreferences => 18,
                 Self::RichOrderStatus => 19,
                 Self::WaBackup => 20,
+                Self::EventPreset => 21,
+                Self::EventCover => 22,
             }
         }
     }
@@ -12409,6 +14430,10 @@ pub mod enums {
         RevokeStanzaProtobufMismatch,
         /// `WASS_INVALID_ATTESTATION` = 116.
         WassInvalidAttestation,
+        /// `ERROR_LEASE_FETCH` = 117.
+        ErrorLeaseFetch,
+        /// `ERROR_TEE_IDENTITY_TOKEN` = 118.
+        ErrorTeeIdentityToken,
     }
 
     impl E2eFailureReason {
@@ -12532,6 +14557,8 @@ pub mod enums {
                 Self::InvalidDsm => 114,
                 Self::RevokeStanzaProtobufMismatch => 115,
                 Self::WassInvalidAttestation => 116,
+                Self::ErrorLeaseFetch => 117,
+                Self::ErrorTeeIdentityToken => 118,
             }
         }
     }
@@ -12916,6 +14943,8 @@ pub mod enums {
         Ad4AdBoostPopularAllStatuses,
         /// `CHANNEL_PROMO` = 7.
         ChannelPromo,
+        /// `STICKERS` = 8.
+        Stickers,
     }
 
     impl EngagementCardVariant {
@@ -12929,6 +14958,7 @@ pub mod enums {
                 Self::MimicryUpdatesTab => 5,
                 Self::Ad4AdBoostPopularAllStatuses => 6,
                 Self::ChannelPromo => 7,
+                Self::Stickers => 8,
             }
         }
     }
@@ -13120,6 +15150,12 @@ pub mod enums {
         AttachmentTray,
         /// `BIZ_PROFILE_CONNECTED_MEDIA` = 92.
         BizProfileConnectedMedia,
+        /// `BB_STATUS_UPSELL` = 93.
+        BbStatusUpsell,
+        /// `CONTENT_HUB` = 94.
+        ContentHub,
+        /// `BB_MY_STATUS_OVERFLOW_MENU` = 95.
+        BbMyStatusOverflowMenu,
     }
 
     impl EntryPoint {
@@ -13218,6 +15254,9 @@ pub mod enums {
                 Self::BbForwardModal => 90,
                 Self::AttachmentTray => 91,
                 Self::BizProfileConnectedMedia => 92,
+                Self::BbStatusUpsell => 93,
+                Self::ContentHub => 94,
+                Self::BbMyStatusOverflowMenu => 95,
             }
         }
     }
@@ -13431,6 +15470,721 @@ pub mod enums {
         }
     }
 
+    /// `EVENT_V2_ADD_TO_CALENDAR_ENTRY_POINT` (`WAWebWamEnumEventV2AddToCalendarEntryPoint`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum EventV2AddToCalendarEntryPoint {
+        /// `EVENT_DETAILS` = 1.
+        EventDetails,
+        /// `EVENT_MESSAGE_CTA` = 2.
+        EventMessageCta,
+        /// `EVENT_MESSAGE_CONTEXT_MENU` = 3.
+        EventMessageContextMenu,
+        /// `RSVP_SUCCESS_BOTTOM_SHEET` = 4.
+        RsvpSuccessBottomSheet,
+    }
+
+    impl EventV2AddToCalendarEntryPoint {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::EventDetails => 1,
+                Self::EventMessageCta => 2,
+                Self::EventMessageContextMenu => 3,
+                Self::RsvpSuccessBottomSheet => 4,
+            }
+        }
+    }
+
+    /// `EVENT_V2_CONTACT_PICKER_ACTION_TYPE` (`WAWebWamEnumEventV2ContactPickerActionType`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum EventV2ContactPickerActionType {
+        /// `ENTRY_POINT_STARTED` = 1.
+        EntryPointStarted,
+        /// `INVITATION_PICKER_SHOWN` = 2.
+        InvitationPickerShown,
+        /// `INVITATION_PICKER_DISMISSED` = 3.
+        InvitationPickerDismissed,
+        /// `INVITATION_SELECTED` = 4.
+        InvitationSelected,
+        /// `INVITATION_UNSELECTED` = 5.
+        InvitationUnselected,
+        /// `INVITATION_CONFIRMATION_SHOWN` = 6.
+        InvitationConfirmationShown,
+        /// `INVITATION_MESSAGE_SEND_TAPPED` = 7.
+        InvitationMessageSendTapped,
+        /// `INVITATION_MESSAGE_SENT_COMPLETED` = 8.
+        InvitationMessageSentCompleted,
+        /// `INVITATION_MESSAGE_SENT_FAILED` = 9.
+        InvitationMessageSentFailed,
+        /// `INVITATION_SMS_CONFIRMATION_SHOWN` = 10.
+        InvitationSmsConfirmationShown,
+        /// `INVITATION_SMS_CONFIRMATION_DISMISSED` = 11.
+        InvitationSmsConfirmationDismissed,
+        /// `INVITATION_SMS_CONFIRMATION_TAPPED` = 12.
+        InvitationSmsConfirmationTapped,
+        /// `INVITATION_OS_SMS_OPENED` = 13.
+        InvitationOsSmsOpened,
+        /// `INVITATION_SMS_SENT_COMPLETED` = 14.
+        InvitationSmsSentCompleted,
+        /// `INVITATION_SMS_SENT_FAILED` = 15.
+        InvitationSmsSentFailed,
+        /// `INVITATION_ADD_FAILED` = 16.
+        InvitationAddFailed,
+    }
+
+    impl EventV2ContactPickerActionType {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::EntryPointStarted => 1,
+                Self::InvitationPickerShown => 2,
+                Self::InvitationPickerDismissed => 3,
+                Self::InvitationSelected => 4,
+                Self::InvitationUnselected => 5,
+                Self::InvitationConfirmationShown => 6,
+                Self::InvitationMessageSendTapped => 7,
+                Self::InvitationMessageSentCompleted => 8,
+                Self::InvitationMessageSentFailed => 9,
+                Self::InvitationSmsConfirmationShown => 10,
+                Self::InvitationSmsConfirmationDismissed => 11,
+                Self::InvitationSmsConfirmationTapped => 12,
+                Self::InvitationOsSmsOpened => 13,
+                Self::InvitationSmsSentCompleted => 14,
+                Self::InvitationSmsSentFailed => 15,
+                Self::InvitationAddFailed => 16,
+            }
+        }
+    }
+
+    /// `EVENT_V2_CONTACT_PICKER_ENTRY_POINT` (`WAWebWamEnumEventV2ContactPickerEntryPoint`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum EventV2ContactPickerEntryPoint {
+        /// `EVENT_CREATION` = 1.
+        EventCreation,
+        /// `EVENT_DETAIL` = 2.
+        EventDetail,
+        /// `EVENT_MESSAGE_BUBBLE` = 3.
+        EventMessageBubble,
+    }
+
+    impl EventV2ContactPickerEntryPoint {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::EventCreation => 1,
+                Self::EventDetail => 2,
+                Self::EventMessageBubble => 3,
+            }
+        }
+    }
+
+    /// `EVENT_V2_CREATION_ACTION_TYPE` (`WAWebWamEnumEventV2CreationActionType`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum EventV2CreationActionType {
+        /// `ENTRY_POINT_STARTED` = 1.
+        EntryPointStarted,
+        /// `NUX_DISCLOSURE_SHOWN` = 2.
+        NuxDisclosureShown,
+        /// `NUX_DISCLOSURE_DISMISSED` = 3.
+        NuxDisclosureDismissed,
+        /// `SCREEN_LOADED` = 4.
+        ScreenLoaded,
+        /// `CREATION_SUBMITTED` = 5.
+        CreationSubmitted,
+        /// `CREATION_CANCELLED` = 6.
+        CreationCancelled,
+        /// `CREATION_COMPLETED` = 7.
+        CreationCompleted,
+        /// `CREATION_FAILED` = 8.
+        CreationFailed,
+        /// `SCREEN_DISMISSED` = 9.
+        ScreenDismissed,
+    }
+
+    impl EventV2CreationActionType {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::EntryPointStarted => 1,
+                Self::NuxDisclosureShown => 2,
+                Self::NuxDisclosureDismissed => 3,
+                Self::ScreenLoaded => 4,
+                Self::CreationSubmitted => 5,
+                Self::CreationCancelled => 6,
+                Self::CreationCompleted => 7,
+                Self::CreationFailed => 8,
+                Self::ScreenDismissed => 9,
+            }
+        }
+    }
+
+    /// `EVENT_V2_CREATION_ENTRY_POINT` (`WAWebWamEnumEventV2CreationEntryPoint`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum EventV2CreationEntryPoint {
+        /// `EVENTS_LIST_PAGE` = 1.
+        EventsListPage,
+        /// `INDIVIDUAL_CHAT_ATTACHMENT_TRAY` = 2.
+        IndividualChatAttachmentTray,
+        /// `GROUP_CHAT_ATTACHMENT_TRAY` = 3.
+        GroupChatAttachmentTray,
+        /// `NEW_CHAT` = 4.
+        NewChat,
+        /// `INDIVIDUAL_CHAT_DATE_DETECTOR` = 5.
+        IndividualChatDateDetector,
+        /// `GROUP_CHAT_DATE_DETECTOR` = 6.
+        GroupChatDateDetector,
+        /// `SCHEDULED_CALL_LIST` = 7.
+        ScheduledCallList,
+        /// `SCHEDULED_CALL_CALLS_TAB_H_SCROLL` = 8.
+        ScheduledCallCallsTabHScroll,
+        /// `SCHEDULED_CALL_NEW_CALL_PICKER` = 9.
+        ScheduledCallNewCallPicker,
+        /// `SCHEDULED_CALL_GROUP_CHAT` = 10.
+        ScheduledCallGroupChat,
+        /// `SCHEDULED_CALL_INDIVIDUAL_CHAT` = 11.
+        ScheduledCallIndividualChat,
+        /// `SCHEDULED_CALL_GROUP_INFO` = 12.
+        ScheduledCallGroupInfo,
+    }
+
+    impl EventV2CreationEntryPoint {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::EventsListPage => 1,
+                Self::IndividualChatAttachmentTray => 2,
+                Self::GroupChatAttachmentTray => 3,
+                Self::NewChat => 4,
+                Self::IndividualChatDateDetector => 5,
+                Self::GroupChatDateDetector => 6,
+                Self::ScheduledCallList => 7,
+                Self::ScheduledCallCallsTabHScroll => 8,
+                Self::ScheduledCallNewCallPicker => 9,
+                Self::ScheduledCallGroupChat => 10,
+                Self::ScheduledCallIndividualChat => 11,
+                Self::ScheduledCallGroupInfo => 12,
+            }
+        }
+    }
+
+    /// `EVENT_V2_ERROR_TYPE` (`WAWebWamEnumEventV2ErrorType`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum EventV2ErrorType {
+        /// `UNKNOWN` = 1.
+        Unknown,
+        /// `INTERNAL_SERVER_ERROR` = 2.
+        InternalServerError,
+        /// `ACCOUNT_REACHOUT_RESTRICTED` = 3.
+        AccountReachoutRestricted,
+        /// `PERMISSION_DENIED` = 4.
+        PermissionDenied,
+        /// `EVENT_WRITE_FAILED` = 5.
+        EventWriteFailed,
+        /// `EVENT_NOT_AVAILABLE` = 6.
+        EventNotAvailable,
+        /// `EVENT_NOT_EDITABLE` = 7.
+        EventNotEditable,
+        /// `INVALID_INPUT` = 8.
+        InvalidInput,
+        /// `MEDIA_ERROR` = 9.
+        MediaError,
+        /// `CALL_LINK_ERROR` = 10.
+        CallLinkError,
+        /// `GROUP_NOT_ELIGIBLE` = 11.
+        GroupNotEligible,
+        /// `EVENT_CANCELED` = 12.
+        EventCanceled,
+        /// `EVENT_SUSPENDED` = 13.
+        EventSuspended,
+        /// `NOT_CREATOR` = 14.
+        NotCreator,
+        /// `NOT_INVITED` = 15.
+        NotInvited,
+        /// `INVALID_TITLE` = 16.
+        InvalidTitle,
+        /// `INVALID_START_TIME` = 17.
+        InvalidStartTime,
+        /// `INVALID_END_TIME` = 18.
+        InvalidEndTime,
+        /// `INVALID_REMINDER_TIME` = 19.
+        InvalidReminderTime,
+        /// `INVALID_GUEST_LIMIT` = 20.
+        InvalidGuestLimit,
+        /// `INVALID_EXTRA_GUEST_COUNT` = 21.
+        InvalidExtraGuestCount,
+        /// `INVALID_CALL_LINK_MEDIA_TYPE` = 22.
+        InvalidCallLinkMediaType,
+        /// `INVALID_COVER_IMAGE_HANDLE` = 23.
+        InvalidCoverImageHandle,
+        /// `COVER_IMAGE_TOO_LARGE` = 24.
+        CoverImageTooLarge,
+        /// `COVER_IMAGE_UPLOAD_FAILED` = 25.
+        CoverImageUploadFailed,
+        /// `INVALID_ADDITIONAL_GUEST_LIMIT` = 26.
+        InvalidAdditionalGuestLimit,
+        /// `INVALID_ADDITIONAL_GUEST_COUNT` = 27.
+        InvalidAdditionalGuestCount,
+        /// `TOTAL_INVITE_LIMIT_EXCEEDED` = 28.
+        TotalInviteLimitExceeded,
+        /// `LOCAL_STORAGE_FAILURE` = 29.
+        LocalStorageFailure,
+        /// `NETWORK_UNAVAILABLE` = 30.
+        NetworkUnavailable,
+        /// `PARTIALLY_ADDED` = 31.
+        PartiallyAdded,
+        /// `CREATION_RATE_LIMITED` = 32.
+        CreationRateLimited,
+        /// `GROUP_ALREADY_EXISTS` = 33.
+        GroupAlreadyExists,
+        /// `GROUP_CREATION_DISABLED` = 34.
+        GroupCreationDisabled,
+        /// `GROUP_CREATION_RESTRICTED` = 35.
+        GroupCreationRestricted,
+        /// `GROUP_INVITE_UNAVAILABLE` = 36.
+        GroupInviteUnavailable,
+        /// `GROUP_FULL` = 37.
+        GroupFull,
+        /// `GROUP_CREATION_TIMEOUT` = 38.
+        GroupCreationTimeout,
+    }
+
+    impl EventV2ErrorType {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::Unknown => 1,
+                Self::InternalServerError => 2,
+                Self::AccountReachoutRestricted => 3,
+                Self::PermissionDenied => 4,
+                Self::EventWriteFailed => 5,
+                Self::EventNotAvailable => 6,
+                Self::EventNotEditable => 7,
+                Self::InvalidInput => 8,
+                Self::MediaError => 9,
+                Self::CallLinkError => 10,
+                Self::GroupNotEligible => 11,
+                Self::EventCanceled => 12,
+                Self::EventSuspended => 13,
+                Self::NotCreator => 14,
+                Self::NotInvited => 15,
+                Self::InvalidTitle => 16,
+                Self::InvalidStartTime => 17,
+                Self::InvalidEndTime => 18,
+                Self::InvalidReminderTime => 19,
+                Self::InvalidGuestLimit => 20,
+                Self::InvalidExtraGuestCount => 21,
+                Self::InvalidCallLinkMediaType => 22,
+                Self::InvalidCoverImageHandle => 23,
+                Self::CoverImageTooLarge => 24,
+                Self::CoverImageUploadFailed => 25,
+                Self::InvalidAdditionalGuestLimit => 26,
+                Self::InvalidAdditionalGuestCount => 27,
+                Self::TotalInviteLimitExceeded => 28,
+                Self::LocalStorageFailure => 29,
+                Self::NetworkUnavailable => 30,
+                Self::PartiallyAdded => 31,
+                Self::CreationRateLimited => 32,
+                Self::GroupAlreadyExists => 33,
+                Self::GroupCreationDisabled => 34,
+                Self::GroupCreationRestricted => 35,
+                Self::GroupInviteUnavailable => 36,
+                Self::GroupFull => 37,
+                Self::GroupCreationTimeout => 38,
+            }
+        }
+    }
+
+    /// `EVENT_V2_HOST_ACTION_TYPE` (`WAWebWamEnumEventV2HostActionType`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum EventV2HostActionType {
+        /// `ENTRY_POINT_STARTED` = 1.
+        EntryPointStarted,
+        /// `DETAIL_PAGE_SHOWN` = 2.
+        DetailPageShown,
+        /// `EDIT_PAGE_SHOW` = 3.
+        EditPageShow,
+        /// `GUEST_LIST_VIEWED` = 4.
+        GuestListViewed,
+        /// `DELETE_INVITEE_TAPPED` = 5.
+        DeleteInviteeTapped,
+        /// `DELETE_INVITEE_COMPLETED` = 6.
+        DeleteInviteeCompleted,
+        /// `DELETE_INVITEE_FAILED` = 7.
+        DeleteInviteeFailed,
+        /// `EDIT_TAPPED` = 8.
+        EditTapped,
+        /// `EDIT_CANCELED` = 9.
+        EditCanceled,
+        /// `FIELD_UPDATED` = 10.
+        FieldUpdated,
+        /// `EDIT_SUBMITTED` = 11.
+        EditSubmitted,
+        /// `EDIT_COMPLETED` = 12.
+        EditCompleted,
+        /// `EDIT_FAILED` = 13.
+        EditFailed,
+        /// `EDIT_PAGE_DISMISSED` = 14.
+        EditPageDismissed,
+        /// `DELETE_EVENT_TAPPED` = 15.
+        DeleteEventTapped,
+        /// `DELETE_EVENT_COMPLETED` = 16.
+        DeleteEventCompleted,
+        /// `DELETE_EVENT_FAILED` = 17.
+        DeleteEventFailed,
+        /// `DETAIL_PAGE_DISMISSED` = 18.
+        DetailPageDismissed,
+        /// `CREATE_GROUP_ROW_SHOWN` = 19.
+        CreateGroupRowShown,
+        /// `CREATE_GROUP_TAPPED` = 20.
+        CreateGroupTapped,
+        /// `CREATE_GROUP_SCREEN_SHOWN` = 21.
+        CreateGroupScreenShown,
+        /// `CREATE_GROUP_SCREEN_DISMISSED` = 22.
+        CreateGroupScreenDismissed,
+        /// `CREATE_GROUP_SUBMITTED` = 23.
+        CreateGroupSubmitted,
+        /// `CREATE_GROUP_COMPLETED` = 24.
+        CreateGroupCompleted,
+        /// `CREATE_GROUP_FAILED` = 25.
+        CreateGroupFailed,
+        /// `GROUP_EVENT_MESSAGE_SENT` = 26.
+        GroupEventMessageSent,
+        /// `GROUP_EVENT_MESSAGE_FAILED` = 27.
+        GroupEventMessageFailed,
+        /// `GROUP_PHOTO_FAILED` = 28.
+        GroupPhotoFailed,
+        /// `VIEW_GROUP_TAPPED` = 29.
+        ViewGroupTapped,
+        /// `CREATE_GROUP_COMPLETED_AFTER_TIMEOUT` = 30.
+        CreateGroupCompletedAfterTimeout,
+    }
+
+    impl EventV2HostActionType {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::EntryPointStarted => 1,
+                Self::DetailPageShown => 2,
+                Self::EditPageShow => 3,
+                Self::GuestListViewed => 4,
+                Self::DeleteInviteeTapped => 5,
+                Self::DeleteInviteeCompleted => 6,
+                Self::DeleteInviteeFailed => 7,
+                Self::EditTapped => 8,
+                Self::EditCanceled => 9,
+                Self::FieldUpdated => 10,
+                Self::EditSubmitted => 11,
+                Self::EditCompleted => 12,
+                Self::EditFailed => 13,
+                Self::EditPageDismissed => 14,
+                Self::DeleteEventTapped => 15,
+                Self::DeleteEventCompleted => 16,
+                Self::DeleteEventFailed => 17,
+                Self::DetailPageDismissed => 18,
+                Self::CreateGroupRowShown => 19,
+                Self::CreateGroupTapped => 20,
+                Self::CreateGroupScreenShown => 21,
+                Self::CreateGroupScreenDismissed => 22,
+                Self::CreateGroupSubmitted => 23,
+                Self::CreateGroupCompleted => 24,
+                Self::CreateGroupFailed => 25,
+                Self::GroupEventMessageSent => 26,
+                Self::GroupEventMessageFailed => 27,
+                Self::GroupPhotoFailed => 28,
+                Self::ViewGroupTapped => 29,
+                Self::CreateGroupCompletedAfterTimeout => 30,
+            }
+        }
+    }
+
+    /// `EVENT_V2_HOST_ENTRY_POINT` (`WAWebWamEnumEventV2HostEntryPoint`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum EventV2HostEntryPoint {
+        /// `EVENT_LIST` = 1.
+        EventList,
+        /// `EVENT_MESSAGE` = 2.
+        EventMessage,
+        /// `EVENT_LINK` = 3.
+        EventLink,
+        /// `NOTIFICATION` = 4.
+        Notification,
+        /// `EVENT_CREATION` = 5.
+        EventCreation,
+        /// `CALLS_TAB_UPCOMING_BANNER` = 6.
+        CallsTabUpcomingBanner,
+        /// `EVENT_MESSAGE_EDIT_CTA` = 7.
+        EventMessageEditCta,
+        /// `EVENT_CREATION_IN_CHAT` = 8.
+        EventCreationInChat,
+    }
+
+    impl EventV2HostEntryPoint {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::EventList => 1,
+                Self::EventMessage => 2,
+                Self::EventLink => 3,
+                Self::Notification => 4,
+                Self::EventCreation => 5,
+                Self::CallsTabUpcomingBanner => 6,
+                Self::EventMessageEditCta => 7,
+                Self::EventCreationInChat => 8,
+            }
+        }
+    }
+
+    /// `EVENT_V2_INVITEE_ACTION_TYPE` (`WAWebWamEnumEventV2InviteeActionType`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum EventV2InviteeActionType {
+        /// `ENTRY_POINT_STARTED` = 1.
+        EntryPointStarted,
+        /// `DETAIL_PAGE_SHOWN` = 2.
+        DetailPageShown,
+        /// `PREVIEW_PAGE_SHOWN` = 3.
+        PreviewPageShown,
+        /// `RSVP_TAPPED` = 4.
+        RsvpTapped,
+        /// `RSVP_CONFIRMATION_SHOWN` = 5.
+        RsvpConfirmationShown,
+        /// `RSVP_CONFIRMATION_DISMISSED` = 6.
+        RsvpConfirmationDismissed,
+        /// `RSVP_COMPLETED` = 7.
+        RsvpCompleted,
+        /// `RSVP_FAILED` = 8.
+        RsvpFailed,
+        /// `LEAVE_TAPPED` = 9.
+        LeaveTapped,
+        /// `LEAVE_COMPLETED` = 10.
+        LeaveCompleted,
+        /// `LEAVE_FAILED` = 11.
+        LeaveFailed,
+        /// `REPORT_TAPPED` = 12.
+        ReportTapped,
+        /// `REPORT_COMPLETED` = 13.
+        ReportCompleted,
+        /// `REPORT_FAILED` = 14.
+        ReportFailed,
+        /// `LEAVE_AND_REPORT_TAPPED` = 15.
+        LeaveAndReportTapped,
+        /// `LEAVE_AND_REPORT_COMPLETED` = 16.
+        LeaveAndReportCompleted,
+        /// `LEAVE_AND_REPORT_FAILED` = 17.
+        LeaveAndReportFailed,
+        /// `DETAIL_PAGE_DISMISSED` = 18.
+        DetailPageDismissed,
+        /// `PREVIEW_PAGE_DISMISSED` = 19.
+        PreviewPageDismissed,
+        /// `RSVP_SHEET_SHOWN` = 20.
+        RsvpSheetShown,
+        /// `RSVP_SHEET_DISMISSED` = 21.
+        RsvpSheetDismissed,
+        /// `RSVP_SHEET_OPTION_TAPPED` = 22.
+        RsvpSheetOptionTapped,
+        /// `RSVP_CONFIRMATION_ADD_TO_CALENDAR_TAPPED` = 23.
+        RsvpConfirmationAddToCalendarTapped,
+        /// `NMORE_ROW_TAPPED` = 24.
+        NmoreRowTapped,
+        /// `INVITED_ROW_TAPPED` = 25.
+        InvitedRowTapped,
+        /// `UNKNOWN_GUEST_SHEET_SHOWN` = 26.
+        UnknownGuestSheetShown,
+        /// `UNKNOWN_GUEST_SHEET_DISMISSED` = 27.
+        UnknownGuestSheetDismissed,
+        /// `JOIN_GROUP_ROW_SHOWN` = 28.
+        JoinGroupRowShown,
+        /// `JOIN_GROUP_TAPPED` = 29.
+        JoinGroupTapped,
+        /// `JOIN_GROUP_RSVP_PROMPT_SHOWN` = 30.
+        JoinGroupRsvpPromptShown,
+        /// `JOIN_GROUP_COMPLETED` = 31.
+        JoinGroupCompleted,
+        /// `JOIN_GROUP_FAILED` = 32.
+        JoinGroupFailed,
+        /// `VIEW_GROUP_TAPPED` = 33.
+        ViewGroupTapped,
+    }
+
+    impl EventV2InviteeActionType {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::EntryPointStarted => 1,
+                Self::DetailPageShown => 2,
+                Self::PreviewPageShown => 3,
+                Self::RsvpTapped => 4,
+                Self::RsvpConfirmationShown => 5,
+                Self::RsvpConfirmationDismissed => 6,
+                Self::RsvpCompleted => 7,
+                Self::RsvpFailed => 8,
+                Self::LeaveTapped => 9,
+                Self::LeaveCompleted => 10,
+                Self::LeaveFailed => 11,
+                Self::ReportTapped => 12,
+                Self::ReportCompleted => 13,
+                Self::ReportFailed => 14,
+                Self::LeaveAndReportTapped => 15,
+                Self::LeaveAndReportCompleted => 16,
+                Self::LeaveAndReportFailed => 17,
+                Self::DetailPageDismissed => 18,
+                Self::PreviewPageDismissed => 19,
+                Self::RsvpSheetShown => 20,
+                Self::RsvpSheetDismissed => 21,
+                Self::RsvpSheetOptionTapped => 22,
+                Self::RsvpConfirmationAddToCalendarTapped => 23,
+                Self::NmoreRowTapped => 24,
+                Self::InvitedRowTapped => 25,
+                Self::UnknownGuestSheetShown => 26,
+                Self::UnknownGuestSheetDismissed => 27,
+                Self::JoinGroupRowShown => 28,
+                Self::JoinGroupTapped => 29,
+                Self::JoinGroupRsvpPromptShown => 30,
+                Self::JoinGroupCompleted => 31,
+                Self::JoinGroupFailed => 32,
+                Self::ViewGroupTapped => 33,
+            }
+        }
+    }
+
+    /// `EVENT_V2_INVITEE_ENTRY_POINT` (`WAWebWamEnumEventV2InviteeEntryPoint`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum EventV2InviteeEntryPoint {
+        /// `EVENT_LIST` = 1.
+        EventList,
+        /// `EVENT_MESSAGE` = 2.
+        EventMessage,
+        /// `EVENT_LINK` = 3.
+        EventLink,
+        /// `NOTIFICATION` = 4.
+        Notification,
+        /// `CALLS_TAB_UPCOMING_BANNER` = 5.
+        CallsTabUpcomingBanner,
+        /// `POST_REGISTRATION_BOTTOM_SHEET` = 6.
+        PostRegistrationBottomSheet,
+    }
+
+    impl EventV2InviteeEntryPoint {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::EventList => 1,
+                Self::EventMessage => 2,
+                Self::EventLink => 3,
+                Self::Notification => 4,
+                Self::CallsTabUpcomingBanner => 5,
+                Self::PostRegistrationBottomSheet => 6,
+            }
+        }
+    }
+
+    /// `EVENT_V2_INVITEE_RSVP_VALUE` (`WAWebWamEnumEventV2InviteeRsvpValue`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum EventV2InviteeRsvpValue {
+        /// `GOING` = 1.
+        Going,
+        /// `GOING_WITH_GUEST` = 2.
+        GoingWithGuest,
+        /// `MAYBE` = 3.
+        Maybe,
+        /// `NOT_GOING` = 4.
+        NotGoing,
+    }
+
+    impl EventV2InviteeRsvpValue {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::Going => 1,
+                Self::GoingWithGuest => 2,
+                Self::Maybe => 3,
+                Self::NotGoing => 4,
+            }
+        }
+    }
+
+    /// `EVENT_V2_LIST_ACTION_TYPE` (`WAWebWamEnumEventV2ListActionType`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum EventV2ListActionType {
+        /// `ENTRY_POINT_STARTED` = 1.
+        EntryPointStarted,
+        /// `LIST_PAGE_SHOWN` = 2.
+        ListPageShown,
+        /// `ALL_TAPPED` = 3.
+        AllTapped,
+        /// `SCHEDULED_CALL_TAPPED` = 4.
+        ScheduledCallTapped,
+        /// `NOT_RESPONDED_TAPPED` = 5.
+        NotRespondedTapped,
+        /// `NEW_EVENT_TAPPED` = 6.
+        NewEventTapped,
+        /// `EVENT_CELL_TAPPED` = 7.
+        EventCellTapped,
+        /// `LIST_PAGE_DISMISSED` = 8.
+        ListPageDismissed,
+    }
+
+    impl EventV2ListActionType {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::EntryPointStarted => 1,
+                Self::ListPageShown => 2,
+                Self::AllTapped => 3,
+                Self::ScheduledCallTapped => 4,
+                Self::NotRespondedTapped => 5,
+                Self::NewEventTapped => 6,
+                Self::EventCellTapped => 7,
+                Self::ListPageDismissed => 8,
+            }
+        }
+    }
+
+    /// `EVENT_V2_LIST_ENTRY_POINT` (`WAWebWamEnumEventV2ListEntryPoint`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum EventV2ListEntryPoint {
+        /// `SETTINGS` = 1.
+        Settings,
+        /// `CALLS_TAB_MORE_MENU` = 2.
+        CallsTabMoreMenu,
+        /// `CALLS_TAB_UPCOMING_BANNER_MORE` = 3.
+        CallsTabUpcomingBannerMore,
+        /// `EVENT_CANCELED_PUSH_NOTIFICATION` = 4.
+        EventCanceledPushNotification,
+        /// `EVENT_CREATION_NUX` = 5.
+        EventCreationNux,
+        /// `CONTACT_INFO` = 6.
+        ContactInfo,
+        /// `GROUP_INFO` = 7.
+        GroupInfo,
+        /// `COMMUNITY` = 8.
+        Community,
+        /// `POST_REGISTRATION_BOTTOM_SHEET` = 9.
+        PostRegistrationBottomSheet,
+        /// `NAV_BAR_EVENTS_TAB` = 10.
+        NavBarEventsTab,
+        /// `OVERFLOW_MENU` = 11.
+        OverflowMenu,
+    }
+
+    impl EventV2ListEntryPoint {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::Settings => 1,
+                Self::CallsTabMoreMenu => 2,
+                Self::CallsTabUpcomingBannerMore => 3,
+                Self::EventCanceledPushNotification => 4,
+                Self::EventCreationNux => 5,
+                Self::ContactInfo => 6,
+                Self::GroupInfo => 7,
+                Self::Community => 8,
+                Self::PostRegistrationBottomSheet => 9,
+                Self::NavBarEventsTab => 10,
+                Self::OverflowMenu => 11,
+            }
+        }
+    }
+
     /// `EXPIRY_REASON` (`WAWebWamEnumExpiryReason`).
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
     pub enum ExpiryReason {
@@ -13450,6 +16204,10 @@ pub mod enums {
         PeerCompanionUnpair,
         /// `OTHER_DEVICE_UNPAIR` = 8.
         OtherDeviceUnpair,
+        /// `ACP2_ENABLED` = 9.
+        Acp2Enabled,
+        /// `ONE_TIME_SENDER_KEY` = 10.
+        OneTimeSenderKey,
     }
 
     impl ExpiryReason {
@@ -13464,6 +16222,8 @@ pub mod enums {
                 Self::KeyCorruption => 6,
                 Self::PeerCompanionUnpair => 7,
                 Self::OtherDeviceUnpair => 8,
+                Self::Acp2Enabled => 9,
+                Self::OneTimeSenderKey => 10,
             }
         }
     }
@@ -13537,6 +16297,430 @@ pub mod enums {
         }
     }
 
+    /// `EXPRESSION_USER_JOURNEY_ACTION` (`WAWebWamEnumExpressionUserJourneyAction`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum ExpressionUserJourneyAction {
+        /// `CLICK` = 1.
+        Click,
+        /// `CROP` = 2.
+        Crop,
+        /// `DRAW` = 3.
+        Draw,
+        /// `LONG_CLICK` = 4.
+        LongClick,
+        /// `START` = 5.
+        Start,
+        /// `SWIPE` = 6.
+        Swipe,
+        /// `SWITCH` = 7.
+        Switch,
+        /// `TRIM` = 8.
+        Trim,
+        /// `TYPE` = 9.
+        Type,
+        /// `PINCH` = 10.
+        Pinch,
+        /// `SLIDE` = 11.
+        Slide,
+        /// `DOUBLE_CLICK` = 12.
+        DoubleClick,
+        /// `SCROLL` = 13.
+        Scroll,
+        /// `MULTI_SELECT` = 14.
+        MultiSelect,
+        /// `SEND_STARTED` = 15.
+        SendStarted,
+        /// `SEND_COMPLETED` = 16.
+        SendCompleted,
+        /// `SYSTEM_PRESENTED` = 17.
+        SystemPresented,
+        /// `UNSELECT` = 18.
+        Unselect,
+        /// `SAVE_MEDIA` = 19.
+        SaveMedia,
+    }
+
+    impl ExpressionUserJourneyAction {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::Click => 1,
+                Self::Crop => 2,
+                Self::Draw => 3,
+                Self::LongClick => 4,
+                Self::Start => 5,
+                Self::Swipe => 6,
+                Self::Switch => 7,
+                Self::Trim => 8,
+                Self::Type => 9,
+                Self::Pinch => 10,
+                Self::Slide => 11,
+                Self::DoubleClick => 12,
+                Self::Scroll => 13,
+                Self::MultiSelect => 14,
+                Self::SendStarted => 15,
+                Self::SendCompleted => 16,
+                Self::SystemPresented => 17,
+                Self::Unselect => 18,
+                Self::SaveMedia => 19,
+            }
+        }
+    }
+
+    /// `EXPRESSION_USER_JOURNEY_ORIGIN` (`WAWebWamEnumExpressionUserJourneyOrigin`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum ExpressionUserJourneyOrigin {
+        /// `TEXT_STATUS_COMPOSER` = 5.
+        TextStatusComposer,
+        /// `STATUS_REPLY` = 6.
+        StatusReply,
+        /// `MEDIA_VIEW_REPLY` = 7.
+        MediaViewReply,
+        /// `MEDIA_ALBUM_REPLY` = 8.
+        MediaAlbumReply,
+        /// `MEDIA_COMPOSE_CAPTION` = 9.
+        MediaComposeCaption,
+        /// `SET_GROUP_PHOTO` = 10.
+        SetGroupPhoto,
+        /// `REACTIONS_TRAY` = 11.
+        ReactionsTray,
+        /// `PAYMENTS_VIEW` = 12.
+        PaymentsView,
+        /// `MEDIA_COMPOSER_SHAPE_PICKER` = 13.
+        MediaComposerShapePicker,
+        /// `QUICK_REPLY_SETTINGS_EDIT` = 14.
+        QuickReplySettingsEdit,
+        /// `SHARED_TEXT_PREVIEW_DIALOG` = 15.
+        SharedTextPreviewDialog,
+        /// `EDIT_MESSAGE` = 16.
+        EditMessage,
+        /// `SINGLE_SELECTED_MESSAGE` = 17.
+        SingleSelectedMessage,
+        /// `CREATE_NEW_GROUP` = 18.
+        CreateNewGroup,
+        /// `LIVE_LOCATION_COMMENT` = 19.
+        LiveLocationComment,
+        /// `BUSINESS_EDIT_PROFILE_DESCRIPTION` = 20.
+        BusinessEditProfileDescription,
+        /// `POPUP` = 21.
+        Popup,
+        /// `CART` = 22.
+        Cart,
+        /// `PROFILE_PHOTO_REMINDER` = 23.
+        ProfilePhotoReminder,
+        /// `PROFILE_BIO` = 24.
+        ProfileBio,
+        /// `ORDER_CANCEL_NOTE` = 25.
+        OrderCancelNote,
+        /// `PREMIUM_MESSAGE_COMPOSER` = 26.
+        PremiumMessageComposer,
+        /// `EMOJI_EDIT_TEXT_BOTTOM_SHEET` = 27.
+        EmojiEditTextBottomSheet,
+        /// `EMOJI_EDIT_TEXT_DIALOG` = 28.
+        EmojiEditTextDialog,
+        /// `REQUEST_NAME` = 29.
+        RequestName,
+        /// `REGISTER_NAME` = 30.
+        RegisterName,
+        /// `CONVERSATION` = 31.
+        Conversation,
+        /// `CHAT_BAR` = 32.
+        ChatBar,
+        /// `ATTACHMENT_ICON_LONG_CLICK` = 33.
+        AttachmentIconLongClick,
+        /// `NEW_LIST_CREATION` = 34.
+        NewListCreation,
+        /// `SETUP_NEW_USER_PROFILE` = 35.
+        SetupNewUserProfile,
+    }
+
+    impl ExpressionUserJourneyOrigin {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::TextStatusComposer => 5,
+                Self::StatusReply => 6,
+                Self::MediaViewReply => 7,
+                Self::MediaAlbumReply => 8,
+                Self::MediaComposeCaption => 9,
+                Self::SetGroupPhoto => 10,
+                Self::ReactionsTray => 11,
+                Self::PaymentsView => 12,
+                Self::MediaComposerShapePicker => 13,
+                Self::QuickReplySettingsEdit => 14,
+                Self::SharedTextPreviewDialog => 15,
+                Self::EditMessage => 16,
+                Self::SingleSelectedMessage => 17,
+                Self::CreateNewGroup => 18,
+                Self::LiveLocationComment => 19,
+                Self::BusinessEditProfileDescription => 20,
+                Self::Popup => 21,
+                Self::Cart => 22,
+                Self::ProfilePhotoReminder => 23,
+                Self::ProfileBio => 24,
+                Self::OrderCancelNote => 25,
+                Self::PremiumMessageComposer => 26,
+                Self::EmojiEditTextBottomSheet => 27,
+                Self::EmojiEditTextDialog => 28,
+                Self::RequestName => 29,
+                Self::RegisterName => 30,
+                Self::Conversation => 31,
+                Self::ChatBar => 32,
+                Self::AttachmentIconLongClick => 33,
+                Self::NewListCreation => 34,
+                Self::SetupNewUserProfile => 35,
+            }
+        }
+    }
+
+    /// `EXPRESSION_USER_JOURNEY_SCREEN` (`WAWebWamEnumExpressionUserJourneyScreen`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum ExpressionUserJourneyScreen {
+        /// `ALL_STICKERS_TAB` = 1.
+        AllStickersTab,
+        /// `AVATARS_SEARCH_TAB` = 2.
+        AvatarsSearchTab,
+        /// `AVATARS_TAB` = 3.
+        AvatarsTab,
+        /// `EMOJIS_TAB` = 4.
+        EmojisTab,
+        /// `GIFS_SEARCH_TAB` = 5.
+        GifsSearchTab,
+        /// `GIFS_TAB` = 6.
+        GifsTab,
+        /// `MY_STICKERS_TAB` = 7.
+        MyStickersTab,
+        /// `STICKER_PACK_INFO` = 8.
+        StickerPackInfo,
+        /// `STICKERS_SEARCH_TAB` = 9.
+        StickersSearchTab,
+        /// `STICKERS_TAB` = 10.
+        StickersTab,
+        /// `EMOJIS_SEARCH_TAB` = 11.
+        EmojisSearchTab,
+        /// `STICKERS_TAB_FAVOURITES` = 12.
+        StickersTabFavourites,
+        /// `STICKERS_TAB_RECENT` = 13.
+        StickersTabRecent,
+        /// `STICKERS_TAB_PACK` = 14.
+        StickersTabPack,
+        /// `EDITS_TAB` = 15.
+        EditsTab,
+        /// `STICKER_MAKER_DIALOG` = 16.
+        StickerMakerDialog,
+        /// `REWRITE_TAB` = 17.
+        RewriteTab,
+        /// `STICKER_MAKER` = 18.
+        StickerMaker,
+        /// `PREMIUM_STICKERS_TAB` = 19.
+        PremiumStickersTab,
+    }
+
+    impl ExpressionUserJourneyScreen {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::AllStickersTab => 1,
+                Self::AvatarsSearchTab => 2,
+                Self::AvatarsTab => 3,
+                Self::EmojisTab => 4,
+                Self::GifsSearchTab => 5,
+                Self::GifsTab => 6,
+                Self::MyStickersTab => 7,
+                Self::StickerPackInfo => 8,
+                Self::StickersSearchTab => 9,
+                Self::StickersTab => 10,
+                Self::EmojisSearchTab => 11,
+                Self::StickersTabFavourites => 12,
+                Self::StickersTabRecent => 13,
+                Self::StickersTabPack => 14,
+                Self::EditsTab => 15,
+                Self::StickerMakerDialog => 16,
+                Self::RewriteTab => 17,
+                Self::StickerMaker => 18,
+                Self::PremiumStickersTab => 19,
+            }
+        }
+    }
+
+    /// `EXPRESSION_USER_JOURNEY_TARGET` (`WAWebWamEnumExpressionUserJourneyTarget`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum ExpressionUserJourneyTarget {
+        /// `ADD_TO_FAVOURITES` = 1.
+        AddToFavourites,
+        /// `ALL_STICKERS_TAB` = 2.
+        AllStickersTab,
+        /// `AVATAR` = 3.
+        Avatar,
+        /// `AVATAR_STYLE` = 4.
+        AvatarStyle,
+        /// `AVATAR_TAB_ICON` = 5.
+        AvatarTabIcon,
+        /// `CANCEL` = 6.
+        Cancel,
+        /// `CANCEL_DELETE` = 7.
+        CancelDelete,
+        /// `CONFIRM_DELETE` = 8.
+        ConfirmDelete,
+        /// `CREATE_FROM_GENAI` = 9.
+        CreateFromGenai,
+        /// `CREATE_FROM_PHOTO` = 10.
+        CreateFromPhoto,
+        /// `CREATE_ICON` = 11.
+        CreateIcon,
+        /// `DELETE` = 12.
+        Delete,
+        /// `DELETE_BUTTON` = 13.
+        DeleteButton,
+        /// `DELETE_ICON` = 14.
+        DeleteIcon,
+        /// `DOWNLOAD_BUTTON` = 15.
+        DownloadButton,
+        /// `DOWNLOAD_ICON` = 16.
+        DownloadIcon,
+        /// `EMOJI` = 17.
+        Emoji,
+        /// `EMOJI_STYLE` = 18.
+        EmojiStyle,
+        /// `EMOJI_TAB_ICON` = 19.
+        EmojiTabIcon,
+        /// `EXPRESSION_ICON` = 20.
+        ExpressionIcon,
+        /// `FAVOURITE` = 21.
+        Favourite,
+        /// `GIF` = 22.
+        Gif,
+        /// `GIF_TAB_ICON` = 23.
+        GifTabIcon,
+        /// `MY_STICKERS_TAB` = 24.
+        MyStickersTab,
+        /// `PACK` = 25.
+        Pack,
+        /// `PLUS_ICON` = 26.
+        PlusIcon,
+        /// `RECENT` = 27.
+        Recent,
+        /// `REMOVE_FROM_FAVOURITES` = 28.
+        RemoveFromFavourites,
+        /// `SEARCH_BAR` = 29.
+        SearchBar,
+        /// `SEARCH_ICON` = 30.
+        SearchIcon,
+        /// `SEND_ICON` = 31.
+        SendIcon,
+        /// `STICKER` = 32.
+        Sticker,
+        /// `STICKER_PACK` = 33.
+        StickerPack,
+        /// `STICKERS_TAB_ICON` = 34.
+        StickersTabIcon,
+        /// `GIF_STYLE` = 35.
+        GifStyle,
+        /// `REMOVE_FROM_RECENTS` = 36.
+        RemoveFromRecents,
+        /// `VIEW_MORE_BY_CREATOR` = 37.
+        ViewMoreByCreator,
+        /// `EDIT_STICKER` = 38.
+        EditSticker,
+        /// `VIEW_PACK` = 39.
+        ViewPack,
+        /// `EDIT_ICON` = 40.
+        EditIcon,
+        /// `BACKSPACE_ICON` = 41.
+        BackspaceIcon,
+        /// `TRENDING` = 42.
+        Trending,
+        /// `TRENDING_VIEW_MORE` = 43.
+        TrendingViewMore,
+        /// `STAR` = 44.
+        Star,
+        /// `MOVE_TO_TOP` = 45.
+        MoveToTop,
+        /// `MOVE_TO_TOP_MULTI` = 46.
+        MoveToTopMulti,
+        /// `REMOVE` = 47.
+        Remove,
+        /// `REMOVE_MULTI` = 48.
+        RemoveMulti,
+        /// `BROWSE_MORE` = 49.
+        BrowseMore,
+        /// `CREATE_FROM_CAMERA` = 50.
+        CreateFromCamera,
+        /// `REWRITE_TAB_ICON` = 51.
+        RewriteTabIcon,
+        /// `SAVE_TO_PACK` = 53.
+        SaveToPack,
+        /// `PREMIUM_STICKERS_TAB` = 54.
+        PremiumStickersTab,
+        /// `STICKER_BUTTON` = 55.
+        StickerButton,
+        /// `MUSIC` = 56.
+        Music,
+    }
+
+    impl ExpressionUserJourneyTarget {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::AddToFavourites => 1,
+                Self::AllStickersTab => 2,
+                Self::Avatar => 3,
+                Self::AvatarStyle => 4,
+                Self::AvatarTabIcon => 5,
+                Self::Cancel => 6,
+                Self::CancelDelete => 7,
+                Self::ConfirmDelete => 8,
+                Self::CreateFromGenai => 9,
+                Self::CreateFromPhoto => 10,
+                Self::CreateIcon => 11,
+                Self::Delete => 12,
+                Self::DeleteButton => 13,
+                Self::DeleteIcon => 14,
+                Self::DownloadButton => 15,
+                Self::DownloadIcon => 16,
+                Self::Emoji => 17,
+                Self::EmojiStyle => 18,
+                Self::EmojiTabIcon => 19,
+                Self::ExpressionIcon => 20,
+                Self::Favourite => 21,
+                Self::Gif => 22,
+                Self::GifTabIcon => 23,
+                Self::MyStickersTab => 24,
+                Self::Pack => 25,
+                Self::PlusIcon => 26,
+                Self::Recent => 27,
+                Self::RemoveFromFavourites => 28,
+                Self::SearchBar => 29,
+                Self::SearchIcon => 30,
+                Self::SendIcon => 31,
+                Self::Sticker => 32,
+                Self::StickerPack => 33,
+                Self::StickersTabIcon => 34,
+                Self::GifStyle => 35,
+                Self::RemoveFromRecents => 36,
+                Self::ViewMoreByCreator => 37,
+                Self::EditSticker => 38,
+                Self::ViewPack => 39,
+                Self::EditIcon => 40,
+                Self::BackspaceIcon => 41,
+                Self::Trending => 42,
+                Self::TrendingViewMore => 43,
+                Self::Star => 44,
+                Self::MoveToTop => 45,
+                Self::MoveToTopMulti => 46,
+                Self::Remove => 47,
+                Self::RemoveMulti => 48,
+                Self::BrowseMore => 49,
+                Self::CreateFromCamera => 50,
+                Self::RewriteTabIcon => 51,
+                Self::SaveToPack => 53,
+                Self::PremiumStickersTab => 54,
+                Self::StickerButton => 55,
+                Self::Music => 56,
+            }
+        }
+    }
+
     /// `FAVORITES_UPDATE_ENTRY_POINT` (`WAWebWamEnumFavoritesUpdateEntryPoint`).
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
     pub enum FavoritesUpdateEntryPoint {
@@ -13591,6 +16775,31 @@ pub mod enums {
                 Self::ChatHeaderContextMenu => 13,
                 Self::CallLogLongPressOptions => 14,
                 Self::CallLogMoreOptions => 15,
+            }
+        }
+    }
+
+    /// `FEATURE_ENTRY_POINT` (`WAWebWamEnumFeatureEntryPoint`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum FeatureEntryPoint {
+        /// `UNKNOWN` = 0.
+        Unknown,
+        /// `CHAT` = 1.
+        Chat,
+        /// `SETTINGS` = 2.
+        Settings,
+        /// `SIDE_DRAWER` = 3.
+        SideDrawer,
+    }
+
+    impl FeatureEntryPoint {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::Unknown => 0,
+                Self::Chat => 1,
+                Self::Settings => 2,
+                Self::SideDrawer => 3,
             }
         }
     }
@@ -13686,6 +16895,31 @@ pub mod enums {
         }
     }
 
+    /// `FMX_BUSINESS_HOLDOUT_GROUP` (`WAWebWamEnumFmxBusinessHoldoutGroup`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum FmxBusinessHoldoutGroup {
+        /// `UNKNOWN` = 0.
+        Unknown,
+        /// `TEST` = 1.
+        Test,
+        /// `CONTROL` = 2.
+        Control,
+        /// `EXCLUDED` = 3.
+        Excluded,
+    }
+
+    impl FmxBusinessHoldoutGroup {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::Unknown => 0,
+                Self::Test => 1,
+                Self::Control => 2,
+                Self::Excluded => 3,
+            }
+        }
+    }
+
     /// `FMX_ENTRY_POINT` (`WAWebWamEnumFmxEntryPoint`).
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
     pub enum FmxEntryPoint {
@@ -13693,6 +16927,10 @@ pub mod enums {
         FmxCard,
         /// `SAFETY_TOOLS` = 1.
         SafetyTools,
+        /// `FMX_CARD_V2` = 2.
+        FmxCardV2,
+        /// `SAFETY_TOOLS_FMX_CARD_V2` = 3.
+        SafetyToolsFmxCardV2,
     }
 
     impl FmxEntryPoint {
@@ -13701,6 +16939,8 @@ pub mod enums {
             match self {
                 Self::FmxCard => 0,
                 Self::SafetyTools => 1,
+                Self::FmxCardV2 => 2,
+                Self::SafetyToolsFmxCardV2 => 3,
             }
         }
     }
@@ -13740,6 +16980,10 @@ pub mod enums {
         TrustQuestionTap,
         /// `TRUST_BTN_TAPPED` = 15.
         TrustBtnTapped,
+        /// `FOA_MUTUALS` = 16.
+        FoaMutuals,
+        /// `FOA_MUTUALS_REPLY` = 17.
+        FoaMutualsReply,
     }
 
     impl FmxEvent {
@@ -13762,6 +17006,8 @@ pub mod enums {
                 Self::FmxCardFirstViewInChatOpen => 13,
                 Self::TrustQuestionTap => 14,
                 Self::TrustBtnTapped => 15,
+                Self::FoaMutuals => 16,
+                Self::FoaMutualsReply => 17,
             }
         }
     }
@@ -14205,6 +17451,8 @@ pub mod enums {
         GetPublicKey,
         /// `VERIFY_POSTCODE` = 11.
         VerifyPostcode,
+        /// `GET_ORDER_INFO` = 12.
+        GetOrderInfo,
     }
 
     impl GraphqlCatalogEndpoint {
@@ -14222,6 +17470,7 @@ pub mod enums {
                 Self::CreateCollection => 9,
                 Self::GetPublicKey => 10,
                 Self::VerifyPostcode => 11,
+                Self::GetOrderInfo => 12,
             }
         }
     }
@@ -14586,6 +17835,26 @@ pub mod enums {
         GroupHistoryBottomsheetCancelButtonClicked,
         /// `GROUP_HISTORY_BOTTOMSHEET_DISMISSED` = 22.
         GroupHistoryBottomsheetDismissed,
+        /// `GROUP_HISTORY_FOOTER_DISPLAYED` = 23.
+        GroupHistoryFooterDisplayed,
+        /// `GROUP_HISTORY_TOGGLE_ON` = 24.
+        GroupHistoryToggleOn,
+        /// `GROUP_HISTORY_TOGGLE_OFF` = 25.
+        GroupHistoryToggleOff,
+        /// `GROUP_HISTORY_SPEED_BUMP_DIALOG_DISPLAYED` = 26.
+        GroupHistorySpeedBumpDialogDisplayed,
+        /// `GROUP_HISTORY_SPEED_BUMP_DIALOG_CONTINUED` = 27.
+        GroupHistorySpeedBumpDialogContinued,
+        /// `GROUP_HISTORY_SPEED_BUMP_DIALOG_CANCELED` = 28.
+        GroupHistorySpeedBumpDialogCanceled,
+        /// `GROUP_HISTORY_ADMIN_DEFAULT_ON_PROMOTION_DISPLAYED` = 29.
+        GroupHistoryAdminDefaultOnPromotionDisplayed,
+        /// `GROUP_HISTORY_ADMIN_DEFAULT_ON_PROMOTION_CONFIRMED` = 30.
+        GroupHistoryAdminDefaultOnPromotionConfirmed,
+        /// `GROUP_HISTORY_ADMIN_DEFAULT_ON_PROMOTION_DISMISSED` = 31.
+        GroupHistoryAdminDefaultOnPromotionDismissed,
+        /// `GROUP_HISTORY_TOGGLE_MODE_MD_SYNC_RECEIVED` = 32.
+        GroupHistoryToggleModeMdSyncReceived,
     }
 
     impl GroupHistorySenderActionType {
@@ -14615,6 +17884,16 @@ pub mod enums {
                 Self::GroupHistoryBottomsheetConfirmButtonClicked => 20,
                 Self::GroupHistoryBottomsheetCancelButtonClicked => 21,
                 Self::GroupHistoryBottomsheetDismissed => 22,
+                Self::GroupHistoryFooterDisplayed => 23,
+                Self::GroupHistoryToggleOn => 24,
+                Self::GroupHistoryToggleOff => 25,
+                Self::GroupHistorySpeedBumpDialogDisplayed => 26,
+                Self::GroupHistorySpeedBumpDialogContinued => 27,
+                Self::GroupHistorySpeedBumpDialogCanceled => 28,
+                Self::GroupHistoryAdminDefaultOnPromotionDisplayed => 29,
+                Self::GroupHistoryAdminDefaultOnPromotionConfirmed => 30,
+                Self::GroupHistoryAdminDefaultOnPromotionDismissed => 31,
+                Self::GroupHistoryToggleModeMdSyncReceived => 32,
             }
         }
     }
@@ -14646,6 +17925,28 @@ pub mod enums {
                 Self::InviteAccept => 3,
                 Self::InviteAutoAdd => 4,
                 Self::Unknown => 5,
+            }
+        }
+    }
+
+    /// `GROUP_HISTORY_TOGGLE_MODE` (`WAWebWamEnumGroupHistoryToggleMode`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum GroupHistoryToggleMode {
+        /// `DEFAULT` = 0.
+        Default,
+        /// `ON` = 1.
+        On,
+        /// `OFF` = 2.
+        Off,
+    }
+
+    impl GroupHistoryToggleMode {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::Default => 0,
+                Self::On => 1,
+                Self::Off => 2,
             }
         }
     }
@@ -14965,6 +18266,8 @@ pub mod enums {
         DeleteConfirm,
         /// `ERROR` = 3.
         Error,
+        /// `OPEN` = 4.
+        Open,
     }
 
     impl GroupMemberTagUpdateActionType {
@@ -14974,6 +18277,7 @@ pub mod enums {
                 Self::Update => 1,
                 Self::DeleteConfirm => 2,
                 Self::Error => 3,
+                Self::Open => 4,
             }
         }
     }
@@ -15355,52 +18659,30 @@ pub mod enums {
         }
     }
 
-    /// `HARMFUL_FILE_WARNING_CLICKTHROUGH_ACTION` (`WAWebWamEnumHarmfulFileWarningClickthroughAction`).
+    /// `HANDOFF_NOTIF_ACTION_TYPE` (`WAWebWamEnumHandoffNotifActionType`).
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-    pub enum HarmfulFileWarningClickthroughAction {
-        /// `CANCEL` = 0.
-        Cancel,
-        /// `OPEN` = 1.
-        Open,
-        /// `DIALOG_DISMISSED` = 2.
-        DialogDismissed,
-        /// `LEARN_MORE` = 3.
-        LearnMore,
-        /// `DIALOG_OPEN` = 4.
-        DialogOpen,
+    pub enum HandoffNotifActionType {
+        /// `NOTIF_DELIVERED` = 1.
+        NotifDelivered,
+        /// `NOTIF_SHOWN` = 2.
+        NotifShown,
+        /// `NOTIF_CLICKED_BODY` = 3.
+        NotifClickedBody,
+        /// `NOTIF_CLICKED_BUTTON_1` = 4.
+        NotifClickedButton1,
+        /// `NOTIF_CLICKED_BUTTON_2` = 5.
+        NotifClickedButton2,
     }
 
-    impl HarmfulFileWarningClickthroughAction {
+    impl HandoffNotifActionType {
         /// The integer WA Web writes for this member.
         pub const fn wire(self) -> i64 {
             match self {
-                Self::Cancel => 0,
-                Self::Open => 1,
-                Self::DialogDismissed => 2,
-                Self::LearnMore => 3,
-                Self::DialogOpen => 4,
-            }
-        }
-    }
-
-    /// `HARMFUL_FILE_WARNING_SENDER_RELATIONSHIP` (`WAWebWamEnumHarmfulFileWarningSenderRelationship`).
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-    pub enum HarmfulFileWarningSenderRelationship {
-        /// `NON_CONTACT` = 0.
-        NonContact,
-        /// `CONTACT` = 1.
-        Contact,
-        /// `SIDE_CONTACT` = 2.
-        SideContact,
-    }
-
-    impl HarmfulFileWarningSenderRelationship {
-        /// The integer WA Web writes for this member.
-        pub const fn wire(self) -> i64 {
-            match self {
-                Self::NonContact => 0,
-                Self::Contact => 1,
-                Self::SideContact => 2,
+                Self::NotifDelivered => 1,
+                Self::NotifShown => 2,
+                Self::NotifClickedBody => 3,
+                Self::NotifClickedButton1 => 4,
+                Self::NotifClickedButton2 => 5,
             }
         }
     }
@@ -15422,6 +18704,8 @@ pub mod enums {
         DecryptionFailed,
         /// `TRUNCATED_HMAC_VERIFICATION_FAILED` = 7.
         TruncatedHmacVerificationFailed,
+        /// `NO_SIDECAR` = 8.
+        NoSidecar,
     }
 
     impl HashVerificationFailureType {
@@ -15435,6 +18719,7 @@ pub mod enums {
                 Self::PlaintextSha256Null => 5,
                 Self::DecryptionFailed => 6,
                 Self::TruncatedHmacVerificationFailed => 7,
+                Self::NoSidecar => 8,
             }
         }
     }
@@ -15472,6 +18757,302 @@ pub mod enums {
         HitlWalletCardSelected,
         /// `HITL_LEGAL_LINK_TAP` = 18.
         HitlLegalLinkTap,
+        /// `CONNECTOR_CONNECT_MESSAGE_IMPRESSION` = 19.
+        ConnectorConnectMessageImpression,
+        /// `CONNECTOR_CONNECT_MESSAGE_TAPPED` = 20.
+        ConnectorConnectMessageTapped,
+        /// `CONNECTOR_BOTTOM_SHEET_IMPRESSION` = 21.
+        ConnectorBottomSheetImpression,
+        /// `CONNECTOR_BOTTOM_SHEET_CONNECT_TAP` = 22.
+        ConnectorBottomSheetConnectTap,
+        /// `CONNECTOR_CANCEL_TAP` = 23.
+        ConnectorCancelTap,
+        /// `CONNECTOR_AUTH_WEB_START` = 24.
+        ConnectorAuthWebStart,
+        /// `CONNECTOR_AUTH_SUCCESS` = 25.
+        ConnectorAuthSuccess,
+        /// `CONNECTOR_AUTH_ERROR` = 26.
+        ConnectorAuthError,
+        /// `CONNECTORS_TAP` = 27.
+        ConnectorsTap,
+        /// `CONNECT_TAP` = 28.
+        ConnectTap,
+        /// `CONNECTOR_ADD_ACCOUNT_TAP` = 29.
+        ConnectorAddAccountTap,
+        /// `CONNECTOR_ADD_ACCOUNT_WEB_START` = 30.
+        ConnectorAddAccountWebStart,
+        /// `CONNECTOR_ADD_ACCOUNT_SUCCESS` = 31.
+        ConnectorAddAccountSuccess,
+        /// `CONNECTOR_ADD_ACCOUNT_ERROR` = 32.
+        ConnectorAddAccountError,
+        /// `CONNECTOR_SEARCH_TAP` = 33.
+        ConnectorSearchTap,
+        /// `CONNECTOR_SEARCH_SUCCESS` = 34.
+        ConnectorSearchSuccess,
+        /// `CONNECTOR_PERMISSION_TAP` = 35.
+        ConnectorPermissionTap,
+        /// `CONNECTOR_PERMISSION_WEB_START` = 36.
+        ConnectorPermissionWebStart,
+        /// `CONNECTOR_PERMISSION_SUCCESS` = 37.
+        ConnectorPermissionSuccess,
+        /// `CONNECTOR_PERMISSION_ERROR` = 38.
+        ConnectorPermissionError,
+        /// `CONNECTOR_PERMISSION_DECISION_TAP` = 39.
+        ConnectorPermissionDecisionTap,
+        /// `CONNECTOR_PERMISSION_IMPRESSION` = 40.
+        ConnectorPermissionImpression,
+        /// `CONNECTOR_LEGAL_LINK_TAP` = 41.
+        ConnectorLegalLinkTap,
+        /// `CONNECTOR_DISCONNECT_TAP` = 42.
+        ConnectorDisconnectTap,
+        /// `CONNECTOR_DISCONNECT_SUCCESS` = 43.
+        ConnectorDisconnectSuccess,
+        /// `CONNECTOR_DISCONNECT_ERROR` = 44.
+        ConnectorDisconnectError,
+        /// `CONNECTOR_DISCONNECT_MESSAGE_IMPRESSION` = 45.
+        ConnectorDisconnectMessageImpression,
+        /// `CONNECTOR_DISCONNECT_MESSAGE_TAPPED` = 46.
+        ConnectorDisconnectMessageTapped,
+        /// `CONNECTOR_DISCONNECT_BOTTOM_SHEET_IMPRESSION` = 47.
+        ConnectorDisconnectBottomSheetImpression,
+        /// `CONNECTOR_DISCONNECT_CONFIRM_TAP` = 48.
+        ConnectorDisconnectConfirmTap,
+        /// `CONNECTOR_DISCONNECT_CANCEL_TAP` = 49.
+        ConnectorDisconnectCancelTap,
+        /// `SECURE_CREDENTIAL_CARD_IMPRESSION` = 53.
+        SecureCredentialCardImpression,
+        /// `SECURE_CREDENTIAL_CARD_TAP` = 54.
+        SecureCredentialCardTap,
+        /// `SECURE_CREDENTIAL_SHEET_IMPRESSION` = 55.
+        SecureCredentialSheetImpression,
+        /// `SECURE_CREDENTIAL_SAVE_TAP` = 56.
+        SecureCredentialSaveTap,
+        /// `SECURE_CREDENTIAL_CANCEL_TAP` = 57.
+        SecureCredentialCancelTap,
+        /// `SECURE_CREDENTIAL_SAVE_SUCCESS` = 58.
+        SecureCredentialSaveSuccess,
+        /// `SECURE_CREDENTIAL_SAVE_ERROR` = 59.
+        SecureCredentialSaveError,
+        /// `SETTING_PAGE_SECURE_CREDENTIAL_TAP` = 60.
+        SettingPageSecureCredentialTap,
+        /// `SECURE_CREDENTIAL_LIST_IMPRESSION` = 61.
+        SecureCredentialListImpression,
+        /// `SECURE_CREDENTIAL_NULL_STATE_IMPRESSION` = 62.
+        SecureCredentialNullStateImpression,
+        /// `SECURE_CREDENTIAL_DETAIL_IMPRESSION` = 63.
+        SecureCredentialDetailImpression,
+        /// `SECURE_CREDENTIAL_EDIT_SAVE_TAP` = 64.
+        SecureCredentialEditSaveTap,
+        /// `SECURE_CREDENTIAL_DELETE_TAP` = 65.
+        SecureCredentialDeleteTap,
+        /// `SECURE_CREDENTIAL_DELETE_CONFIRM` = 66.
+        SecureCredentialDeleteConfirm,
+        /// `SECURE_CREDENTIAL_DELETE_CANCEL_TAP` = 67.
+        SecureCredentialDeleteCancelTap,
+        /// `SECURE_CREDENTIAL_DELETE_SUCCESS` = 68.
+        SecureCredentialDeleteSuccess,
+        /// `ARTIFACT_CREATED` = 69.
+        ArtifactCreated,
+        /// `ARTIFACT_EDITED` = 70.
+        ArtifactEdited,
+        /// `MUSE_LIBRARY_TAP` = 71.
+        MuseLibraryTap,
+        /// `MUSE_LIBRARY_MEDIA_TAB_IMPRESSION` = 72.
+        MuseLibraryMediaTabImpression,
+        /// `MUSE_LIBRARY_ARTIFACT_TAB_TAP` = 73.
+        MuseLibraryArtifactTabTap,
+        /// `MUSE_LIBRARY_ARTIFACT_TAB_IMPRESSION` = 74.
+        MuseLibraryArtifactTabImpression,
+        /// `ARTIFACT_TAP` = 75.
+        ArtifactTap,
+        /// `ARTIFACT_IMPRESSION` = 76.
+        ArtifactImpression,
+        /// `ARTIFACT_OVERFLOW_MENU_TAP` = 77.
+        ArtifactOverflowMenuTap,
+        /// `ARTIFACT_DOWNLOAD_TAP` = 78.
+        ArtifactDownloadTap,
+        /// `ARTIFACT_RENAME_TAP` = 79.
+        ArtifactRenameTap,
+        /// `ARTIFACT_PIN_TAP` = 80.
+        ArtifactPinTap,
+        /// `ARTIFACT_DELETE_TAP` = 81.
+        ArtifactDeleteTap,
+        /// `ARTIFACT_SHARE_TAP` = 82.
+        ArtifactShareTap,
+        /// `ARTIFACT_DELETE_CONFIRM_TAP` = 83.
+        ArtifactDeleteConfirmTap,
+        /// `ARTIFACT_DELETE_CANCEL_TAP` = 84.
+        ArtifactDeleteCancelTap,
+        /// `ARTIFACT_DELETED` = 85.
+        ArtifactDeleted,
+        /// `ARTIFACT_PUBLISH_SHEET_IMPRESSION` = 86.
+        ArtifactPublishSheetImpression,
+        /// `ARTIFACT_PUBLISH_TAP` = 87.
+        ArtifactPublishTap,
+        /// `ARTIFACT_PUBLISH_CONSENT_IMPRESSION` = 88.
+        ArtifactPublishConsentImpression,
+        /// `ARTIFACT_PUBLISH_CONSENT_TAP` = 89.
+        ArtifactPublishConsentTap,
+        /// `ARTIFACT_PUBLISH_CONSENT_CANCEL` = 90.
+        ArtifactPublishConsentCancel,
+        /// `ARTIFACT_SHARE_SHEET_IMPRESSION` = 91.
+        ArtifactShareSheetImpression,
+        /// `ARTIFACT_SHARE_SHEET_TAP` = 92.
+        ArtifactShareSheetTap,
+        /// `ARTIFACT_SHARE_SHEET_UNPUBLISH` = 93.
+        ArtifactShareSheetUnpublish,
+        /// `ARTIFACT_FORWARD_SHEET_IMPRESSION` = 94.
+        ArtifactForwardSheetImpression,
+        /// `SHARED_ARTIFACT_IMPRESSION` = 96.
+        SharedArtifactImpression,
+        /// `ARTIFACT_DOWNLOADED` = 97.
+        ArtifactDownloaded,
+        /// `ARTIFACT_RENAMED` = 98.
+        ArtifactRenamed,
+        /// `ARTIFACT_PINNED` = 99.
+        ArtifactPinned,
+        /// `BROWSER_CARD_IMPRESSION` = 100.
+        BrowserCardImpression,
+        /// `BROWSER_CARD_TAP` = 101.
+        BrowserCardTap,
+        /// `BROWSER_TAKE_CONTROL_TAP` = 102.
+        BrowserTakeControlTap,
+        /// `BROWSER_RETURN_CONTROL_TAP` = 103.
+        BrowserReturnControlTap,
+        /// `BROWSER_STOP_TASK_TAP` = 104.
+        BrowserStopTaskTap,
+        /// `BROWSER_STOP_TASK_CONFIRM` = 105.
+        BrowserStopTaskConfirm,
+        /// `BROWSER_STOP_TASK_CONFIRM_CANCEL` = 106.
+        BrowserStopTaskConfirmCancel,
+        /// `BROWSER_CARD_IMPRESSION_ERROR` = 107.
+        BrowserCardImpressionError,
+        /// `IDEA_SURFACE_IMPRESSION` = 108.
+        IdeaSurfaceImpression,
+        /// `IDEA_CARD_TAP` = 109.
+        IdeaCardTap,
+        /// `IDEA_PROMPT_SENT` = 110.
+        IdeaPromptSent,
+        /// `IDEA_TASK_CONFIRM_TAP` = 111.
+        IdeaTaskConfirmTap,
+        /// `SIDE_DRAWER_ENTRY_TAP` = 112.
+        SideDrawerEntryTap,
+        /// `SIDE_DRAWER_IMPRESSION` = 113.
+        SideDrawerImpression,
+        /// `SUBSCRIPTION_READ_ERROR` = 114.
+        SubscriptionReadError,
+        /// `SUBSCRIPTION_READ_SUCCESS` = 115.
+        SubscriptionReadSuccess,
+        /// `DATA_CONTROLS_IMPRESSION` = 116.
+        DataControlsImpression,
+        /// `AI_TRAINING_TOGGLE_TAP` = 117.
+        AiTrainingToggleTap,
+        /// `AI_TRAINING_OFF_CONFIRM_TAP` = 118.
+        AiTrainingOffConfirmTap,
+        /// `AI_TRAINING_KEEP_CONFIRM_TAP` = 119.
+        AiTrainingKeepConfirmTap,
+        /// `AI_TRAINING_UPDATE_ERROR` = 120.
+        AiTrainingUpdateError,
+        /// `DATA_EXPORT_TAP` = 121.
+        DataExportTap,
+        /// `DATA_EXPORT_CONFIRM_TAP` = 122.
+        DataExportConfirmTap,
+        /// `DATA_EXPORT_CANCEL_TAP` = 123.
+        DataExportCancelTap,
+        /// `DATA_EXPORT_SUCCESS` = 124.
+        DataExportSuccess,
+        /// `DATA_EXPORT_ERROR` = 125.
+        DataExportError,
+        /// `IMPORT_MEMORY_TAP` = 126.
+        ImportMemoryTap,
+        /// `IMPORT_GENERATE_MEMORY_TAP` = 127.
+        ImportGenerateMemoryTap,
+        /// `IMPORT_PROMPT_COPY_TAP` = 128.
+        ImportPromptCopyTap,
+        /// `IMPORT_SEE_FULL_PROMPT_TAP` = 129.
+        ImportSeeFullPromptTap,
+        /// `IMPORT_UPLOAD_DATA_FILES_TAP` = 130.
+        ImportUploadDataFilesTap,
+        /// `IMPORT_UPLOAD_TAP` = 131.
+        ImportUploadTap,
+        /// `IMPORT_FILE_SELECTED` = 132.
+        ImportFileSelected,
+        /// `IMPORT_MEMORY_SUBMIT_TAP` = 133.
+        ImportMemorySubmitTap,
+        /// `IMPORT_MEMORY_SUBMIT_ERROR` = 134.
+        ImportMemorySubmitError,
+        /// `AGENT_RESET_TAP` = 135.
+        AgentResetTap,
+        /// `AGENT_RESET_CONFIRM_TAP` = 136.
+        AgentResetConfirmTap,
+        /// `AGENT_RESET_SUCCESS` = 137.
+        AgentResetSuccess,
+        /// `AGENT_RESET_ERROR` = 138.
+        AgentResetError,
+        /// `SETTING_PAGE_IMPRESSION` = 139.
+        SettingPageImpression,
+        /// `ACTIVITY_IMPRESSION` = 140.
+        ActivityImpression,
+        /// `ACTIVITY_ITEM_TAP` = 141.
+        ActivityItemTap,
+        /// `APPROVAL_HISTORY_IMPRESSION` = 142.
+        ApprovalHistoryImpression,
+        /// `APPROVAL_HISTORY_ITEM_TAP` = 143.
+        ApprovalHistoryItemTap,
+        /// `SCHEDULED_TASKS_IMPRESSION` = 144.
+        ScheduledTasksImpression,
+        /// `SCHEDULED_TASK_TAP` = 145.
+        ScheduledTaskTap,
+        /// `SCHEDULED_TASK_RUN_TAP` = 146.
+        ScheduledTaskRunTap,
+        /// `SCHEDULED_TASK_EDIT_IN_CHAT_TAP` = 147.
+        ScheduledTaskEditInChatTap,
+        /// `SCHEDULED_TASK_DELETE_TAP` = 148.
+        ScheduledTaskDeleteTap,
+        /// `SCHEDULED_TASK_DELETE_CONFIRM_TAP` = 149.
+        ScheduledTaskDeleteConfirmTap,
+        /// `SCHEDULED_TASK_DELETE_CANCEL_TAP` = 150.
+        ScheduledTaskDeleteCancelTap,
+        /// `SCHEDULED_TASK_DELETE_SUCCESS` = 151.
+        ScheduledTaskDeleteSuccess,
+        /// `SCHEDULED_TASK_DELETE_ERROR` = 152.
+        ScheduledTaskDeleteError,
+        /// `IDENTITY_IMPRESSION` = 153.
+        IdentityImpression,
+        /// `IDENTITY_DOCUMENT_TAP` = 154.
+        IdentityDocumentTap,
+        /// `IDENTITY_EDIT_TAP` = 155.
+        IdentityEditTap,
+        /// `IDENTITY_SAVE_SUCCESS` = 156.
+        IdentitySaveSuccess,
+        /// `IDENTITY_SAVE_ERROR` = 157.
+        IdentitySaveError,
+        /// `IDENTITY_DISCARD_TAP` = 158.
+        IdentityDiscardTap,
+        /// `PERMISSIONS_IMPRESSION` = 159.
+        PermissionsImpression,
+        /// `PERMISSION_DEFAULT_SELECTED` = 160.
+        PermissionDefaultSelected,
+        /// `PERMISSION_CATEGORY_TAP` = 161.
+        PermissionCategoryTap,
+        /// `GRANULAR_PERMISSION_MODE_SELECTED` = 162.
+        GranularPermissionModeSelected,
+        /// `PERMISSIONS_RESET_TAP` = 163.
+        PermissionsResetTap,
+        /// `PERMISSIONS_RESET_CONFIRM_TAP` = 164.
+        PermissionsResetConfirmTap,
+        /// `PERMISSION_UPDATE_ERROR` = 165.
+        PermissionUpdateError,
+        /// `CVM_ENCRYPTION_SETTINGS_CLICK` = 166.
+        CvmEncryptionSettingsClick,
+        /// `CVM_ENCRYPTION_SETTINGS_VIEW` = 167.
+        CvmEncryptionSettingsView,
+        /// `RECOVERY_PIN_CHANGE_CLICK` = 168.
+        RecoveryPinChangeClick,
+        /// `RECOVERY_PIN_CHANGE` = 169.
+        RecoveryPinChange,
+        /// `RECOVERY_PIN_VERIFIER_UPDATE` = 170.
+        RecoveryPinVerifierUpdate,
     }
 
     impl HatchActionType {
@@ -15493,6 +19074,154 @@ pub mod enums {
                 Self::HitlWalletPickerImpression => 16,
                 Self::HitlWalletCardSelected => 17,
                 Self::HitlLegalLinkTap => 18,
+                Self::ConnectorConnectMessageImpression => 19,
+                Self::ConnectorConnectMessageTapped => 20,
+                Self::ConnectorBottomSheetImpression => 21,
+                Self::ConnectorBottomSheetConnectTap => 22,
+                Self::ConnectorCancelTap => 23,
+                Self::ConnectorAuthWebStart => 24,
+                Self::ConnectorAuthSuccess => 25,
+                Self::ConnectorAuthError => 26,
+                Self::ConnectorsTap => 27,
+                Self::ConnectTap => 28,
+                Self::ConnectorAddAccountTap => 29,
+                Self::ConnectorAddAccountWebStart => 30,
+                Self::ConnectorAddAccountSuccess => 31,
+                Self::ConnectorAddAccountError => 32,
+                Self::ConnectorSearchTap => 33,
+                Self::ConnectorSearchSuccess => 34,
+                Self::ConnectorPermissionTap => 35,
+                Self::ConnectorPermissionWebStart => 36,
+                Self::ConnectorPermissionSuccess => 37,
+                Self::ConnectorPermissionError => 38,
+                Self::ConnectorPermissionDecisionTap => 39,
+                Self::ConnectorPermissionImpression => 40,
+                Self::ConnectorLegalLinkTap => 41,
+                Self::ConnectorDisconnectTap => 42,
+                Self::ConnectorDisconnectSuccess => 43,
+                Self::ConnectorDisconnectError => 44,
+                Self::ConnectorDisconnectMessageImpression => 45,
+                Self::ConnectorDisconnectMessageTapped => 46,
+                Self::ConnectorDisconnectBottomSheetImpression => 47,
+                Self::ConnectorDisconnectConfirmTap => 48,
+                Self::ConnectorDisconnectCancelTap => 49,
+                Self::SecureCredentialCardImpression => 53,
+                Self::SecureCredentialCardTap => 54,
+                Self::SecureCredentialSheetImpression => 55,
+                Self::SecureCredentialSaveTap => 56,
+                Self::SecureCredentialCancelTap => 57,
+                Self::SecureCredentialSaveSuccess => 58,
+                Self::SecureCredentialSaveError => 59,
+                Self::SettingPageSecureCredentialTap => 60,
+                Self::SecureCredentialListImpression => 61,
+                Self::SecureCredentialNullStateImpression => 62,
+                Self::SecureCredentialDetailImpression => 63,
+                Self::SecureCredentialEditSaveTap => 64,
+                Self::SecureCredentialDeleteTap => 65,
+                Self::SecureCredentialDeleteConfirm => 66,
+                Self::SecureCredentialDeleteCancelTap => 67,
+                Self::SecureCredentialDeleteSuccess => 68,
+                Self::ArtifactCreated => 69,
+                Self::ArtifactEdited => 70,
+                Self::MuseLibraryTap => 71,
+                Self::MuseLibraryMediaTabImpression => 72,
+                Self::MuseLibraryArtifactTabTap => 73,
+                Self::MuseLibraryArtifactTabImpression => 74,
+                Self::ArtifactTap => 75,
+                Self::ArtifactImpression => 76,
+                Self::ArtifactOverflowMenuTap => 77,
+                Self::ArtifactDownloadTap => 78,
+                Self::ArtifactRenameTap => 79,
+                Self::ArtifactPinTap => 80,
+                Self::ArtifactDeleteTap => 81,
+                Self::ArtifactShareTap => 82,
+                Self::ArtifactDeleteConfirmTap => 83,
+                Self::ArtifactDeleteCancelTap => 84,
+                Self::ArtifactDeleted => 85,
+                Self::ArtifactPublishSheetImpression => 86,
+                Self::ArtifactPublishTap => 87,
+                Self::ArtifactPublishConsentImpression => 88,
+                Self::ArtifactPublishConsentTap => 89,
+                Self::ArtifactPublishConsentCancel => 90,
+                Self::ArtifactShareSheetImpression => 91,
+                Self::ArtifactShareSheetTap => 92,
+                Self::ArtifactShareSheetUnpublish => 93,
+                Self::ArtifactForwardSheetImpression => 94,
+                Self::SharedArtifactImpression => 96,
+                Self::ArtifactDownloaded => 97,
+                Self::ArtifactRenamed => 98,
+                Self::ArtifactPinned => 99,
+                Self::BrowserCardImpression => 100,
+                Self::BrowserCardTap => 101,
+                Self::BrowserTakeControlTap => 102,
+                Self::BrowserReturnControlTap => 103,
+                Self::BrowserStopTaskTap => 104,
+                Self::BrowserStopTaskConfirm => 105,
+                Self::BrowserStopTaskConfirmCancel => 106,
+                Self::BrowserCardImpressionError => 107,
+                Self::IdeaSurfaceImpression => 108,
+                Self::IdeaCardTap => 109,
+                Self::IdeaPromptSent => 110,
+                Self::IdeaTaskConfirmTap => 111,
+                Self::SideDrawerEntryTap => 112,
+                Self::SideDrawerImpression => 113,
+                Self::SubscriptionReadError => 114,
+                Self::SubscriptionReadSuccess => 115,
+                Self::DataControlsImpression => 116,
+                Self::AiTrainingToggleTap => 117,
+                Self::AiTrainingOffConfirmTap => 118,
+                Self::AiTrainingKeepConfirmTap => 119,
+                Self::AiTrainingUpdateError => 120,
+                Self::DataExportTap => 121,
+                Self::DataExportConfirmTap => 122,
+                Self::DataExportCancelTap => 123,
+                Self::DataExportSuccess => 124,
+                Self::DataExportError => 125,
+                Self::ImportMemoryTap => 126,
+                Self::ImportGenerateMemoryTap => 127,
+                Self::ImportPromptCopyTap => 128,
+                Self::ImportSeeFullPromptTap => 129,
+                Self::ImportUploadDataFilesTap => 130,
+                Self::ImportUploadTap => 131,
+                Self::ImportFileSelected => 132,
+                Self::ImportMemorySubmitTap => 133,
+                Self::ImportMemorySubmitError => 134,
+                Self::AgentResetTap => 135,
+                Self::AgentResetConfirmTap => 136,
+                Self::AgentResetSuccess => 137,
+                Self::AgentResetError => 138,
+                Self::SettingPageImpression => 139,
+                Self::ActivityImpression => 140,
+                Self::ActivityItemTap => 141,
+                Self::ApprovalHistoryImpression => 142,
+                Self::ApprovalHistoryItemTap => 143,
+                Self::ScheduledTasksImpression => 144,
+                Self::ScheduledTaskTap => 145,
+                Self::ScheduledTaskRunTap => 146,
+                Self::ScheduledTaskEditInChatTap => 147,
+                Self::ScheduledTaskDeleteTap => 148,
+                Self::ScheduledTaskDeleteConfirmTap => 149,
+                Self::ScheduledTaskDeleteCancelTap => 150,
+                Self::ScheduledTaskDeleteSuccess => 151,
+                Self::ScheduledTaskDeleteError => 152,
+                Self::IdentityImpression => 153,
+                Self::IdentityDocumentTap => 154,
+                Self::IdentityEditTap => 155,
+                Self::IdentitySaveSuccess => 156,
+                Self::IdentitySaveError => 157,
+                Self::IdentityDiscardTap => 158,
+                Self::PermissionsImpression => 159,
+                Self::PermissionDefaultSelected => 160,
+                Self::PermissionCategoryTap => 161,
+                Self::GranularPermissionModeSelected => 162,
+                Self::PermissionsResetTap => 163,
+                Self::PermissionsResetConfirmTap => 164,
+                Self::PermissionUpdateError => 165,
+                Self::CvmEncryptionSettingsClick => 166,
+                Self::CvmEncryptionSettingsView => 167,
+                Self::RecoveryPinChangeClick => 168,
+                Self::RecoveryPinChange => 169,
+                Self::RecoveryPinVerifierUpdate => 170,
             }
         }
     }
@@ -15865,6 +19594,114 @@ pub mod enums {
         ReportButtonClicked,
         /// `REPORT_SUBMITTED` = 105.
         ReportSubmitted,
+        /// `PRESETS_BOTTOMSHEET_OPEN` = 106.
+        PresetsBottomsheetOpen,
+        /// `PRESETS_PREVIEW_LOADED` = 107.
+        PresetsPreviewLoaded,
+        /// `PRESET_SELECTED` = 108.
+        PresetSelected,
+        /// `IMAGINE_QUOTA_BLOCKED_VIEW` = 109.
+        ImagineQuotaBlockedView,
+        /// `SUGGESTED_EDIT_PILLS_VIEWED` = 110.
+        SuggestedEditPillsViewed,
+        /// `SUGGESTED_EDIT_PILL_CLICKED` = 111.
+        SuggestedEditPillClicked,
+        /// `SUGGESTED_EDIT_PROMPT_SEND` = 112.
+        SuggestedEditPromptSend,
+        /// `IMAGINE_GENERATION_FAILED` = 113.
+        ImagineGenerationFailed,
+        /// `AI_MEDIA_EDITOR_ENTRY_BANNER_CLICKED` = 114.
+        AiMediaEditorEntryBannerClicked,
+        /// `AI_MEDIA_EDITOR_ENTRY_TOOLBAR_CLICKED` = 115.
+        AiMediaEditorEntryToolbarClicked,
+        /// `AI_MEDIA_EDITOR_CAROUSEL_PREVIEWED` = 116.
+        AiMediaEditorCarouselPreviewed,
+        /// `AI_MEDIA_EDITOR_CAROUSEL_SWIPED` = 117.
+        AiMediaEditorCarouselSwiped,
+        /// `AI_MEDIA_EDITOR_DESCRIBE_CLICKED` = 118.
+        AiMediaEditorDescribeClicked,
+        /// `AI_MEDIA_EDITOR_RESTYLE_CLICKED` = 119.
+        AiMediaEditorRestyleClicked,
+        /// `AI_MEDIA_EDITOR_PRESETS_CLICKED` = 120.
+        AiMediaEditorPresetsClicked,
+        /// `AI_MEDIA_EDITOR_BACKGROUND_CLICKED` = 121.
+        AiMediaEditorBackgroundClicked,
+        /// `AI_MEDIA_EDITOR_RESTYLE_PREVIEWED` = 122.
+        AiMediaEditorRestylePreviewed,
+        /// `AI_MEDIA_EDITOR_PRESETS_PREVIEWED` = 123.
+        AiMediaEditorPresetsPreviewed,
+        /// `AI_MEDIA_EDITOR_DESCRIBE_SEND` = 124.
+        AiMediaEditorDescribeSend,
+        /// `AI_MEDIA_EDITOR_RESTYLE_SEND` = 125.
+        AiMediaEditorRestyleSend,
+        /// `AI_MEDIA_EDITOR_PRESETS_SEND` = 126.
+        AiMediaEditorPresetsSend,
+        /// `AI_MEDIA_EDITOR_BACKGROUND_SEND` = 127.
+        AiMediaEditorBackgroundSend,
+        /// `AI_MEDIA_EDITOR_ANIMATE_SEND` = 128.
+        AiMediaEditorAnimateSend,
+        /// `AI_MEDIA_EDITOR_EXPAND_SEND` = 129.
+        AiMediaEditorExpandSend,
+        /// `AI_MEDIA_EDITOR_SEND_CANCEL` = 130.
+        AiMediaEditorSendCancel,
+        /// `AI_MEDIA_EDITOR_ENTRY_CLICKED` = 131.
+        AiMediaEditorEntryClicked,
+        /// `AI_MEDIA_EDITOR_DESCRIBE_APPLIED` = 132.
+        AiMediaEditorDescribeApplied,
+        /// `AI_MEDIA_EDITOR_RESTYLE_APPLIED` = 133.
+        AiMediaEditorRestyleApplied,
+        /// `AI_MEDIA_EDITOR_PRESETS_APPLIED` = 134.
+        AiMediaEditorPresetsApplied,
+        /// `AI_MEDIA_EDITOR_BACKGROUND_APPLIED` = 135.
+        AiMediaEditorBackgroundApplied,
+        /// `AI_MEDIA_EDITOR_ANIMATE_CLICKED` = 136.
+        AiMediaEditorAnimateClicked,
+        /// `AI_MEDIA_EDITOR_ANIMATE_APPLIED` = 137.
+        AiMediaEditorAnimateApplied,
+        /// `AI_MEDIA_EDITOR_EXPAND_CLICKED` = 138.
+        AiMediaEditorExpandClicked,
+        /// `AI_MEDIA_EDITOR_EXPAND_APPLIED` = 139.
+        AiMediaEditorExpandApplied,
+        /// `AI_MEDIA_EDITOR_FILTERS_CLICKED` = 140.
+        AiMediaEditorFiltersClicked,
+        /// `AI_MEDIA_EDITOR_FILTERS_PREVIEWED` = 141.
+        AiMediaEditorFiltersPreviewed,
+        /// `AI_MEDIA_EDITOR_FILTERS_APPLIED` = 142.
+        AiMediaEditorFiltersApplied,
+        /// `AI_MEDIA_EDITOR_REGENERATE` = 143.
+        AiMediaEditorRegenerate,
+        /// `AI_MEDIA_EDITOR_SEND` = 144.
+        AiMediaEditorSend,
+        /// `AI_MEDIA_EDITOR_DONE` = 145.
+        AiMediaEditorDone,
+        /// `AI_MEDIA_EDITOR_UNDO_CLICKED` = 146.
+        AiMediaEditorUndoClicked,
+        /// `AI_MEDIA_EDITOR_LONG_PRESSED` = 147.
+        AiMediaEditorLongPressed,
+        /// `AI_MEDIA_EDITOR_REPORT_BUTTON_CLICKED` = 148.
+        AiMediaEditorReportButtonClicked,
+        /// `AI_MEDIA_EDITOR_REPORT_SUBMITTED` = 149.
+        AiMediaEditorReportSubmitted,
+        /// `AI_MEDIA_EDITOR_SAVE_BUTTON_CLICKED` = 150.
+        AiMediaEditorSaveButtonClicked,
+        /// `PRESETS_PREVIEW_GRID_AVAILABLE` = 151.
+        PresetsPreviewGridAvailable,
+        /// `AI_MEDIA_EDITOR_DISCOVER_PREVIEWED` = 152.
+        AiMediaEditorDiscoverPreviewed,
+        /// `AI_MEDIA_EDITOR_DISCOVER_SWIPED` = 153.
+        AiMediaEditorDiscoverSwiped,
+        /// `AI_MEDIA_EDITOR_DISCOVER_SEND` = 154.
+        AiMediaEditorDiscoverSend,
+        /// `AI_MEDIA_EDITOR_DISCOVER_APPLIED` = 155.
+        AiMediaEditorDiscoverApplied,
+        /// `PRESETS_CAROUSEL_SCROLLED` = 156.
+        PresetsCarouselScrolled,
+        /// `AI_MEDIA_EDITOR_ENTRY_TRAY_PICKER_CLICKED` = 157.
+        AiMediaEditorEntryTrayPickerClicked,
+        /// `AI_MEDIA_EDITOR_ENTRY_TRAY_EDITOR_CLICKED` = 158.
+        AiMediaEditorEntryTrayEditorClicked,
+        /// `AI_MEDIA_EDITOR_CHOOSE_PHOTO_CLICKED` = 159.
+        AiMediaEditorChoosePhotoClicked,
     }
 
     impl ImagineAction {
@@ -15976,6 +19813,60 @@ pub mod enums {
                 Self::SaveButtonClicked => 103,
                 Self::ReportButtonClicked => 104,
                 Self::ReportSubmitted => 105,
+                Self::PresetsBottomsheetOpen => 106,
+                Self::PresetsPreviewLoaded => 107,
+                Self::PresetSelected => 108,
+                Self::ImagineQuotaBlockedView => 109,
+                Self::SuggestedEditPillsViewed => 110,
+                Self::SuggestedEditPillClicked => 111,
+                Self::SuggestedEditPromptSend => 112,
+                Self::ImagineGenerationFailed => 113,
+                Self::AiMediaEditorEntryBannerClicked => 114,
+                Self::AiMediaEditorEntryToolbarClicked => 115,
+                Self::AiMediaEditorCarouselPreviewed => 116,
+                Self::AiMediaEditorCarouselSwiped => 117,
+                Self::AiMediaEditorDescribeClicked => 118,
+                Self::AiMediaEditorRestyleClicked => 119,
+                Self::AiMediaEditorPresetsClicked => 120,
+                Self::AiMediaEditorBackgroundClicked => 121,
+                Self::AiMediaEditorRestylePreviewed => 122,
+                Self::AiMediaEditorPresetsPreviewed => 123,
+                Self::AiMediaEditorDescribeSend => 124,
+                Self::AiMediaEditorRestyleSend => 125,
+                Self::AiMediaEditorPresetsSend => 126,
+                Self::AiMediaEditorBackgroundSend => 127,
+                Self::AiMediaEditorAnimateSend => 128,
+                Self::AiMediaEditorExpandSend => 129,
+                Self::AiMediaEditorSendCancel => 130,
+                Self::AiMediaEditorEntryClicked => 131,
+                Self::AiMediaEditorDescribeApplied => 132,
+                Self::AiMediaEditorRestyleApplied => 133,
+                Self::AiMediaEditorPresetsApplied => 134,
+                Self::AiMediaEditorBackgroundApplied => 135,
+                Self::AiMediaEditorAnimateClicked => 136,
+                Self::AiMediaEditorAnimateApplied => 137,
+                Self::AiMediaEditorExpandClicked => 138,
+                Self::AiMediaEditorExpandApplied => 139,
+                Self::AiMediaEditorFiltersClicked => 140,
+                Self::AiMediaEditorFiltersPreviewed => 141,
+                Self::AiMediaEditorFiltersApplied => 142,
+                Self::AiMediaEditorRegenerate => 143,
+                Self::AiMediaEditorSend => 144,
+                Self::AiMediaEditorDone => 145,
+                Self::AiMediaEditorUndoClicked => 146,
+                Self::AiMediaEditorLongPressed => 147,
+                Self::AiMediaEditorReportButtonClicked => 148,
+                Self::AiMediaEditorReportSubmitted => 149,
+                Self::AiMediaEditorSaveButtonClicked => 150,
+                Self::PresetsPreviewGridAvailable => 151,
+                Self::AiMediaEditorDiscoverPreviewed => 152,
+                Self::AiMediaEditorDiscoverSwiped => 153,
+                Self::AiMediaEditorDiscoverSend => 154,
+                Self::AiMediaEditorDiscoverApplied => 155,
+                Self::PresetsCarouselScrolled => 156,
+                Self::AiMediaEditorEntryTrayPickerClicked => 157,
+                Self::AiMediaEditorEntryTrayEditorClicked => 158,
+                Self::AiMediaEditorChoosePhotoClicked => 159,
             }
         }
     }
@@ -16035,6 +19926,26 @@ pub mod enums {
         AiTab,
         /// `AI_SEASONAL_UPSELL` = 25.
         AiSeasonalUpsell,
+        /// `AI_FAB_QP` = 26.
+        AiFabQp,
+        /// `AI_TAB_QP` = 27.
+        AiTabQp,
+        /// `NONE` = 28.
+        None,
+        /// `PRESETS` = 29.
+        Presets,
+        /// `SUGGESTED_EDIT_PROMPT` = 30.
+        SuggestedEditPrompt,
+        /// `MUSE_SPARK_PROACTIVE_MESSAGE` = 31.
+        MuseSparkProactiveMessage,
+        /// `PRESETS_NULL_STATE` = 32.
+        PresetsNullState,
+        /// `BIRTHDAY_BANNER` = 33.
+        BirthdayBanner,
+        /// `AI_MEDIA_EDITOR_PRESETS` = 34.
+        AiMediaEditorPresets,
+        /// `AI_MEDIA_EDITOR_RESTYLE` = 35.
+        AiMediaEditorRestyle,
     }
 
     impl ImagineActionSource {
@@ -16067,6 +19978,16 @@ pub mod enums {
                 Self::DeepLink => 23,
                 Self::AiTab => 24,
                 Self::AiSeasonalUpsell => 25,
+                Self::AiFabQp => 26,
+                Self::AiTabQp => 27,
+                Self::None => 28,
+                Self::Presets => 29,
+                Self::SuggestedEditPrompt => 30,
+                Self::MuseSparkProactiveMessage => 31,
+                Self::PresetsNullState => 32,
+                Self::BirthdayBanner => 33,
+                Self::AiMediaEditorPresets => 34,
+                Self::AiMediaEditorRestyle => 35,
             }
         }
     }
@@ -16078,6 +19999,8 @@ pub mod enums {
         ImagineEdit,
         /// `IMAGINE_ME` = 2.
         ImagineMe,
+        /// `AI_MEDIA_EDITOR_DISCOVER` = 3.
+        AiMediaEditorDiscover,
     }
 
     impl ImagineActionSourceSubtype {
@@ -16086,6 +20009,7 @@ pub mod enums {
             match self {
                 Self::ImagineEdit => 1,
                 Self::ImagineMe => 2,
+                Self::AiMediaEditorDiscover => 3,
             }
         }
     }
@@ -16113,6 +20037,28 @@ pub mod enums {
         MediaSharingIntents,
         /// `MEDIA_SHARING_FILTERS` = 9.
         MediaSharingFilters,
+        /// `MEDIA_SHARING_PRESETS` = 10.
+        MediaSharingPresets,
+        /// `SUGGESTED_EDIT_PROMPT` = 11.
+        SuggestedEditPrompt,
+        /// `AI_MEDIA_EDITOR_INPUT` = 12.
+        AiMediaEditorInput,
+        /// `AI_MEDIA_EDITOR_DESCRIBE` = 13.
+        AiMediaEditorDescribe,
+        /// `AI_MEDIA_EDITOR_RESTYLE` = 14.
+        AiMediaEditorRestyle,
+        /// `AI_MEDIA_EDITOR_PRESETS` = 15.
+        AiMediaEditorPresets,
+        /// `AI_MEDIA_EDITOR_BACKGROUND` = 16.
+        AiMediaEditorBackground,
+        /// `AI_MEDIA_EDITOR_ANIMATE` = 17.
+        AiMediaEditorAnimate,
+        /// `AI_MEDIA_EDITOR_EXPAND` = 18.
+        AiMediaEditorExpand,
+        /// `AI_MEDIA_EDITOR_FILTERS` = 19.
+        AiMediaEditorFilters,
+        /// `AI_MEDIA_EDITOR_DISCOVER` = 20.
+        AiMediaEditorDiscover,
     }
 
     impl ImagineActionTarget {
@@ -16129,6 +20075,17 @@ pub mod enums {
                 Self::MediaSharingStyles => 7,
                 Self::MediaSharingIntents => 8,
                 Self::MediaSharingFilters => 9,
+                Self::MediaSharingPresets => 10,
+                Self::SuggestedEditPrompt => 11,
+                Self::AiMediaEditorInput => 12,
+                Self::AiMediaEditorDescribe => 13,
+                Self::AiMediaEditorRestyle => 14,
+                Self::AiMediaEditorPresets => 15,
+                Self::AiMediaEditorBackground => 16,
+                Self::AiMediaEditorAnimate => 17,
+                Self::AiMediaEditorExpand => 18,
+                Self::AiMediaEditorFilters => 19,
+                Self::AiMediaEditorDiscover => 20,
             }
         }
     }
@@ -16166,6 +20123,56 @@ pub mod enums {
                 Self::ToUgc => 6,
                 Self::Status => 7,
                 Self::ArSurface => 8,
+            }
+        }
+    }
+
+    /// `IMAGINE_BLOCK_REASON` (`WAWebWamEnumImagineBlockReason`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum ImagineBlockReason {
+        /// `QUOTA_CACHE` = 1.
+        QuotaCache,
+        /// `QUOTA_SERVER` = 2.
+        QuotaServer,
+    }
+
+    impl ImagineBlockReason {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::QuotaCache => 1,
+                Self::QuotaServer => 2,
+            }
+        }
+    }
+
+    /// `IMAGINE_ERROR_REASON` (`WAWebWamEnumImagineErrorReason`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum ImagineErrorReason {
+        /// `UNKNOWN` = 1.
+        Unknown,
+        /// `QUOTA_EXHAUSTED` = 2.
+        QuotaExhausted,
+        /// `INVALID_RESPONSE` = 3.
+        InvalidResponse,
+        /// `NO_MEMU_PROFILE` = 4.
+        NoMemuProfile,
+        /// `GRAPHQL_FAILURE` = 5.
+        GraphqlFailure,
+        /// `SEND_FAILURE` = 6.
+        SendFailure,
+    }
+
+    impl ImagineErrorReason {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::Unknown => 1,
+                Self::QuotaExhausted => 2,
+                Self::InvalidResponse => 3,
+                Self::NoMemuProfile => 4,
+                Self::GraphqlFailure => 5,
+                Self::SendFailure => 6,
             }
         }
     }
@@ -16271,6 +20278,24 @@ pub mod enums {
         IncomingCallNotificationStateToastfailure,
         /// `INCOMING_CALL_NOTIFICATION_STATE_SETTINGSCLICKED` = 16.
         IncomingCallNotificationStateSettingsclicked,
+        /// `INCOMING_CALL_NOTIFICATION_STATE_CLICKED` = 17.
+        IncomingCallNotificationStateClicked,
+        /// `INCOMING_CALL_NOTIFICATION_STATE_DISMISSED` = 18.
+        IncomingCallNotificationStateDismissed,
+        /// `INCOMING_CALL_NOTIFICATION_STATE_TAB_ACTIVE` = 19.
+        IncomingCallNotificationStateTabActive,
+        /// `INCOMING_CALL_NOTIFICATION_STATE_NOTIFICATIONS_OFF_IN_WA` = 20.
+        IncomingCallNotificationStateNotificationsOffInWa,
+        /// `INCOMING_CALL_NOTIFICATION_STATE_NOTIFICATIONS_NOT_ALLOWED_IN_BROWSER` = 21.
+        IncomingCallNotificationStateNotificationsNotAllowedInBrowser,
+        /// `INCOMING_CALL_NOTIFICATION_STATE_CHAT_MUTED` = 22.
+        IncomingCallNotificationStateChatMuted,
+        /// `INCOMING_CALL_NOTIFICATION_STATE_SILENCED_UNKNOWN_CALLER` = 23.
+        IncomingCallNotificationStateSilencedUnknownCaller,
+        /// `INCOMING_CALL_NOTIFICATION_STATE_NOT_DELIVERED` = 24.
+        IncomingCallNotificationStateNotDelivered,
+        /// `INCOMING_CALL_NOTIFICATION_STATE_UNSUPPORTED` = 25.
+        IncomingCallNotificationStateUnsupported,
     }
 
     impl IncomingCallNotificationStateType {
@@ -16293,6 +20318,15 @@ pub mod enums {
                 Self::IncomingCallNotificationStateToastsuccess => 14,
                 Self::IncomingCallNotificationStateToastfailure => 15,
                 Self::IncomingCallNotificationStateSettingsclicked => 16,
+                Self::IncomingCallNotificationStateClicked => 17,
+                Self::IncomingCallNotificationStateDismissed => 18,
+                Self::IncomingCallNotificationStateTabActive => 19,
+                Self::IncomingCallNotificationStateNotificationsOffInWa => 20,
+                Self::IncomingCallNotificationStateNotificationsNotAllowedInBrowser => 21,
+                Self::IncomingCallNotificationStateChatMuted => 22,
+                Self::IncomingCallNotificationStateSilencedUnknownCaller => 23,
+                Self::IncomingCallNotificationStateNotDelivered => 24,
+                Self::IncomingCallNotificationStateUnsupported => 25,
             }
         }
     }
@@ -16829,6 +20863,56 @@ pub mod enums {
         CopyPixImpression,
         /// `PIX_INVITE_SHARE_KEY` = 105.
         PixInviteShareKey,
+        /// `CLICK_BUY_ON_WHATSAPP_TILE` = 106.
+        ClickBuyOnWhatsappTile,
+        /// `AUTOMATIC_START` = 107.
+        AutomaticStart,
+        /// `OFFSITE_CARD_PAY` = 108.
+        OffsiteCardPay,
+        /// `SEND_PAYMENT_ENTRY_POINT_IMPRESSION` = 109.
+        SendPaymentEntryPointImpression,
+        /// `SEND_PAYMENT_ENTRY_POINT_CLICK` = 110.
+        SendPaymentEntryPointClick,
+        /// `SEND_PAYMENT_RECIPIENT_SELECTED` = 111.
+        SendPaymentRecipientSelected,
+        /// `SEND_PAYMENT_RECIPIENT_RESOLUTION_STATUS` = 112.
+        SendPaymentRecipientResolutionStatus,
+        /// `SEND_PAYMENT_ENTER_AMOUNT_VIEW` = 113.
+        SendPaymentEnterAmountView,
+        /// `SEND_PAYMENT_ENTER_AMOUNT_DISMISS` = 114.
+        SendPaymentEnterAmountDismiss,
+        /// `SEND_PAYMENT_RECIPIENT_UNAVAILABLE_SHOWN` = 115.
+        SendPaymentRecipientUnavailableShown,
+        /// `SEND_PAYMENT_RECIPIENT_UNAVAILABLE_ACTION` = 116.
+        SendPaymentRecipientUnavailableAction,
+        /// `SEND_PAYMENT_RETURNED_WITHOUT_AUTH` = 117.
+        SendPaymentReturnedWithoutAuth,
+        /// `OTHER_WAYS_TO_PAY_VIEW` = 118.
+        OtherWaysToPayView,
+        /// `LINK_CLICK` = 119.
+        LinkClick,
+        /// `BUTTON_CLICK` = 120.
+        ButtonClick,
+        /// `LIST_ROW_SELECT` = 121.
+        ListRowSelect,
+        /// `LINK_LONG_PRESS_OPEN` = 122.
+        LinkLongPressOpen,
+        /// `LINK_COPY` = 123.
+        LinkCopy,
+        /// `CLICK_ADD_RECEIPT` = 124.
+        ClickAddReceipt,
+        /// `ADD_RECEIPT_STATUS` = 125.
+        AddReceiptStatus,
+        /// `PAYMENT_STATE_CHANGED` = 126.
+        PaymentStateChanged,
+        /// `CLICK_ON_PIX_CODE` = 127.
+        ClickOnPixCode,
+        /// `CLICK_VIEW_IN_CHAT` = 128.
+        ClickViewInChat,
+        /// `SAVE_OFFER_FOR_LATER` = 129.
+        SaveOfferForLater,
+        /// `VIEW_COUPON_IN_PAYMENTS` = 130.
+        ViewCouponInPayments,
     }
 
     impl InteractionType {
@@ -16941,6 +21025,31 @@ pub mod enums {
                 Self::PaymentTextDetectionClick => 103,
                 Self::CopyPixImpression => 104,
                 Self::PixInviteShareKey => 105,
+                Self::ClickBuyOnWhatsappTile => 106,
+                Self::AutomaticStart => 107,
+                Self::OffsiteCardPay => 108,
+                Self::SendPaymentEntryPointImpression => 109,
+                Self::SendPaymentEntryPointClick => 110,
+                Self::SendPaymentRecipientSelected => 111,
+                Self::SendPaymentRecipientResolutionStatus => 112,
+                Self::SendPaymentEnterAmountView => 113,
+                Self::SendPaymentEnterAmountDismiss => 114,
+                Self::SendPaymentRecipientUnavailableShown => 115,
+                Self::SendPaymentRecipientUnavailableAction => 116,
+                Self::SendPaymentReturnedWithoutAuth => 117,
+                Self::OtherWaysToPayView => 118,
+                Self::LinkClick => 119,
+                Self::ButtonClick => 120,
+                Self::ListRowSelect => 121,
+                Self::LinkLongPressOpen => 122,
+                Self::LinkCopy => 123,
+                Self::ClickAddReceipt => 124,
+                Self::AddReceiptStatus => 125,
+                Self::PaymentStateChanged => 126,
+                Self::ClickOnPixCode => 127,
+                Self::ClickViewInChat => 128,
+                Self::SaveOfferForLater => 129,
+                Self::ViewCouponInPayments => 130,
             }
         }
     }
@@ -17102,6 +21211,40 @@ pub mod enums {
                 Self::NoneUs => 12,
                 Self::ErrorUs => 13,
                 Self::None => 14,
+            }
+        }
+    }
+
+    /// `KEY_ENTRY_ERROR_TYPE` (`WAWebWamEnumKeyEntryErrorType`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum KeyEntryErrorType {
+        /// `INVALID_LENGTH` = 1.
+        InvalidLength,
+        /// `INVALID_FORMAT` = 2.
+        InvalidFormat,
+        /// `WRONG_KEY` = 3.
+        WrongKey,
+        /// `REQUESTOR_RATE_LIMITED` = 4.
+        RequestorRateLimited,
+        /// `REQUESTEE_RATE_LIMITED` = 5.
+        RequesteeRateLimited,
+        /// `NO_INTERNET` = 6.
+        NoInternet,
+        /// `SERVER_ERROR` = 7.
+        ServerError,
+    }
+
+    impl KeyEntryErrorType {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::InvalidLength => 1,
+                Self::InvalidFormat => 2,
+                Self::WrongKey => 3,
+                Self::RequestorRateLimited => 4,
+                Self::RequesteeRateLimited => 5,
+                Self::NoInternet => 6,
+                Self::ServerError => 7,
             }
         }
     }
@@ -17667,6 +21810,43 @@ pub mod enums {
         }
     }
 
+    /// `LINK_CATEGORY_TYPE` (`WAWebWamEnumLinkCategoryType`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum LinkCategoryType {
+        /// `UNKNOWN` = 0.
+        Unknown,
+        /// `WEB_EXTERNAL` = 1.
+        WebExternal,
+        /// `WEB_BUSINESS_WEBSITE` = 2.
+        WebBusinessWebsite,
+        /// `WEB_META` = 3.
+        WebMeta,
+        /// `WHATSAPP_DEEP_LINK` = 4.
+        WhatsappDeepLink,
+        /// `APP_SCHEME` = 5.
+        AppScheme,
+        /// `PHONE` = 6.
+        Phone,
+        /// `EMAIL` = 7.
+        Email,
+    }
+
+    impl LinkCategoryType {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::Unknown => 0,
+                Self::WebExternal => 1,
+                Self::WebBusinessWebsite => 2,
+                Self::WebMeta => 3,
+                Self::WhatsappDeepLink => 4,
+                Self::AppScheme => 5,
+                Self::Phone => 6,
+                Self::Email => 7,
+            }
+        }
+    }
+
     /// `LIST_ACTION` (`WAWebWamEnumListAction`).
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
     pub enum ListAction {
@@ -17692,6 +21872,8 @@ pub mod enums {
         Reorder,
         /// `BUCKET_MIGRATION_DONE` = 11.
         BucketMigrationDone,
+        /// `MENTIONS_AND_REPLIES_CACHE_BUILD` = 12.
+        MentionsAndRepliesCacheBuild,
     }
 
     impl ListAction {
@@ -17709,6 +21891,7 @@ pub mod enums {
                 Self::Unhide => 9,
                 Self::Reorder => 10,
                 Self::BucketMigrationDone => 11,
+                Self::MentionsAndRepliesCacheBuild => 12,
             }
         }
     }
@@ -17738,6 +21921,12 @@ pub mod enums {
         CampaignReplies,
         /// `SERVER_ASSIGNED` = 10.
         ServerAssigned,
+        /// `TO_YOU` = 11.
+        ToYou,
+        /// `ONE_ON_ONE` = 12.
+        OneOnOne,
+        /// `BUSINESS_FOLDER` = 13.
+        BusinessFolder,
     }
 
     impl ListType {
@@ -17755,6 +21944,9 @@ pub mod enums {
                 Self::Drafts => 8,
                 Self::CampaignReplies => 9,
                 Self::ServerAssigned => 10,
+                Self::ToYou => 11,
+                Self::OneOnOne => 12,
+                Self::BusinessFolder => 13,
             }
         }
     }
@@ -17778,6 +21970,8 @@ pub mod enums {
         CreateListTap,
         /// `EDIT_TAP` = 7.
         EditTap,
+        /// `FILTER_APPLIED` = 8.
+        FilterApplied,
     }
 
     impl ListUpdateUserJourneyAction {
@@ -17792,6 +21986,7 @@ pub mod enums {
                 Self::ListItemTap => 5,
                 Self::CreateListTap => 6,
                 Self::EditTap => 7,
+                Self::FilterApplied => 8,
             }
         }
     }
@@ -17889,6 +22084,8 @@ pub mod enums {
         GroupInfoBottomSheetChatsTab,
         /// `GROUP_INFO_BOTTOM_SHEET_CALLS_TAB` = 44.
         GroupInfoBottomSheetCallsTab,
+        /// `CALLS_TAB_EMPTY_STATE` = 45.
+        CallsTabEmptyState,
     }
 
     impl LobbyEntryPointType {
@@ -17940,6 +22137,7 @@ pub mod enums {
                 Self::ChatEmptyState => 42,
                 Self::GroupInfoBottomSheetChatsTab => 43,
                 Self::GroupInfoBottomSheetCallsTab => 44,
+                Self::CallsTabEmptyState => 45,
             }
         }
     }
@@ -18205,6 +22403,10 @@ pub mod enums {
         ServerPingKick,
         /// `CONNECTION_RESET` = 20.
         ConnectionReset,
+        /// `FULL_PROXY_AVAILABLE` = 21.
+        FullProxyAvailable,
+        /// `SERVER_BAD_MAC` = 22.
+        ServerBadMac,
     }
 
     impl LogoutReasonType {
@@ -18232,6 +22434,8 @@ pub mod enums {
                 Self::ServerAckKick => 18,
                 Self::ServerPingKick => 19,
                 Self::ConnectionReset => 20,
+                Self::FullProxyAvailable => 21,
+                Self::ServerBadMac => 22,
             }
         }
     }
@@ -18346,6 +22550,8 @@ pub mod enums {
         LwiAdsContentTypeFbMedia,
         /// `LWI_ADS_CONTENT_TYPE_IG_MEDIA` = 17.
         LwiAdsContentTypeIgMedia,
+        /// `LWI_ADS_CONTENT_TYPE_SENT_MEDIA` = 18.
+        LwiAdsContentTypeSentMedia,
     }
 
     impl LwiAdsContentType {
@@ -18365,6 +22571,7 @@ pub mod enums {
                 Self::LwiAdsContentTypePreviousAds => 15,
                 Self::LwiAdsContentTypeFbMedia => 16,
                 Self::LwiAdsContentTypeIgMedia => 17,
+                Self::LwiAdsContentTypeSentMedia => 18,
             }
         }
     }
@@ -18862,6 +23069,14 @@ pub mod enums {
         SmbFbLinkingUpsell,
         /// `SMB_IG_LINKING_UPSELL` = 117.
         SmbIgLinkingUpsell,
+        /// `SMB_SELF_STATUS_BOOST_END_CARD` = 118.
+        SmbSelfStatusBoostEndCard,
+        /// `SMB_ADVERTISE_FROM_FORM_RESPONSES_CREATE_AD_BUTTON` = 119.
+        SmbAdvertiseFromFormResponsesCreateAdButton,
+        /// `SMB_BIZ_PROFILE_MEDIA_CAROUSEL_BOOST` = 120.
+        SmbBizProfileMediaCarouselBoost,
+        /// `SMB_CONTENT_HUB_BOOST` = 121.
+        SmbContentHubBoost,
     }
 
     impl LwiEntryPoint {
@@ -18968,6 +23183,10 @@ pub mod enums {
                 Self::SmbFab => 115,
                 Self::SmbFbLinkingUpsell => 116,
                 Self::SmbIgLinkingUpsell => 117,
+                Self::SmbSelfStatusBoostEndCard => 118,
+                Self::SmbAdvertiseFromFormResponsesCreateAdButton => 119,
+                Self::SmbBizProfileMediaCarouselBoost => 120,
+                Self::SmbContentHubBoost => 121,
             }
         }
     }
@@ -20076,6 +24295,86 @@ pub mod enums {
         LwiActionWinbackRecreateFlowStarted,
         /// `LWI_ACTION_LINKING_UPSELL_CHOOSE_OTHER_MEDIA_TAPPED` = 542.
         LwiActionLinkingUpsellChooseOtherMediaTapped,
+        /// `LWI_ACTION_WINBACK_AD_CREATION_PAC_CREATE_NEW_AD_CLICK` = 543.
+        LwiActionWinbackAdCreationPacCreateNewAdClick,
+        /// `LWI_ACTION_PAC_FUNDING_REACHED_ASL_RESET_BOTTOMSHEET_IMPRESSION` = 544.
+        LwiActionPacFundingReachedAslResetBottomsheetImpression,
+        /// `LWI_ACTION_PAC_FUNDING_REACHED_ASL_RESET_CTA_CLICK` = 545.
+        LwiActionPacFundingReachedAslResetCtaClick,
+        /// `LWI_ACTION_PAC_FUNDING_REACHED_ASL_RESET_DISMISS` = 546.
+        LwiActionPacFundingReachedAslResetDismiss,
+        /// `LWI_ACTION_PAC_FUNDING_REACHED_ASL_RESET_SUCCESS` = 547.
+        LwiActionPacFundingReachedAslResetSuccess,
+        /// `LWI_ACTION_PAC_FUNDING_REACHED_ASL_RESET_FAILURE` = 548.
+        LwiActionPacFundingReachedAslResetFailure,
+        /// `LWI_ACTION_PAC_FUNDING_PROSPECTIVE_ASL_RESET_BOTTOMSHEET_IMPRESSION` = 549.
+        LwiActionPacFundingProspectiveAslResetBottomsheetImpression,
+        /// `LWI_ACTION_PAC_FUNDING_PROSPECTIVE_ASL_RESET_CTA_CLICK` = 550.
+        LwiActionPacFundingProspectiveAslResetCtaClick,
+        /// `LWI_ACTION_PAC_FUNDING_PROSPECTIVE_ASL_RESET_DISMISS` = 551.
+        LwiActionPacFundingProspectiveAslResetDismiss,
+        /// `LWI_ACTION_PAC_FUNDING_PROSPECTIVE_ASL_RESET_SUCCESS` = 552.
+        LwiActionPacFundingProspectiveAslResetSuccess,
+        /// `LWI_ACTION_PAC_FUNDING_PROSPECTIVE_ASL_RESET_FAILURE` = 553.
+        LwiActionPacFundingProspectiveAslResetFailure,
+        /// `LWI_ACTION_PAC_FUNDING_PROSPECTIVE_ASL_INCREASE_BOTTOMSHEET_IMPRESSION` = 554.
+        LwiActionPacFundingProspectiveAslIncreaseBottomsheetImpression,
+        /// `LWI_ACTION_PAC_FUNDING_PROSPECTIVE_ASL_INCREASE_CTA_CLICK` = 555.
+        LwiActionPacFundingProspectiveAslIncreaseCtaClick,
+        /// `LWI_ACTION_PAC_FUNDING_PROSPECTIVE_ASL_INCREASE_DISMISS` = 556.
+        LwiActionPacFundingProspectiveAslIncreaseDismiss,
+        /// `LWI_ACTION_PAC_FUNDING_PROSPECTIVE_ASL_INCREASE_SUCCESS` = 557.
+        LwiActionPacFundingProspectiveAslIncreaseSuccess,
+        /// `LWI_ACTION_PAC_FUNDING_PROSPECTIVE_ASL_INCREASE_FAILURE` = 558.
+        LwiActionPacFundingProspectiveAslIncreaseFailure,
+        /// `LWI_ACTION_PAC_FUNDING_PREPAY_LOW_FUNDS_ADD_FUNDS_BOTTOMSHEET_IMPRESSION` = 559.
+        LwiActionPacFundingPrepayLowFundsAddFundsBottomsheetImpression,
+        /// `LWI_ACTION_PAC_FUNDING_PREPAY_LOW_FUNDS_ADD_FUNDS_CTA_CLICK` = 560.
+        LwiActionPacFundingPrepayLowFundsAddFundsCtaClick,
+        /// `LWI_ACTION_PAC_FUNDING_PREPAY_LOW_FUNDS_ADD_FUNDS_DISMISS` = 561.
+        LwiActionPacFundingPrepayLowFundsAddFundsDismiss,
+        /// `LWI_ACTION_PRODUCT_PICKER_RECOMMENDATION_IMPRESSION` = 562.
+        LwiActionProductPickerRecommendationImpression,
+        /// `LWI_ACTION_PRODUCT_PICKER_RECOMMENDATION_TAPPED` = 563.
+        LwiActionProductPickerRecommendationTapped,
+        /// `LWI_ACTION_LEAD_MANAGEMENT_ENTRY_IMPRESSION` = 564.
+        LwiActionLeadManagementEntryImpression,
+        /// `LWI_ACTION_LEAD_MANAGEMENT_ENTRY_CLICK` = 565.
+        LwiActionLeadManagementEntryClick,
+        /// `LWI_ACTION_LEAD_MANAGEMENT_LIST_LOAD_RESULT` = 566.
+        LwiActionLeadManagementListLoadResult,
+        /// `LWI_ACTION_LEAD_MANAGEMENT_LIST_VIEWED` = 567.
+        LwiActionLeadManagementListViewed,
+        /// `LWI_ACTION_LEAD_MANAGEMENT_LIST_EXITED` = 568.
+        LwiActionLeadManagementListExited,
+        /// `LWI_ACTION_LEAD_MANAGEMENT_FILTER_MENU_OPENED` = 569.
+        LwiActionLeadManagementFilterMenuOpened,
+        /// `LWI_ACTION_LEAD_MANAGEMENT_FILTER_CHANGED` = 570.
+        LwiActionLeadManagementFilterChanged,
+        /// `LWI_ACTION_LEAD_MANAGEMENT_RESPONSE_OPEN_REQUESTED` = 571.
+        LwiActionLeadManagementResponseOpenRequested,
+        /// `LWI_ACTION_LEAD_MANAGEMENT_DETAIL_OPENED` = 572.
+        LwiActionLeadManagementDetailOpened,
+        /// `LWI_ACTION_LEAD_MANAGEMENT_DETAIL_LOAD_ERROR` = 573.
+        LwiActionLeadManagementDetailLoadError,
+        /// `LWI_ACTION_LEAD_MANAGEMENT_DETAIL_CLOSED` = 574.
+        LwiActionLeadManagementDetailClosed,
+        /// `LWI_ACTION_LEAD_MANAGEMENT_MARK_READ_RESULT` = 575.
+        LwiActionLeadManagementMarkReadResult,
+        /// `LWI_ACTION_LEAD_MANAGEMENT_CHAT_TAPPED` = 576.
+        LwiActionLeadManagementChatTapped,
+        /// `LWI_ACTION_LEAD_MANAGEMENT_CHAT_OPENED` = 577.
+        LwiActionLeadManagementChatOpened,
+        /// `LWI_ACTION_LEAD_MANAGEMENT_CHAT_INVITE_SHOWN` = 578.
+        LwiActionLeadManagementChatInviteShown,
+        /// `LWI_ACTION_LEAD_MANAGEMENT_CHAT_OPEN_ERROR` = 579.
+        LwiActionLeadManagementChatOpenError,
+        /// `LWI_ACTION_LEAD_MANAGEMENT_RESPONSE_COPIED` = 580.
+        LwiActionLeadManagementResponseCopied,
+        /// `LWI_ACTION_LEAD_MANAGEMENT_ACTION_ERROR` = 581.
+        LwiActionLeadManagementActionError,
+        /// `LWI_ACTION_PRODUCT_PICKER_MEDIA_IMPRESSION` = 582.
+        LwiActionProductPickerMediaImpression,
     }
 
     impl LwiScreenAction {
@@ -20617,6 +24916,46 @@ pub mod enums {
                 Self::LwiActionWinbackThresholdScaleClick => 540,
                 Self::LwiActionWinbackRecreateFlowStarted => 541,
                 Self::LwiActionLinkingUpsellChooseOtherMediaTapped => 542,
+                Self::LwiActionWinbackAdCreationPacCreateNewAdClick => 543,
+                Self::LwiActionPacFundingReachedAslResetBottomsheetImpression => 544,
+                Self::LwiActionPacFundingReachedAslResetCtaClick => 545,
+                Self::LwiActionPacFundingReachedAslResetDismiss => 546,
+                Self::LwiActionPacFundingReachedAslResetSuccess => 547,
+                Self::LwiActionPacFundingReachedAslResetFailure => 548,
+                Self::LwiActionPacFundingProspectiveAslResetBottomsheetImpression => 549,
+                Self::LwiActionPacFundingProspectiveAslResetCtaClick => 550,
+                Self::LwiActionPacFundingProspectiveAslResetDismiss => 551,
+                Self::LwiActionPacFundingProspectiveAslResetSuccess => 552,
+                Self::LwiActionPacFundingProspectiveAslResetFailure => 553,
+                Self::LwiActionPacFundingProspectiveAslIncreaseBottomsheetImpression => 554,
+                Self::LwiActionPacFundingProspectiveAslIncreaseCtaClick => 555,
+                Self::LwiActionPacFundingProspectiveAslIncreaseDismiss => 556,
+                Self::LwiActionPacFundingProspectiveAslIncreaseSuccess => 557,
+                Self::LwiActionPacFundingProspectiveAslIncreaseFailure => 558,
+                Self::LwiActionPacFundingPrepayLowFundsAddFundsBottomsheetImpression => 559,
+                Self::LwiActionPacFundingPrepayLowFundsAddFundsCtaClick => 560,
+                Self::LwiActionPacFundingPrepayLowFundsAddFundsDismiss => 561,
+                Self::LwiActionProductPickerRecommendationImpression => 562,
+                Self::LwiActionProductPickerRecommendationTapped => 563,
+                Self::LwiActionLeadManagementEntryImpression => 564,
+                Self::LwiActionLeadManagementEntryClick => 565,
+                Self::LwiActionLeadManagementListLoadResult => 566,
+                Self::LwiActionLeadManagementListViewed => 567,
+                Self::LwiActionLeadManagementListExited => 568,
+                Self::LwiActionLeadManagementFilterMenuOpened => 569,
+                Self::LwiActionLeadManagementFilterChanged => 570,
+                Self::LwiActionLeadManagementResponseOpenRequested => 571,
+                Self::LwiActionLeadManagementDetailOpened => 572,
+                Self::LwiActionLeadManagementDetailLoadError => 573,
+                Self::LwiActionLeadManagementDetailClosed => 574,
+                Self::LwiActionLeadManagementMarkReadResult => 575,
+                Self::LwiActionLeadManagementChatTapped => 576,
+                Self::LwiActionLeadManagementChatOpened => 577,
+                Self::LwiActionLeadManagementChatInviteShown => 578,
+                Self::LwiActionLeadManagementChatOpenError => 579,
+                Self::LwiActionLeadManagementResponseCopied => 580,
+                Self::LwiActionLeadManagementActionError => 581,
+                Self::LwiActionProductPickerMediaImpression => 582,
             }
         }
     }
@@ -20858,6 +25197,12 @@ pub mod enums {
         LwiScreenFbLinkingUpsell,
         /// `LWI_SCREEN_IG_LINKING_UPSELL` = 117.
         LwiScreenIgLinkingUpsell,
+        /// `LWI_SCREEN_MEDIA_PICKER_SENT_MEDIA` = 118.
+        LwiScreenMediaPickerSentMedia,
+        /// `LWI_LEAD_MANAGEMENT_LIST` = 119.
+        LwiLeadManagementList,
+        /// `LWI_LEAD_MANAGEMENT_DETAIL` = 120.
+        LwiLeadManagementDetail,
     }
 
     impl LwiScreenReference {
@@ -20981,6 +25326,9 @@ pub mod enums {
                 Self::LwiScreenNativePastAdsNudge => 115,
                 Self::LwiScreenFbLinkingUpsell => 116,
                 Self::LwiScreenIgLinkingUpsell => 117,
+                Self::LwiScreenMediaPickerSentMedia => 118,
+                Self::LwiLeadManagementList => 119,
+                Self::LwiLeadManagementDetail => 120,
             }
         }
     }
@@ -21105,6 +25453,8 @@ pub mod enums {
         NonBlockingData,
         /// `ON_DEMAND` = 7.
         OnDemand,
+        /// `RECENT_CONVERSATIONS_ON_DEMAND` = 8.
+        RecentConversationsOnDemand,
     }
 
     impl MdBootstrapHistoryPayloadType {
@@ -21118,6 +25468,7 @@ pub mod enums {
                 Self::StatusV3 => 5,
                 Self::NonBlockingData => 6,
                 Self::OnDemand => 7,
+                Self::RecentConversationsOnDemand => 8,
             }
         }
     }
@@ -21392,6 +25743,8 @@ pub mod enums {
         GeneratePrekeys,
         /// `SENT_PREKEYS` = 7.
         SentPrekeys,
+        /// `CONTACT_SHARING` = 8.
+        ContactSharing,
     }
 
     impl MdLinkDeviceCompanionStage {
@@ -21405,6 +25758,7 @@ pub mod enums {
                 Self::Complete => 5,
                 Self::GeneratePrekeys => 6,
                 Self::SentPrekeys => 7,
+                Self::ContactSharing => 8,
             }
         }
     }
@@ -21913,6 +26267,25 @@ pub mod enums {
         }
     }
 
+    /// `MEDIA_CONTAINER_TYPE` (`WAWebWamEnumMediaContainerType`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum MediaContainerType {
+        /// `FLAT_MP4` = 1.
+        FlatMp4,
+        /// `FRAGMENTED_MP4` = 2.
+        FragmentedMp4,
+    }
+
+    impl MediaContainerType {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::FlatMp4 => 1,
+                Self::FragmentedMp4 => 2,
+            }
+        }
+    }
+
     /// `MEDIA_DOWNLOAD_MODE_TYPE` (`WAWebWamEnumMediaDownloadModeType`).
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
     pub enum MediaDownloadModeType {
@@ -22349,6 +26722,16 @@ pub mod enums {
         ContactsTab,
         /// `GROUP_STATUS_REPLY_WITH_STATUS` = 133.
         GroupStatusReplyWithStatus,
+        /// `STATUS_PRIVACY_SETTINGS` = 134.
+        StatusPrivacySettings,
+        /// `BIZ_AI_CHECKOUT_SUGGESTION` = 135.
+        BizAiCheckoutSuggestion,
+        /// `ME_TAB` = 136.
+        MeTab,
+        /// `UPDATES_TAB_PLUS_BUTTON` = 137.
+        UpdatesTabPlusButton,
+        /// `UPDATES_TAB_TAB_BAR_ITEM_MENU` = 138.
+        UpdatesTabTabBarItemMenu,
     }
 
     impl MediaPickerOriginType {
@@ -22488,6 +26871,11 @@ pub mod enums {
                 Self::AiImagineMessageQuickEdit => 131,
                 Self::ContactsTab => 132,
                 Self::GroupStatusReplyWithStatus => 133,
+                Self::StatusPrivacySettings => 134,
+                Self::BizAiCheckoutSuggestion => 135,
+                Self::MeTab => 136,
+                Self::UpdatesTabPlusButton => 137,
+                Self::UpdatesTabTabBarItemMenu => 138,
             }
         }
     }
@@ -22503,6 +26891,8 @@ pub mod enums {
         HighQuality,
         /// `HIGHEST_QUALITY` = 3.
         HighestQuality,
+        /// `ORIGINAL` = 4.
+        Original,
     }
 
     impl MediaQuality {
@@ -22513,6 +26903,7 @@ pub mod enums {
                 Self::DataSaver => 1,
                 Self::HighQuality => 2,
                 Self::HighestQuality => 3,
+                Self::Original => 4,
             }
         }
     }
@@ -22714,6 +27105,22 @@ pub mod enums {
         StickerReaction,
         /// `MUSIC` = 80.
         Music,
+        /// `POLL_ADD_OPTION` = 81.
+        PollAddOption,
+        /// `TEE_TOOL_RESPONSE` = 82.
+        TeeToolResponse,
+        /// `SOUND_STICKER` = 83.
+        SoundSticker,
+        /// `CHAT_THEME_SETTING` = 84.
+        ChatThemeSetting,
+        /// `REQUEST_LOCATION` = 85.
+        RequestLocation,
+        /// `REQUEST_LOCATION_UPDATE` = 86.
+        RequestLocationUpdate,
+        /// `INSTANT_IMAGE` = 87.
+        InstantImage,
+        /// `INSTANT_VIDEO` = 88.
+        InstantVideo,
     }
 
     impl MediaType {
@@ -22800,6 +27207,14 @@ pub mod enums {
                 Self::EventInvite => 78,
                 Self::StickerReaction => 79,
                 Self::Music => 80,
+                Self::PollAddOption => 81,
+                Self::TeeToolResponse => 82,
+                Self::SoundSticker => 83,
+                Self::ChatThemeSetting => 84,
+                Self::RequestLocation => 85,
+                Self::RequestLocationUpdate => 86,
+                Self::InstantImage => 87,
+                Self::InstantVideo => 88,
             }
         }
     }
@@ -23260,6 +27675,12 @@ pub mod enums {
         SelectText,
         /// `COPY_SELECTION` = 40.
         CopySelection,
+        /// `VIEW_STICKER` = 41.
+        ViewSticker,
+        /// `ADD_STICKER_TO_FAVORITES` = 42.
+        AddStickerToFavorites,
+        /// `REMOVE_STICKER_FROM_FAVORITES` = 43.
+        RemoveStickerFromFavorites,
     }
 
     impl MessageContextMenuOptionType {
@@ -23306,6 +27727,9 @@ pub mod enums {
                 Self::RemoveTranslation => 38,
                 Self::SelectText => 39,
                 Self::CopySelection => 40,
+                Self::ViewSticker => 41,
+                Self::AddStickerToFavorites => 42,
+                Self::RemoveStickerFromFavorites => 43,
             }
         }
     }
@@ -23586,6 +28010,10 @@ pub mod enums {
         ErrorBoundedStanzaTooLarge,
         /// `AEA_SEND_RECONCILATION_FAILURE` = 21.
         AeaSendReconcilationFailure,
+        /// `ERROR_SEND_PRECONDITION_FAILED` = 22.
+        ErrorSendPreconditionFailed,
+        /// `AEA_UNRESOLVED_CHAT_TIMEOUT` = 23.
+        AeaUnresolvedChatTimeout,
     }
 
     impl MessageSendResultType {
@@ -23612,6 +28040,8 @@ pub mod enums {
                 Self::ErrorUploadCancelledAutomatic => 19,
                 Self::ErrorBoundedStanzaTooLarge => 20,
                 Self::AeaSendReconcilationFailure => 21,
+                Self::ErrorSendPreconditionFailed => 22,
+                Self::AeaUnresolvedChatTimeout => 23,
             }
         }
     }
@@ -23712,6 +28142,8 @@ pub mod enums {
         NavigationBarButton,
         /// `CONTINUE_CHAT_MODULE` = 6.
         ContinueChatModule,
+        /// `THREAD_INFO_PAGE` = 7.
+        ThreadInfoPage,
     }
 
     impl MetaAiActionEntryPoint {
@@ -23724,6 +28156,7 @@ pub mod enums {
                 Self::ChatList => 4,
                 Self::NavigationBarButton => 5,
                 Self::ContinueChatModule => 6,
+                Self::ThreadInfoPage => 7,
             }
         }
     }
@@ -23743,6 +28176,31 @@ pub mod enums {
             match self {
                 Self::Base => 0,
                 Self::Premium => 1,
+            }
+        }
+    }
+
+    /// `META_AI_READ_ONLY_REASON_TYPE` (`WAWebWamEnumMetaAiReadOnlyReasonType`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum MetaAiReadOnlyReasonType {
+        /// `UNKNOWN` = 1.
+        Unknown,
+        /// `NOT_READ_ONLY` = 2.
+        NotReadOnly,
+        /// `HATCH_LINKED` = 3.
+        HatchLinked,
+        /// `UPGRADED_TO_HATCH` = 4.
+        UpgradedToHatch,
+    }
+
+    impl MetaAiReadOnlyReasonType {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::Unknown => 1,
+                Self::NotReadOnly => 2,
+                Self::HatchLinked => 3,
+                Self::UpgradedToHatch => 4,
             }
         }
     }
@@ -23778,6 +28236,18 @@ pub mod enums {
         PromotionalMessage,
         /// `MUSE_SPARK_PROACTIVE_MESSAGE` = 3.
         MuseSparkProactiveMessage,
+        /// `MUSE_META_AI_BANNER` = 4.
+        MuseMetaAiBanner,
+        /// `MUSE_META_AI_NULL_STATE` = 5.
+        MuseMetaAiNullState,
+        /// `MUSE_META_AI_PROACTIVE` = 6.
+        MuseMetaAiProactive,
+        /// `ACCOUNT_LINKING_META_AI_BANNER` = 7.
+        AccountLinkingMetaAiBanner,
+        /// `PIN_CHAT_META_AI_BANNER` = 8.
+        PinChatMetaAiBanner,
+        /// `AI_INITIATED_PROACTIVE_MESSAGE` = 9.
+        AiInitiatedProactiveMessage,
     }
 
     impl MetaAiUpsellCtaSourceType {
@@ -23787,6 +28257,12 @@ pub mod enums {
                 Self::PersistentChatBanner => 1,
                 Self::PromotionalMessage => 2,
                 Self::MuseSparkProactiveMessage => 3,
+                Self::MuseMetaAiBanner => 4,
+                Self::MuseMetaAiNullState => 5,
+                Self::MuseMetaAiProactive => 6,
+                Self::AccountLinkingMetaAiBanner => 7,
+                Self::PinChatMetaAiBanner => 8,
+                Self::AiInitiatedProactiveMessage => 9,
             }
         }
     }
@@ -25057,6 +29533,10 @@ pub mod enums {
         ManageMessages,
         /// `REPORT` = 15.
         Report,
+        /// `MUTE` = 16.
+        Mute,
+        /// `UNMUTE` = 17.
+        Unmute,
     }
 
     impl MmUserControlsAction {
@@ -25078,6 +29558,8 @@ pub mod enums {
                 Self::LearnMore => 13,
                 Self::ManageMessages => 14,
                 Self::Report => 15,
+                Self::Mute => 16,
+                Self::Unmute => 17,
             }
         }
     }
@@ -25164,6 +29646,248 @@ pub mod enums {
                 Self::MessageInfo => 3,
                 Self::Active => 4,
                 Self::Delete => 5,
+            }
+        }
+    }
+
+    /// `MUSE_CHANNEL_STATUS` (`WAWebWamEnumMuseChannelStatus`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum MuseChannelStatus {
+        /// `INELIGIBLE` = 1.
+        Ineligible,
+        /// `FALLBACK` = 2.
+        Fallback,
+        /// `CHANNEL_CONNECTED` = 3.
+        ChannelConnected,
+        /// `CHANNEL_DISCONNECTED` = 4.
+        ChannelDisconnected,
+        /// `CHANNEL_NEVER_CONNECTED` = 5.
+        ChannelNeverConnected,
+        /// `UNKNOWN` = 6.
+        Unknown,
+    }
+
+    impl MuseChannelStatus {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::Ineligible => 1,
+                Self::Fallback => 2,
+                Self::ChannelConnected => 3,
+                Self::ChannelDisconnected => 4,
+                Self::ChannelNeverConnected => 5,
+                Self::Unknown => 6,
+            }
+        }
+    }
+
+    /// `MUSIC_ACTION` (`WAWebWamEnumMusicAction`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum MusicAction {
+        /// `MUSIC_DIRECTORY_OPEN_TAP` = 0.
+        MusicDirectoryOpenTap,
+        /// `MUSIC_DIRECTORY_CLOSED_TAP` = 1.
+        MusicDirectoryClosedTap,
+        /// `MUSIC_DIRECTORY_SELECT` = 2.
+        MusicDirectorySelect,
+        /// `MUSIC_SEARCH_FOCUS_TAP` = 3.
+        MusicSearchFocusTap,
+        /// `MUSIC_PREVIEW_PLAY` = 4.
+        MusicPreviewPlay,
+        /// `MUSIC_PREVIEW_STOP` = 5.
+        MusicPreviewStop,
+        /// `MUSIC_SELECTION_DONE` = 6.
+        MusicSelectionDone,
+        /// `MUSIC_CANCEL_ICON_TAP` = 7.
+        MusicCancelIconTap,
+        /// `MUSIC_DIRECTORY_AUTO_OPEN` = 8.
+        MusicDirectoryAutoOpen,
+        /// `MUSIC_DIRECTORY_OPENED_FROM_GALLERY` = 9.
+        MusicDirectoryOpenedFromGallery,
+        /// `MUSIC_DIRECTORY_OPENED_FROM_STICKER_TRAY` = 10.
+        MusicDirectoryOpenedFromStickerTray,
+        /// `MUSIC_EDITOR_OPENED_FROM_STICKER` = 11.
+        MusicEditorOpenedFromSticker,
+        /// `MUSIC_EDITOR_OPENED_FROM_STICKER_TRAY` = 12.
+        MusicEditorOpenedFromStickerTray,
+        /// `MUSIC_CATEGORY_PILL_TAP` = 13.
+        MusicCategoryPillTap,
+        /// `MUSIC_CATALOG_STAR` = 14.
+        MusicCatalogStar,
+        /// `MUSIC_SEE_ALL_BUTTON_TAP` = 15.
+        MusicSeeAllButtonTap,
+        /// `MUSIC_BACK_ICON_TAP` = 16.
+        MusicBackIconTap,
+        /// `MUSIC_RECENT_SEARCH_CLEAR_TAP` = 17.
+        MusicRecentSearchClearTap,
+        /// `MUSIC_RECENT_SEARCH_CANCEL_TAP` = 18.
+        MusicRecentSearchCancelTap,
+        /// `MUSIC_RECENT_SEARCH_CLEAR_ALL_TAP` = 19.
+        MusicRecentSearchClearAllTap,
+        /// `MUSIC_SEARCH_SUGGESTION_TAP` = 20.
+        MusicSearchSuggestionTap,
+        /// `MUSIC_PROMO_BANNER_SWIPE` = 21.
+        MusicPromoBannerSwipe,
+        /// `MUSIC_CATALOG_UNSTAR` = 22.
+        MusicCatalogUnstar,
+        /// `MUSIC_DURATION_BUTTON_TAP` = 23.
+        MusicDurationButtonTap,
+        /// `MUSIC_DURATION_SELECTION_DONE` = 24.
+        MusicDurationSelectionDone,
+        /// `MUSIC_EDITOR_OPEN` = 25.
+        MusicEditorOpen,
+        /// `MUSIC_EDITOR_BACK_TAP` = 26.
+        MusicEditorBackTap,
+        /// `MUSIC_EDITOR_CLOSE_TAP` = 27.
+        MusicEditorCloseTap,
+        /// `MUSIC_PREVIEW_TAP` = 28.
+        MusicPreviewTap,
+        /// `MUSIC_CLIP_SCRUB_START` = 29.
+        MusicClipScrubStart,
+        /// `MUSIC_CLIP_SCRUB_DONE` = 30.
+        MusicClipScrubDone,
+        /// `MUSIC_SEND_TAP` = 31.
+        MusicSendTap,
+        /// `MUSIC_RECENT_SEARCH_QUERY_TAP` = 32.
+        MusicRecentSearchQueryTap,
+        /// `MUSIC_RECENT_SEARCH_SONG_TAP` = 33.
+        MusicRecentSearchSongTap,
+        /// `MUSIC_SEARCH_QUERY` = 34.
+        MusicSearchQuery,
+    }
+
+    impl MusicAction {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::MusicDirectoryOpenTap => 0,
+                Self::MusicDirectoryClosedTap => 1,
+                Self::MusicDirectorySelect => 2,
+                Self::MusicSearchFocusTap => 3,
+                Self::MusicPreviewPlay => 4,
+                Self::MusicPreviewStop => 5,
+                Self::MusicSelectionDone => 6,
+                Self::MusicCancelIconTap => 7,
+                Self::MusicDirectoryAutoOpen => 8,
+                Self::MusicDirectoryOpenedFromGallery => 9,
+                Self::MusicDirectoryOpenedFromStickerTray => 10,
+                Self::MusicEditorOpenedFromSticker => 11,
+                Self::MusicEditorOpenedFromStickerTray => 12,
+                Self::MusicCategoryPillTap => 13,
+                Self::MusicCatalogStar => 14,
+                Self::MusicSeeAllButtonTap => 15,
+                Self::MusicBackIconTap => 16,
+                Self::MusicRecentSearchClearTap => 17,
+                Self::MusicRecentSearchCancelTap => 18,
+                Self::MusicRecentSearchClearAllTap => 19,
+                Self::MusicSearchSuggestionTap => 20,
+                Self::MusicPromoBannerSwipe => 21,
+                Self::MusicCatalogUnstar => 22,
+                Self::MusicDurationButtonTap => 23,
+                Self::MusicDurationSelectionDone => 24,
+                Self::MusicEditorOpen => 25,
+                Self::MusicEditorBackTap => 26,
+                Self::MusicEditorCloseTap => 27,
+                Self::MusicPreviewTap => 28,
+                Self::MusicClipScrubStart => 29,
+                Self::MusicClipScrubDone => 30,
+                Self::MusicSendTap => 31,
+                Self::MusicRecentSearchQueryTap => 32,
+                Self::MusicRecentSearchSongTap => 33,
+                Self::MusicSearchQuery => 34,
+            }
+        }
+    }
+
+    /// `MUSIC_CATEGORY` (`WAWebWamEnumMusicCategory`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum MusicCategory {
+        /// `POPULAR` = 0.
+        Popular,
+        /// `SEARCH` = 1.
+        Search,
+        /// `RECENTS` = 2.
+        Recents,
+        /// `MUSIC_STICKER` = 3.
+        MusicSticker,
+        /// `RECOMMENDATIONS` = 4.
+        Recommendations,
+        /// `MOOD` = 5.
+        Mood,
+        /// `GENRE` = 6.
+        Genre,
+        /// `STARRED` = 7.
+        Starred,
+        /// `CUSTOM_DIWALI` = 8.
+        CustomDiwali,
+        /// `CUSTOM_BRIT_AWARDS` = 9.
+        CustomBritAwards,
+        /// `CUSTOM_WORLD_CUP` = 10.
+        CustomWorldCup,
+        /// `PROMO_BANNER` = 11.
+        PromoBanner,
+    }
+
+    impl MusicCategory {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::Popular => 0,
+                Self::Search => 1,
+                Self::Recents => 2,
+                Self::MusicSticker => 3,
+                Self::Recommendations => 4,
+                Self::Mood => 5,
+                Self::Genre => 6,
+                Self::Starred => 7,
+                Self::CustomDiwali => 8,
+                Self::CustomBritAwards => 9,
+                Self::CustomWorldCup => 10,
+                Self::PromoBanner => 11,
+            }
+        }
+    }
+
+    /// `MUSIC_PRODUCT` (`WAWebWamEnumMusicProduct`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum MusicProduct {
+        /// `STATUS` = 1.
+        Status,
+        /// `CHANNELS` = 2.
+        Channels,
+        /// `CHANNEL_STATUS` = 3.
+        ChannelStatus,
+        /// `CHATS` = 4.
+        Chats,
+    }
+
+    impl MusicProduct {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::Status => 1,
+                Self::Channels => 2,
+                Self::ChannelStatus => 3,
+                Self::Chats => 4,
+            }
+        }
+    }
+
+    /// `MUSIC_PROMO_BANNER_SWIPE_DIRECTION` (`WAWebWamEnumMusicPromoBannerSwipeDirection`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum MusicPromoBannerSwipeDirection {
+        /// `FORWARD` = 1.
+        Forward,
+        /// `BACKWARD` = 2.
+        Backward,
+    }
+
+    impl MusicPromoBannerSwipeDirection {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::Forward => 1,
+                Self::Backward => 2,
             }
         }
     }
@@ -25294,6 +30018,10 @@ pub mod enums {
         Interop,
         /// `INORGANIC_NOTIFICATION` = 5.
         InorganicNotification,
+        /// `META_AI` = 6.
+        MetaAi,
+        /// `META_AI_THREAD` = 7.
+        MetaAiThread,
     }
 
     impl MuteChatType {
@@ -25305,6 +30033,8 @@ pub mod enums {
                 Self::Channel => 3,
                 Self::Interop => 4,
                 Self::InorganicNotification => 5,
+                Self::MetaAi => 6,
+                Self::MetaAiThread => 7,
             }
         }
     }
@@ -25330,6 +30060,10 @@ pub mod enums {
         AppleWatchProfile,
         /// `APPLE_WATCH_CHATLIST` = 9.
         AppleWatchChatlist,
+        /// `META_AI_SETTINGS` = 10.
+        MetaAiSettings,
+        /// `NOTIFICATION_SETTINGS` = 11.
+        NotificationSettings,
     }
 
     impl MuteEntryPoint {
@@ -25345,6 +30079,8 @@ pub mod enums {
                 Self::ListBasedMute => 7,
                 Self::AppleWatchProfile => 8,
                 Self::AppleWatchChatlist => 9,
+                Self::MetaAiSettings => 10,
+                Self::NotificationSettings => 11,
             }
         }
     }
@@ -25521,6 +30257,46 @@ pub mod enums {
         }
     }
 
+    /// `NI_TILE_STATUS` (`WAWebWamEnumNiTileStatus`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum NiTileStatus {
+        /// `PENDING` = 1.
+        Pending,
+        /// `NO_LOCATION` = 2.
+        NoLocation,
+        /// `STALE_LOCATION` = 3.
+        StaleLocation,
+        /// `INACCURATE_LOCATION` = 4.
+        InaccurateLocation,
+        /// `FETCH_FAILED` = 5.
+        FetchFailed,
+        /// `RESOLVED_FROM_CACHE` = 6.
+        ResolvedFromCache,
+        /// `RESOLVED_FROM_FETCH` = 7.
+        ResolvedFromFetch,
+        /// `RESOLVED_TILE_MISSING` = 8.
+        ResolvedTileMissing,
+        /// `NO_TILES` = 9.
+        NoTiles,
+    }
+
+    impl NiTileStatus {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::Pending => 1,
+                Self::NoLocation => 2,
+                Self::StaleLocation => 3,
+                Self::InaccurateLocation => 4,
+                Self::FetchFailed => 5,
+                Self::ResolvedFromCache => 6,
+                Self::ResolvedFromFetch => 7,
+                Self::ResolvedTileMissing => 8,
+                Self::NoTiles => 9,
+            }
+        }
+    }
+
     /// `NOTICE_TRIGGERED_BY` (`WAWebWamEnumNoticeTriggeredBy`).
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
     pub enum NoticeTriggeredBy {
@@ -25575,6 +30351,8 @@ pub mod enums {
         Show,
         /// `REMOVE` = 2.
         Remove,
+        /// `CLICK` = 3.
+        Click,
     }
 
     impl NotificationActionType {
@@ -25583,6 +30361,7 @@ pub mod enums {
             match self {
                 Self::Show => 1,
                 Self::Remove => 2,
+                Self::Click => 3,
             }
         }
     }
@@ -25832,6 +30611,30 @@ pub mod enums {
         EventV2Suspended,
         /// `STATUS_GROUP_STATUS_REPLY` = 72.
         StatusGroupStatusReply,
+        /// `STICKER_ANNOTATION` = 73.
+        StickerAnnotation,
+        /// `CHANNEL_QUESTION_RESPONSE_LIKED` = 74.
+        ChannelQuestionResponseLiked,
+        /// `BIZ_AI_ONBOARDING` = 75.
+        BizAiOnboarding,
+        /// `EVENT_V2_GUEST_JOINED` = 76.
+        EventV2GuestJoined,
+        /// `REQUEST_LOCATION_MESSAGE` = 77.
+        RequestLocationMessage,
+        /// `OTP_MESSAGE` = 78.
+        OtpMessage,
+        /// `SMB_HANDOVER` = 79.
+        SmbHandover,
+        /// `LOCKED_CHAT` = 80.
+        LockedChat,
+        /// `STATUS_TOP_CONTACT_NOTIFICATION` = 81.
+        StatusTopContactNotification,
+        /// `STATUS_CUSTOM_AUDIENCE_NOTIFICATION` = 82.
+        StatusCustomAudienceNotification,
+        /// `STATUS_OPT_IN_NOTIFICATION` = 83.
+        StatusOptInNotification,
+        /// `AUDIO_FILE_MESSAGE` = 84.
+        AudioFileMessage,
     }
 
     impl NotificationTypeEnum {
@@ -25909,6 +30712,18 @@ pub mod enums {
                 Self::EventV2Reminder => 70,
                 Self::EventV2Suspended => 71,
                 Self::StatusGroupStatusReply => 72,
+                Self::StickerAnnotation => 73,
+                Self::ChannelQuestionResponseLiked => 74,
+                Self::BizAiOnboarding => 75,
+                Self::EventV2GuestJoined => 76,
+                Self::RequestLocationMessage => 77,
+                Self::OtpMessage => 78,
+                Self::SmbHandover => 79,
+                Self::LockedChat => 80,
+                Self::StatusTopContactNotification => 81,
+                Self::StatusCustomAudienceNotification => 82,
+                Self::StatusOptInNotification => 83,
+                Self::AudioFileMessage => 84,
             }
         }
     }
@@ -25954,6 +30769,40 @@ pub mod enums {
         }
     }
 
+    /// `OFFLINE_PROCESS_INTERRUPT_REASONS` (`WAWebWamEnumOfflineProcessInterruptReasons`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum OfflineProcessInterruptReasons {
+        /// `PAGE_OPENED` = 1.
+        PageOpened,
+        /// `PUSH_DEADLINE` = 2.
+        PushDeadline,
+        /// `CHECKPOINT_HOLD_EXPIRED` = 3.
+        CheckpointHoldExpired,
+        /// `DATABASE_VERSION_CHANGE` = 4.
+        DatabaseVersionChange,
+        /// `SERVER_FAILURE` = 5.
+        ServerFailure,
+        /// `BACKEND_ERROR` = 6.
+        BackendError,
+        /// `ENDED_WITHOUT_COMPLETION` = 7.
+        EndedWithoutCompletion,
+    }
+
+    impl OfflineProcessInterruptReasons {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::PageOpened => 1,
+                Self::PushDeadline => 2,
+                Self::CheckpointHoldExpired => 3,
+                Self::DatabaseVersionChange => 4,
+                Self::ServerFailure => 5,
+                Self::BackendError => 6,
+                Self::EndedWithoutCompletion => 7,
+            }
+        }
+    }
+
     /// `OFFLINE_PROCESS_RUN_REASONS` (`WAWebWamEnumOfflineProcessRunReasons`).
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
     pub enum OfflineProcessRunReasons {
@@ -25988,6 +30837,16 @@ pub mod enums {
         ProcessComplete,
         /// `PROCESS_INTERRUPTED` = 6.
         ProcessInterrupted,
+        /// `BACKEND_START` = 7.
+        BackendStart,
+        /// `DB_INIT_FAILED` = 8.
+        DbInitFailed,
+        /// `SERVICE_WORKER_VERSION_INVALID` = 9.
+        ServiceWorkerVersionInvalid,
+        /// `OFFLINE_PUSH_LIMIT_EXCEEDED` = 10.
+        OfflinePushLimitExceeded,
+        /// `OFFLINE_PUSH_DISABLED` = 11.
+        OfflinePushDisabled,
     }
 
     impl OfflineProcessStages {
@@ -26000,6 +30859,11 @@ pub mod enums {
                 Self::Processing => 4,
                 Self::ProcessComplete => 5,
                 Self::ProcessInterrupted => 6,
+                Self::BackendStart => 7,
+                Self::DbInitFailed => 8,
+                Self::ServiceWorkerVersionInvalid => 9,
+                Self::OfflinePushLimitExceeded => 10,
+                Self::OfflinePushDisabled => 11,
             }
         }
     }
@@ -26046,6 +30910,8 @@ pub mod enums {
         IncompleteDisconnect,
         /// `INCOMPLETE_APP_RESTART` = 4.
         IncompleteAppRestart,
+        /// `INCOMPLETE_SESSION_CHANGED` = 5.
+        IncompleteSessionChanged,
     }
 
     impl OfflineResumeResultType {
@@ -26056,6 +30922,7 @@ pub mod enums {
                 Self::IncompleteUnknownError => 2,
                 Self::IncompleteDisconnect => 3,
                 Self::IncompleteAppRestart => 4,
+                Self::IncompleteSessionChanged => 5,
             }
         }
     }
@@ -27019,6 +31886,22 @@ pub mod enums {
         HevcVideoParent,
         /// `HEVC_VIDEO_CHILD` = 7.
         HevcVideoChild,
+        /// `AV1_VIDEO_PARENT` = 8.
+        Av1VideoParent,
+        /// `AV1_VIDEO_CHILD` = 9.
+        Av1VideoChild,
+        /// `STREAMED_VIDEO_PARENT` = 10.
+        StreamedVideoParent,
+        /// `STREAMED_VIDEO_CHILD` = 11.
+        StreamedVideoChild,
+        /// `STREAMED_HEVC_VIDEO_PARENT` = 12.
+        StreamedHevcVideoParent,
+        /// `STREAMED_HEVC_VIDEO_CHILD` = 13.
+        StreamedHevcVideoChild,
+        /// `ORIGINAL_VIDEO_CHILD` = 14.
+        OriginalVideoChild,
+        /// `ORIGINAL_IMAGE_CHILD` = 15.
+        OriginalImageChild,
     }
 
     impl PairedMediaType {
@@ -27033,6 +31916,14 @@ pub mod enums {
                 Self::MotionPhotoChild => 5,
                 Self::HevcVideoParent => 6,
                 Self::HevcVideoChild => 7,
+                Self::Av1VideoParent => 8,
+                Self::Av1VideoChild => 9,
+                Self::StreamedVideoParent => 10,
+                Self::StreamedVideoChild => 11,
+                Self::StreamedHevcVideoParent => 12,
+                Self::StreamedHevcVideoChild => 13,
+                Self::OriginalVideoChild => 14,
+                Self::OriginalImageChild => 15,
             }
         }
     }
@@ -27894,6 +32785,92 @@ pub mod enums {
         PixInviteRequestPayment,
         /// `PIX_INVITE_GO_TO_PAYMENTS` = 378.
         PixInviteGoToPayments,
+        /// `BUY_ON_WHATSAPP` = 379.
+        BuyOnWhatsapp,
+        /// `BUY_ON_WHATSAPP_TILE` = 380.
+        BuyOnWhatsappTile,
+        /// `PIX_ICON_ATTACHMENT_TRAY` = 381.
+        PixIconAttachmentTray,
+        /// `YOU_REQUESTED_CHIP` = 382.
+        YouRequestedChip,
+        /// `OTHERS_REQUESTED_CHIP` = 383.
+        OthersRequestedChip,
+        /// `ALL_CHIP` = 384.
+        AllChip,
+        /// `PILL_BUTTON` = 385.
+        PillButton,
+        /// `ADD_AMOUNT_BUTTON` = 386.
+        AddAmountButton,
+        /// `REQUEST_PAYMENT` = 387.
+        RequestPayment,
+        /// `SEND_PAYMENT` = 388.
+        SendPayment,
+        /// `SEND_PIX_KEY` = 389.
+        SendPixKey,
+        /// `GO_TO_PAYMENTS` = 390.
+        GoToPayments,
+        /// `SPLIT_PAYMENT` = 391.
+        SplitPayment,
+        /// `COPY_PIX_KEY` = 392.
+        CopyPixKey,
+        /// `QR_SCANNER_ZOOM` = 393.
+        QrScannerZoom,
+        /// `PIX_NATIVE_ENROLLMENT_BANNER` = 394.
+        PixNativeEnrollmentBanner,
+        /// `CONNECT_BANK` = 395.
+        ConnectBank,
+        /// `PIX_SELECT_BANK_GRID` = 396.
+        PixSelectBankGrid,
+        /// `PIX_SELECT_BANK_LIST` = 397.
+        PixSelectBankList,
+        /// `CONFIRM_BANK` = 398.
+        ConfirmBank,
+        /// `PIX_NATIVE_ENROLLMENT_REDIRECT_STATUS` = 399.
+        PixNativeEnrollmentRedirectStatus,
+        /// `PIX_NATIVE_ENROLLMENT_DEEP_LINK` = 400.
+        PixNativeEnrollmentDeepLink,
+        /// `PIX_NATIVE_FIDO_REGISTRATION_OPTIONS` = 401.
+        PixNativeFidoRegistrationOptions,
+        /// `PIX_NATIVE_FIDO_REGISTRATION` = 402.
+        PixNativeFidoRegistration,
+        /// `PIX_NATIVE_ENROLLMENT_BANNER_DISMISS` = 403.
+        PixNativeEnrollmentBannerDismiss,
+        /// `QR_CODE_UPI_MEDIA_BUTTON` = 404.
+        QrCodeUpiMediaButton,
+        /// `PIX_SEND_RECIPIENT_RESOLUTION` = 405.
+        PixSendRecipientResolution,
+        /// `PIX_APP_SWITCH_HANDOFF_STATUS` = 406.
+        PixAppSwitchHandoffStatus,
+        /// `PIX_APP_SWITCH_DEEP_LINK` = 407.
+        PixAppSwitchDeepLink,
+        /// `PIX_APP_SWITCH_COMPLETE_TRANSACTION_STATUS` = 408.
+        PixAppSwitchCompleteTransactionStatus,
+        /// `PIX_SEND_PAYMENT_RECEIVED` = 409.
+        PixSendPaymentReceived,
+        /// `COUNTERPARTY_ROW` = 410.
+        CounterpartyRow,
+        /// `TAKE_PHOTO_BUTTON` = 411.
+        TakePhotoButton,
+        /// `CHOOSE_PHOTO_BUTTON` = 412.
+        ChoosePhotoButton,
+        /// `OUTSIDE_TAP` = 413.
+        OutsideTap,
+        /// `SWIPE_DOWN` = 414.
+        SwipeDown,
+        /// `SEND_AGAIN` = 415.
+        SendAgain,
+        /// `SET_UP_WA_PAYMENTS` = 416.
+        SetUpWaPayments,
+        /// `SELECT_EXTERNAL_APP` = 417.
+        SelectExternalApp,
+        /// `SELECT_WA_APP` = 418.
+        SelectWaApp,
+        /// `MOBILE_RECHARGE` = 419.
+        MobileRecharge,
+        /// `GO_TO_MOBILE_POSTPAID` = 420.
+        GoToMobilePostpaid,
+        /// `PROMOTIONS_SEE_ALL` = 421.
+        PromotionsSeeAll,
     }
 
     impl PaymentActionTargets {
@@ -28278,6 +33255,49 @@ pub mod enums {
                 Self::PixInviteAskToSharePixKey => 376,
                 Self::PixInviteRequestPayment => 377,
                 Self::PixInviteGoToPayments => 378,
+                Self::BuyOnWhatsapp => 379,
+                Self::BuyOnWhatsappTile => 380,
+                Self::PixIconAttachmentTray => 381,
+                Self::YouRequestedChip => 382,
+                Self::OthersRequestedChip => 383,
+                Self::AllChip => 384,
+                Self::PillButton => 385,
+                Self::AddAmountButton => 386,
+                Self::RequestPayment => 387,
+                Self::SendPayment => 388,
+                Self::SendPixKey => 389,
+                Self::GoToPayments => 390,
+                Self::SplitPayment => 391,
+                Self::CopyPixKey => 392,
+                Self::QrScannerZoom => 393,
+                Self::PixNativeEnrollmentBanner => 394,
+                Self::ConnectBank => 395,
+                Self::PixSelectBankGrid => 396,
+                Self::PixSelectBankList => 397,
+                Self::ConfirmBank => 398,
+                Self::PixNativeEnrollmentRedirectStatus => 399,
+                Self::PixNativeEnrollmentDeepLink => 400,
+                Self::PixNativeFidoRegistrationOptions => 401,
+                Self::PixNativeFidoRegistration => 402,
+                Self::PixNativeEnrollmentBannerDismiss => 403,
+                Self::QrCodeUpiMediaButton => 404,
+                Self::PixSendRecipientResolution => 405,
+                Self::PixAppSwitchHandoffStatus => 406,
+                Self::PixAppSwitchDeepLink => 407,
+                Self::PixAppSwitchCompleteTransactionStatus => 408,
+                Self::PixSendPaymentReceived => 409,
+                Self::CounterpartyRow => 410,
+                Self::TakePhotoButton => 411,
+                Self::ChoosePhotoButton => 412,
+                Self::OutsideTap => 413,
+                Self::SwipeDown => 414,
+                Self::SendAgain => 415,
+                Self::SetUpWaPayments => 416,
+                Self::SelectExternalApp => 417,
+                Self::SelectWaApp => 418,
+                Self::MobileRecharge => 419,
+                Self::GoToMobilePostpaid => 420,
+                Self::PromotionsSeeAll => 421,
             }
         }
     }
@@ -28537,6 +33557,14 @@ pub mod enums {
         GetUpiLiteDetails,
         /// `GET_SMS_CONTENT_AND_VMN` = 68.
         GetSmsContentAndVmn,
+        /// `ENROLL_UPI_INCENTIVE` = 69.
+        EnrollUpiIncentive,
+        /// `SEND_P2P` = 70.
+        SendP2P,
+        /// `ACCEPT_TOS_RECHARGES` = 71.
+        AcceptTosRecharges,
+        /// `ACCEPT_TOS_BILL_PAYMENTS` = 72.
+        AcceptTosBillPayments,
     }
 
     impl PaymentsRequestNameType {
@@ -28611,6 +33639,10 @@ pub mod enums {
                 Self::GetP2MConfig => 66,
                 Self::GetUpiLiteDetails => 67,
                 Self::GetSmsContentAndVmn => 68,
+                Self::EnrollUpiIncentive => 69,
+                Self::SendP2P => 70,
+                Self::AcceptTosRecharges => 71,
+                Self::AcceptTosBillPayments => 72,
             }
         }
     }
@@ -28773,6 +33805,8 @@ pub mod enums {
         HistorySyncChunkRetry,
         /// `GALAXY_FLOW_ACTION` = 8.
         GalaxyFlowAction,
+        /// `RECENT_CONVERSATIONS_ON_DEMAND` = 9.
+        RecentConversationsOnDemand,
     }
 
     impl PeerDataRequestType {
@@ -28788,6 +33822,7 @@ pub mod enums {
                 Self::SyncdSnapshotRecovery => 6,
                 Self::HistorySyncChunkRetry => 7,
                 Self::GalaxyFlowAction => 8,
+                Self::RecentConversationsOnDemand => 9,
             }
         }
     }
@@ -28837,6 +33872,10 @@ pub mod enums {
         FailToSendResponse,
         /// `REQUEST_TOO_OLD` = 7.
         RequestTooOld,
+        /// `RATE_LIMITED` = 8.
+        RateLimited,
+        /// `DUPLICATE_REQUEST` = 9.
+        DuplicateRequest,
     }
 
     impl PeerDataResponseResultType {
@@ -28850,6 +33889,8 @@ pub mod enums {
                 Self::FailToUpload => 5,
                 Self::FailToSendResponse => 6,
                 Self::RequestTooOld => 7,
+                Self::RateLimited => 8,
+                Self::DuplicateRequest => 9,
             }
         }
     }
@@ -28891,6 +33932,20 @@ pub mod enums {
         Wag,
         /// `CARPLAY` = 21.
         Carplay,
+        /// `KITEFIN_M` = 22.
+        KitefinM,
+        /// `KITEFIN_B` = 23.
+        KitefinB,
+        /// `ORCA` = 24.
+        Orca,
+        /// `CHROMEBOOKS` = 25.
+        Chromebooks,
+        /// `GOOGLEBOOKS` = 26.
+        Googlebooks,
+        /// `FIRE_TABLETS` = 27.
+        FireTablets,
+        /// `ANDROID_AUTO` = 28.
+        AndroidAuto,
     }
 
     impl PeripheralDeviceType {
@@ -28914,6 +33969,13 @@ pub mod enums {
                 Self::Unknown => 19,
                 Self::Wag => 20,
                 Self::Carplay => 21,
+                Self::KitefinM => 22,
+                Self::KitefinB => 23,
+                Self::Orca => 24,
+                Self::Chromebooks => 25,
+                Self::Googlebooks => 26,
+                Self::FireTablets => 27,
+                Self::AndroidAuto => 28,
             }
         }
     }
@@ -29297,26 +34359,10 @@ pub mod enums {
         Iphone,
         /// `ANDROID` = 2.
         Android,
-        /// `BB` = 3.
-        Bb,
-        /// `BBX` = 7.
-        Bbx,
-        /// `S40` = 4.
-        S40,
-        /// `SYMBIAN` = 5.
-        Symbian,
-        /// `WP` = 6.
-        Wp,
         /// `WEBCLIENT` = 8.
         Webclient,
-        /// `OSMETA` = 11.
-        Osmeta,
-        /// `ENT` = 12.
-        Ent,
         /// `SMBA` = 13.
         Smba,
-        /// `KAIOS` = 14.
-        Kaios,
         /// `SMBI` = 15.
         Smbi,
         /// `WINDOWS` = 16.
@@ -29333,18 +34379,6 @@ pub mod enums {
         Bluei,
         /// `FBLITEA` = 22.
         Fblitea,
-        /// `GREENA` = 23.
-        Greena,
-        /// `GREENI` = 24.
-        Greeni,
-        /// `IGDA` = 25.
-        Igda,
-        /// `IGDI` = 26.
-        Igdi,
-        /// `IGLITEA` = 27.
-        Iglitea,
-        /// `MLITEA` = 28.
-        Mlitea,
         /// `MSGRA` = 29.
         Msgra,
         /// `MSGRI` = 30.
@@ -29353,24 +34387,12 @@ pub mod enums {
         Msgrp,
         /// `MSGRW` = 32.
         Msgrw,
-        /// `IGDW` = 33.
-        Igdw,
-        /// `PAGE` = 34.
-        Page,
-        /// `MSGRDM` = 35.
-        Msgrdm,
-        /// `MSGRDW` = 36.
-        Msgrdw,
         /// `MSGROM` = 37.
         Msgrom,
         /// `MSGROC` = 38.
         Msgroc,
         /// `MSGRM` = 43.
         Msgrm,
-        /// `IGDM` = 44.
-        Igdm,
-        /// `WEARM` = 45.
-        Wearm,
         /// `CAPI` = 46.
         Capi,
         /// `XR` = 47.
@@ -29379,8 +34401,6 @@ pub mod enums {
         Macos,
         /// `WAMETA_REPL` = 49.
         WametaRepl,
-        /// `ARDEV` = 50.
-        Ardev,
         /// `WEAROS` = 51.
         Wearos,
         /// `MSGRVR` = 52.
@@ -29389,38 +34409,114 @@ pub mod enums {
         Bluew,
         /// `IPHONEWAMETATEST` = 54.
         Iphonewametatest,
-        /// `MSGRAR` = 57.
-        Msgrar,
         /// `IPAD` = 58.
         Ipad,
         /// `WAVOIP_CLI` = 59.
         WavoipCli,
-        /// `MSGRT` = 60.
-        Msgrt,
-        /// `IGDT` = 61.
-        Igdt,
         /// `ANDROIDWAMETATEST` = 62.
         Androidwametatest,
         /// `MSGRSG` = 63.
         Msgrsg,
-        /// `IGDSG` = 64.
-        Igdsg,
         /// `INTEROP` = 65.
         Interop,
         /// `INTEROP_MSGR` = 66.
         InteropMsgr,
-        /// `IGDVR` = 67.
-        Igdvr,
         /// `WASG` = 68.
         Wasg,
         /// `BLUEVR` = 69.
         Bluevr,
         /// `WAIL` = 70.
         Wail,
+        /// `WORKA` = 71.
+        Worka,
+        /// `WORKI` = 72.
+        Worki,
+        /// `WAUTO` = 73.
+        Wauto,
+        /// `WAIL_WINDOWS` = 74.
+        WailWindows,
         /// `TEST` = 9.
         Test,
         /// `UNKNOWN` = 10.
         Unknown,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `BB` = 3.
+        Bb,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `BBX` = 7.
+        Bbx,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `S40` = 4.
+        S40,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `SYMBIAN` = 5.
+        Symbian,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `WP` = 6.
+        Wp,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `OSMETA` = 11.
+        Osmeta,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `ENT` = 12.
+        Ent,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `KAIOS` = 14.
+        Kaios,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `GREENA` = 23.
+        Greena,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `GREENI` = 24.
+        Greeni,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `IGDA` = 25.
+        Igda,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `IGDI` = 26.
+        Igdi,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `IGLITEA` = 27.
+        Iglitea,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `MLITEA` = 28.
+        Mlitea,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `IGDW` = 33.
+        Igdw,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `PAGE` = 34.
+        Page,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `MSGRDM` = 35.
+        Msgrdm,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `MSGRDW` = 36.
+        Msgrdw,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `IGDM` = 44.
+        Igdm,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `WEARM` = 45.
+        Wearm,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `ARDEV` = 50.
+        Ardev,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `MSGRAR` = 57.
+        Msgrar,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `MSGRT` = 60.
+        Msgrt,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `IGDT` = 61.
+        Igdt,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `IGDSG` = 64.
+        Igdsg,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `IGDVR` = 67.
+        Igdvr,
     }
 
     impl PlatformType {
@@ -29429,16 +34525,8 @@ pub mod enums {
             match self {
                 Self::Iphone => 1,
                 Self::Android => 2,
-                Self::Bb => 3,
-                Self::Bbx => 7,
-                Self::S40 => 4,
-                Self::Symbian => 5,
-                Self::Wp => 6,
                 Self::Webclient => 8,
-                Self::Osmeta => 11,
-                Self::Ent => 12,
                 Self::Smba => 13,
-                Self::Kaios => 14,
                 Self::Smbi => 15,
                 Self::Windows => 16,
                 Self::Web => 17,
@@ -29447,106 +34535,62 @@ pub mod enums {
                 Self::Bluea => 20,
                 Self::Bluei => 21,
                 Self::Fblitea => 22,
+                Self::Msgra => 29,
+                Self::Msgri => 30,
+                Self::Msgrp => 31,
+                Self::Msgrw => 32,
+                Self::Msgrom => 37,
+                Self::Msgroc => 38,
+                Self::Msgrm => 43,
+                Self::Capi => 46,
+                Self::Xr => 47,
+                Self::Macos => 48,
+                Self::WametaRepl => 49,
+                Self::Wearos => 51,
+                Self::Msgrvr => 52,
+                Self::Bluew => 53,
+                Self::Iphonewametatest => 54,
+                Self::Ipad => 58,
+                Self::WavoipCli => 59,
+                Self::Androidwametatest => 62,
+                Self::Msgrsg => 63,
+                Self::Interop => 65,
+                Self::InteropMsgr => 66,
+                Self::Wasg => 68,
+                Self::Bluevr => 69,
+                Self::Wail => 70,
+                Self::Worka => 71,
+                Self::Worki => 72,
+                Self::Wauto => 73,
+                Self::WailWindows => 74,
+                Self::Test => 9,
+                Self::Unknown => 10,
+                Self::Bb => 3,
+                Self::Bbx => 7,
+                Self::S40 => 4,
+                Self::Symbian => 5,
+                Self::Wp => 6,
+                Self::Osmeta => 11,
+                Self::Ent => 12,
+                Self::Kaios => 14,
                 Self::Greena => 23,
                 Self::Greeni => 24,
                 Self::Igda => 25,
                 Self::Igdi => 26,
                 Self::Iglitea => 27,
                 Self::Mlitea => 28,
-                Self::Msgra => 29,
-                Self::Msgri => 30,
-                Self::Msgrp => 31,
-                Self::Msgrw => 32,
                 Self::Igdw => 33,
                 Self::Page => 34,
                 Self::Msgrdm => 35,
                 Self::Msgrdw => 36,
-                Self::Msgrom => 37,
-                Self::Msgroc => 38,
-                Self::Msgrm => 43,
                 Self::Igdm => 44,
                 Self::Wearm => 45,
-                Self::Capi => 46,
-                Self::Xr => 47,
-                Self::Macos => 48,
-                Self::WametaRepl => 49,
                 Self::Ardev => 50,
-                Self::Wearos => 51,
-                Self::Msgrvr => 52,
-                Self::Bluew => 53,
-                Self::Iphonewametatest => 54,
                 Self::Msgrar => 57,
-                Self::Ipad => 58,
-                Self::WavoipCli => 59,
                 Self::Msgrt => 60,
                 Self::Igdt => 61,
-                Self::Androidwametatest => 62,
-                Self::Msgrsg => 63,
                 Self::Igdsg => 64,
-                Self::Interop => 65,
-                Self::InteropMsgr => 66,
                 Self::Igdvr => 67,
-                Self::Wasg => 68,
-                Self::Bluevr => 69,
-                Self::Wail => 70,
-                Self::Test => 9,
-                Self::Unknown => 10,
-            }
-        }
-    }
-
-    /// `PLAYBACK_ORIGIN_TYPE` (`WAWebWamEnumPlaybackOriginType`).
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-    pub enum PlaybackOriginType {
-        /// `CONVERSATION` = 1.
-        Conversation,
-        /// `STATUS` = 2.
-        Status,
-        /// `CHANNELS` = 3.
-        Channels,
-    }
-
-    impl PlaybackOriginType {
-        /// The integer WA Web writes for this member.
-        pub const fn wire(self) -> i64 {
-            match self {
-                Self::Conversation => 1,
-                Self::Status => 2,
-                Self::Channels => 3,
-            }
-        }
-    }
-
-    /// `PLAYBACK_STATE_TYPE` (`WAWebWamEnumPlaybackStateType`).
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-    pub enum PlaybackStateType {
-        /// `IDLE` = 1.
-        Idle,
-        /// `READY_PLAY` = 2.
-        ReadyPlay,
-        /// `READY_PAUSE` = 3.
-        ReadyPause,
-        /// `BUFFERING` = 4.
-        Buffering,
-        /// `OUTSIDE` = 5.
-        Outside,
-        /// `ENDED` = 6.
-        Ended,
-        /// `ERROR` = 7.
-        Error,
-    }
-
-    impl PlaybackStateType {
-        /// The integer WA Web writes for this member.
-        pub const fn wire(self) -> i64 {
-            match self {
-                Self::Idle => 1,
-                Self::ReadyPlay => 2,
-                Self::ReadyPause => 3,
-                Self::Buffering => 4,
-                Self::Outside => 5,
-                Self::Ended => 6,
-                Self::Error => 7,
             }
         }
     }
@@ -29714,6 +34758,10 @@ pub mod enums {
         EditPollInitiated,
         /// `EDIT_POLL_COMPLETED` = 9.
         EditPollCompleted,
+        /// `ADD_OPTION_INITIATED` = 10.
+        AddOptionInitiated,
+        /// `ADD_OPTION_COMPLETED` = 11.
+        AddOptionCompleted,
     }
 
     impl PollActionType {
@@ -29728,6 +34776,8 @@ pub mod enums {
                 Self::ChangeVote => 7,
                 Self::EditPollInitiated => 8,
                 Self::EditPollCompleted => 9,
+                Self::AddOptionInitiated => 10,
+                Self::AddOptionCompleted => 11,
             }
         }
     }
@@ -29750,6 +34800,25 @@ pub mod enums {
                 Self::Unknown => 0,
                 Self::PqNoSessionRegularFallback => 1,
                 Self::PqSessionDeletedKeylessRetry => 2,
+            }
+        }
+    }
+
+    /// `PQ_RECEIVE_GATE_STATE` (`WAWebWamEnumPqReceiveGateState`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum PqReceiveGateState {
+        /// `UPLOAD_UNCONFIRMED_LOCAL_KEY_PRESENT` = 1.
+        UploadUnconfirmedLocalKeyPresent,
+        /// `UPLOAD_UNCONFIRMED_LOCAL_KEY_MISSING` = 2.
+        UploadUnconfirmedLocalKeyMissing,
+    }
+
+    impl PqReceiveGateState {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::UploadUnconfirmedLocalKeyPresent => 1,
+                Self::UploadUnconfirmedLocalKeyMissing => 2,
             }
         }
     }
@@ -30166,6 +35235,8 @@ pub mod enums {
         AeaConsumerBackfill,
         /// `AEA_GOSSIP_MISMATCH` = 17.
         AeaGossipMismatch,
+        /// `PQ_SESSION_UPGRADE` = 18.
+        PqSessionUpgrade,
     }
 
     impl PrekeysFetchContext {
@@ -30189,6 +35260,7 @@ pub mod enums {
                 Self::AeaSendTimeReconcilation => 15,
                 Self::AeaConsumerBackfill => 16,
                 Self::AeaGossipMismatch => 17,
+                Self::PqSessionUpgrade => 18,
             }
         }
     }
@@ -30386,8 +35458,6 @@ pub mod enums {
         Advanced,
         /// `CHAT_LOCK` = 20.
         ChatLock,
-        /// `AVATAR` = 21.
-        Avatar,
         /// `CONTACTS` = 22.
         Contacts,
         /// `PRIVACY_CHECKUP` = 23.
@@ -30408,6 +35478,9 @@ pub mod enums {
         CoverPhoto,
         /// `GROUP_CREATION` = 31.
         GroupCreation,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `AVATAR` = 21.
+        Avatar,
     }
 
     impl PrivacyControlItemType {
@@ -30435,7 +35508,6 @@ pub mod enums {
                 Self::FaceAndHandEffects => 18,
                 Self::Advanced => 19,
                 Self::ChatLock => 20,
-                Self::Avatar => 21,
                 Self::Contacts => 22,
                 Self::PrivacyCheckup => 23,
                 Self::Pix => 24,
@@ -30446,6 +35518,7 @@ pub mod enums {
                 Self::Channels => 29,
                 Self::CoverPhoto => 30,
                 Self::GroupCreation => 31,
+                Self::Avatar => 21,
             }
         }
     }
@@ -30784,8 +35857,6 @@ pub mod enums {
         Ctwa,
         /// `PRIVACY` = 54.
         Privacy,
-        /// `AVATARS` = 55.
-        Avatars,
         /// `MEDIA_PREVIEW` = 56.
         MediaPreview,
         /// `MEDIA_PICKER` = 57.
@@ -30804,6 +35875,9 @@ pub mod enums {
         AiHatch,
         /// `EVENT_V2` = 64.
         EventV2,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `AVATARS` = 55.
+        Avatars,
     }
 
     impl ProductArea {
@@ -30863,7 +35937,6 @@ pub mod enums {
                 Self::AccountDeletion => 52,
                 Self::Ctwa => 53,
                 Self::Privacy => 54,
-                Self::Avatars => 55,
                 Self::MediaPreview => 56,
                 Self::MediaPicker => 57,
                 Self::MediaBrowser => 58,
@@ -30873,6 +35946,7 @@ pub mod enums {
                 Self::InAppBrowser => 62,
                 Self::AiHatch => 63,
                 Self::EventV2 => 64,
+                Self::Avatars => 55,
             }
         }
     }
@@ -31640,6 +36714,8 @@ pub mod enums {
         PttWidgetRecipientSelected,
         /// `PREVIEW_PLAYBACK` = 14.
         PreviewPlayback,
+        /// `SLOW_STOP` = 15.
+        SlowStop,
     }
 
     impl PttMessageUserJourneyAction {
@@ -31660,6 +36736,108 @@ pub mod enums {
                 Self::PttWidgetForwardPickerShown => 12,
                 Self::PttWidgetRecipientSelected => 13,
                 Self::PreviewPlayback => 14,
+                Self::SlowStop => 15,
+            }
+        }
+    }
+
+    /// `PTT_MESSAGE_USER_JOURNEY_CANCEL_REASON` (`WAWebWamEnumPttMessageUserJourneyCancelReason`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum PttMessageUserJourneyCancelReason {
+        /// `SLIDE_TO_CANCEL` = 1.
+        SlideToCancel,
+        /// `CANCEL_BUTTON` = 2.
+        CancelButton,
+        /// `DPAD_LEFT` = 3.
+        DpadLeft,
+        /// `BELOW_MIN_DURATION` = 4.
+        BelowMinDuration,
+        /// `BELOW_MIN_FILE_SIZE` = 5.
+        BelowMinFileSize,
+        /// `CELLULAR_CALL` = 6.
+        CellularCall,
+        /// `INSUFFICIENT_STORAGE` = 7.
+        InsufficientStorage,
+        /// `CONTACT_BLOCKED` = 8.
+        ContactBlocked,
+        /// `COMPOSER_BLOCKED` = 9.
+        ComposerBlocked,
+        /// `DRAFT_DELETED` = 10.
+        DraftDeleted,
+        /// `NEW_VOICEMAIL_RECORDING` = 11.
+        NewVoicemailRecording,
+        /// `NON_VOICE_STATUS_REPLY` = 12.
+        NonVoiceStatusReply,
+        /// `POPUP_NOTIFICATION_CLOSED` = 13.
+        PopupNotificationClosed,
+        /// `SCREEN_DESTROYED` = 14.
+        ScreenDestroyed,
+        /// `BACKGROUNDED` = 15.
+        Backgrounded,
+        /// `RECORDER_START_ERROR` = 16.
+        RecorderStartError,
+        /// `RECORDER_PREPARE_ERROR` = 17.
+        RecorderPrepareError,
+        /// `RECORDER_RESUME_ERROR` = 18.
+        RecorderResumeError,
+        /// `OTHER` = 19.
+        Other,
+    }
+
+    impl PttMessageUserJourneyCancelReason {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::SlideToCancel => 1,
+                Self::CancelButton => 2,
+                Self::DpadLeft => 3,
+                Self::BelowMinDuration => 4,
+                Self::BelowMinFileSize => 5,
+                Self::CellularCall => 6,
+                Self::InsufficientStorage => 7,
+                Self::ContactBlocked => 8,
+                Self::ComposerBlocked => 9,
+                Self::DraftDeleted => 10,
+                Self::NewVoicemailRecording => 11,
+                Self::NonVoiceStatusReply => 12,
+                Self::PopupNotificationClosed => 13,
+                Self::ScreenDestroyed => 14,
+                Self::Backgrounded => 15,
+                Self::RecorderStartError => 16,
+                Self::RecorderPrepareError => 17,
+                Self::RecorderResumeError => 18,
+                Self::Other => 19,
+            }
+        }
+    }
+
+    /// `PTT_MESSAGE_USER_JOURNEY_DRAFT_SAVED_REASON` (`WAWebWamEnumPttMessageUserJourneyDraftSavedReason`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum PttMessageUserJourneyDraftSavedReason {
+        /// `CHAT_BACKGROUNDED` = 1.
+        ChatBackgrounded,
+        /// `CHAT_CLOSED` = 2.
+        ChatClosed,
+        /// `STATUS_REPLY_BACKGROUNDED` = 3.
+        StatusReplyBackgrounded,
+        /// `WA_CALL` = 4.
+        WaCall,
+        /// `SCREEN_DESTROYED` = 5.
+        ScreenDestroyed,
+        /// `OTHER` = 6.
+        Other,
+    }
+
+    impl PttMessageUserJourneyDraftSavedReason {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::ChatBackgrounded => 1,
+                Self::ChatClosed => 2,
+                Self::StatusReplyBackgrounded => 3,
+                Self::WaCall => 4,
+                Self::ScreenDestroyed => 5,
+                Self::Other => 6,
             }
         }
     }
@@ -31718,6 +36896,52 @@ pub mod enums {
                 Self::FailDraftPlaybackStart => 13,
                 Self::FailDraftPlaybackSeek => 14,
                 Self::FailMicAndStorageReadWritePermission => 15,
+            }
+        }
+    }
+
+    /// `PTT_MESSAGE_USER_JOURNEY_PAUSE_REASON` (`WAWebWamEnumPttMessageUserJourneyPauseReason`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum PttMessageUserJourneyPauseReason {
+        /// `PAUSE_BUTTON` = 1.
+        PauseButton,
+        /// `WA_CALL` = 2.
+        WaCall,
+        /// `CELLULAR_CALL` = 3.
+        CellularCall,
+        /// `MEDIA_PLAYBACK` = 4.
+        MediaPlayback,
+        /// `CONVERSATION_UI` = 5.
+        ConversationUi,
+        /// `COMPOSER_DISABLED` = 6.
+        ComposerDisabled,
+        /// `NEW_VOICEMAIL_RECORDING` = 7.
+        NewVoicemailRecording,
+        /// `MEDIA_REPLY_BACKGROUNDED` = 8.
+        MediaReplyBackgrounded,
+        /// `CONFIGURATION_CHANGE` = 9.
+        ConfigurationChange,
+        /// `DRAFT_REINIT` = 10.
+        DraftReinit,
+        /// `OTHER` = 11.
+        Other,
+    }
+
+    impl PttMessageUserJourneyPauseReason {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::PauseButton => 1,
+                Self::WaCall => 2,
+                Self::CellularCall => 3,
+                Self::MediaPlayback => 4,
+                Self::ConversationUi => 5,
+                Self::ComposerDisabled => 6,
+                Self::NewVoicemailRecording => 7,
+                Self::MediaReplyBackgrounded => 8,
+                Self::ConfigurationChange => 9,
+                Self::DraftReinit => 10,
+                Self::Other => 11,
             }
         }
     }
@@ -32689,6 +37913,10 @@ pub mod enums {
         SelectAlbumThumbnail,
         /// `SELECT_TAB_IN_REACTION_DETAILS` = 12.
         SelectTabInReactionDetails,
+        /// `STICKER_REACTION_OPEN` = 13.
+        StickerReactionOpen,
+        /// `STICKER_REACTION_SELECT` = 14.
+        StickerReactionSelect,
     }
 
     impl ReactionUserJourneyAction {
@@ -32707,6 +37935,8 @@ pub mod enums {
                 Self::DetailsDismiss => 10,
                 Self::SelectAlbumThumbnail => 11,
                 Self::SelectTabInReactionDetails => 12,
+                Self::StickerReactionOpen => 13,
+                Self::StickerReactionSelect => 14,
             }
         }
     }
@@ -32993,6 +38223,28 @@ pub mod enums {
         }
     }
 
+    /// `REPORT_STATUS` (`WAWebWamEnumReportStatus`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum ReportStatus {
+        /// `SUCCESS` = 0.
+        Success,
+        /// `FAILURE` = 1.
+        Failure,
+        /// `STARTED` = 2.
+        Started,
+    }
+
+    impl ReportStatus {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::Success => 0,
+                Self::Failure => 1,
+                Self::Started => 2,
+            }
+        }
+    }
+
     /// `REPORT_TO_ADMIN_INTERACTION` (`WAWebWamEnumReportToAdminInteraction`).
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
     pub enum ReportToAdminInteraction {
@@ -33031,6 +38283,10 @@ pub mod enums {
         UnsupportedVersion,
         /// `GROUP_HISTORY_MESSAGE_MISSING_FROM_PUBLIC_STANZA` = 4.
         GroupHistoryMessageMissingFromPublicStanza,
+        /// `MISSING_REPORTING_TOKEN` = 5.
+        MissingReportingToken,
+        /// `MISSING_REPORTING_TOKEN_SECRET` = 6.
+        MissingReportingTokenSecret,
     }
 
     impl ReportingTokenValidationFailureReason {
@@ -33042,6 +38298,8 @@ pub mod enums {
                 Self::MismatchReportingToken => 2,
                 Self::UnsupportedVersion => 3,
                 Self::GroupHistoryMessageMissingFromPublicStanza => 4,
+                Self::MissingReportingToken => 5,
+                Self::MissingReportingTokenSecret => 6,
             }
         }
     }
@@ -33116,6 +38374,8 @@ pub mod enums {
         DeviceNotInDatabase,
         /// `DEVICE_REVOKED` = 12.
         DeviceRevoked,
+        /// `AEA_IDENTITY_CHANGE_ON_RETRY` = 13.
+        AeaIdentityChangeOnRetry,
     }
 
     impl RetryRejectReason {
@@ -33135,6 +38395,7 @@ pub mod enums {
                 Self::HostedDeviceChanged => 10,
                 Self::DeviceNotInDatabase => 11,
                 Self::DeviceRevoked => 12,
+                Self::AeaIdentityChangeOnRetry => 13,
             }
         }
     }
@@ -33180,27 +38441,102 @@ pub mod enums {
         }
     }
 
-    /// `RINGTONE_ENTRY_TYPE` (`WAWebWamEnumRingtoneEntryType`).
+    /// `SCHEDULED_MESSAGE_ACTION_TYPE` (`WAWebWamEnumScheduledMessageActionType`).
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-    pub enum RingtoneEntryType {
-        /// `APP_WIDE` = 0.
-        AppWide,
-        /// `ONE_TO_ONE` = 1.
-        OneToOne,
-        /// `GROUP` = 2.
-        Group,
-        /// `LIST` = 3.
-        List,
+    pub enum ScheduledMessageActionType {
+        /// `OPEN_SCHEDULE_DATE_TIME_PICKER` = 1.
+        OpenScheduleDateTimePicker,
+        /// `SELECT_DATE_TIME` = 2.
+        SelectDateTime,
+        /// `TAP_SCHEDULE_BUTTON` = 3.
+        TapScheduleButton,
+        /// `TAP_UNSCHEDULE_BUTTON` = 4.
+        TapUnscheduleButton,
+        /// `VIEW_SCHEDULED_MESSAGE_LIST` = 5.
+        ViewScheduledMessageList,
     }
 
-    impl RingtoneEntryType {
+    impl ScheduledMessageActionType {
         /// The integer WA Web writes for this member.
         pub const fn wire(self) -> i64 {
             match self {
-                Self::AppWide => 0,
-                Self::OneToOne => 1,
-                Self::Group => 2,
-                Self::List => 3,
+                Self::OpenScheduleDateTimePicker => 1,
+                Self::SelectDateTime => 2,
+                Self::TapScheduleButton => 3,
+                Self::TapUnscheduleButton => 4,
+                Self::ViewScheduledMessageList => 5,
+            }
+        }
+    }
+
+    /// `SCHEDULED_MESSAGE_ENTRYPOINT` (`WAWebWamEnumScheduledMessageEntrypoint`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum ScheduledMessageEntrypoint {
+        /// `SYSTEM_MESSAGE` = 1.
+        SystemMessage,
+        /// `CHAT_INFO` = 2.
+        ChatInfo,
+        /// `CHAT_DELETE_DIALOG` = 3.
+        ChatDeleteDialog,
+    }
+
+    impl ScheduledMessageEntrypoint {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::SystemMessage => 1,
+                Self::ChatInfo => 2,
+                Self::ChatDeleteDialog => 3,
+            }
+        }
+    }
+
+    /// `SCREENING_RESULT` (`WAWebWamEnumScreeningResult`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum ScreeningResult {
+        /// `ACCEPTED` = 1.
+        Accepted,
+        /// `REJECTED` = 2.
+        Rejected,
+        /// `CALLER_HUNG_UP` = 3.
+        CallerHungUp,
+        /// `CALLEE_TIMEOUT` = 4.
+        CalleeTimeout,
+        /// `CALLER_TIMEOUT` = 5.
+        CallerTimeout,
+        /// `FAILED` = 6.
+        Failed,
+    }
+
+    impl ScreeningResult {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::Accepted => 1,
+                Self::Rejected => 2,
+                Self::CallerHungUp => 3,
+                Self::CalleeTimeout => 4,
+                Self::CallerTimeout => 5,
+                Self::Failed => 6,
+            }
+        }
+    }
+
+    /// `SCREENING_TRIGGER_MODE` (`WAWebWamEnumScreeningTriggerMode`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum ScreeningTriggerMode {
+        /// `MANUAL` = 1.
+        Manual,
+        /// `AUTOMATIC` = 2.
+        Automatic,
+    }
+
+    impl ScreeningTriggerMode {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::Manual => 1,
+                Self::Automatic => 2,
             }
         }
     }
@@ -33464,6 +38800,8 @@ pub mod enums {
         Poll,
         /// `OTHER` = 9.
         Other,
+        /// `EVENT` = 10.
+        Event,
     }
 
     impl SearchUjFilterType {
@@ -33479,6 +38817,7 @@ pub mod enums {
                 Self::Sticker => 7,
                 Self::Poll => 8,
                 Self::Other => 9,
+                Self::Event => 10,
             }
         }
     }
@@ -33875,6 +39214,16 @@ pub mod enums {
         MetabScreen,
         /// `THREE_DOT_MENU` = 5.
         ThreeDotMenu,
+        /// `METAB_GEAR` = 6.
+        MetabGear,
+        /// `CHAT_LIST_OVERFLOW_MENU` = 7.
+        ChatListOverflowMenu,
+        /// `UPDATES_TAB_OVERFLOW_MENU` = 8.
+        UpdatesTabOverflowMenu,
+        /// `CALLS_TAB_OVERFLOW_MENU` = 9.
+        CallsTabOverflowMenu,
+        /// `COMMUNITIES_TAB_OVERFLOW_MENU` = 10.
+        CommunitiesTabOverflowMenu,
     }
 
     impl SettingsClickEntryPoint {
@@ -33887,6 +39236,11 @@ pub mod enums {
                 Self::PrivacyCheckup => 3,
                 Self::MetabScreen => 4,
                 Self::ThreeDotMenu => 5,
+                Self::MetabGear => 6,
+                Self::ChatListOverflowMenu => 7,
+                Self::UpdatesTabOverflowMenu => 8,
+                Self::CallsTabOverflowMenu => 9,
+                Self::CommunitiesTabOverflowMenu => 10,
             }
         }
     }
@@ -33950,8 +39304,6 @@ pub mod enums {
         PrivacyCard,
         /// `CONTACTS_CARD` = 27.
         ContactsCard,
-        /// `AVATAR` = 28.
-        Avatar,
         /// `PAYMENTS` = 29.
         Payments,
         /// `LOGOUT` = 30.
@@ -34010,6 +39362,13 @@ pub mod enums {
         ContextMenuViewOldestSelfStatus,
         /// `CONTEXT_MENU_ADD_SELF_STATUS` = 58.
         ContextMenuAddSelfStatus,
+        /// `MUTED_OR_ARCHIVED_CHAT` = 59.
+        MutedOrArchivedChat,
+        /// `MUTED_OR_ARCHIVED_ARCHIVED_CHATS` = 60.
+        MutedOrArchivedArchivedChats,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `AVATAR` = 28.
+        Avatar,
     }
 
     impl SettingsItemType {
@@ -34044,7 +39403,6 @@ pub mod enums {
                 Self::ProfileCard => 25,
                 Self::PrivacyCard => 26,
                 Self::ContactsCard => 27,
-                Self::Avatar => 28,
                 Self::Payments => 29,
                 Self::Logout => 30,
                 Self::MetaVerified => 31,
@@ -34074,6 +39432,9 @@ pub mod enums {
                 Self::ContextMenuViewFirstUnreadSelfStatus => 56,
                 Self::ContextMenuViewOldestSelfStatus => 57,
                 Self::ContextMenuAddSelfStatus => 58,
+                Self::MutedOrArchivedChat => 59,
+                Self::MutedOrArchivedArchivedChats => 60,
+                Self::Avatar => 28,
             }
         }
     }
@@ -34085,6 +39446,7 @@ pub mod enums {
         Settings,
         /// `ME_TAB` = 1.
         MeTab,
+        /// Historical SDK member; absent from the current Web capture.
         /// `AVATAR_COINFLIP` = 2.
         AvatarCoinflip,
     }
@@ -34153,6 +39515,137 @@ pub mod enums {
         }
     }
 
+    /// `SG_CREDENTIAL_APPLICABILITY_TYPE` (`WAWebWamEnumSgCredentialApplicabilityType`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum SgCredentialApplicabilityType {
+        /// `UNKNOWN` = 1.
+        Unknown,
+        /// `NOT_LINKED` = 2.
+        NotLinked,
+        /// `LINKED` = 3.
+        Linked,
+    }
+
+    impl SgCredentialApplicabilityType {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::Unknown => 1,
+                Self::NotLinked => 2,
+                Self::Linked => 3,
+            }
+        }
+    }
+
+    /// `SG_CREDENTIAL_INTERVAL_QUALITY_TYPE` (`WAWebWamEnumSgCredentialIntervalQualityType`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum SgCredentialIntervalQualityType {
+        /// `UNKNOWN` = 1.
+        Unknown,
+        /// `COMPLETE` = 2.
+        Complete,
+        /// `PARTIAL` = 3.
+        Partial,
+        /// `RESET` = 4.
+        Reset,
+        /// `OVERFLOW` = 5.
+        Overflow,
+    }
+
+    impl SgCredentialIntervalQualityType {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::Unknown => 1,
+                Self::Complete => 2,
+                Self::Partial => 3,
+                Self::Reset => 4,
+                Self::Overflow => 5,
+            }
+        }
+    }
+
+    /// `SG_CREDENTIAL_PROGRESS_ANCHOR_TYPE` (`WAWebWamEnumSgCredentialProgressAnchorType`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum SgCredentialProgressAnchorType {
+        /// `UNKNOWN` = 1.
+        Unknown,
+        /// `DURABLE_PROGRESS` = 2.
+        DurableProgress,
+        /// `FIRST_ELIGIBLE_OBSERVATION` = 3.
+        FirstEligibleObservation,
+    }
+
+    impl SgCredentialProgressAnchorType {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::Unknown => 1,
+                Self::DurableProgress => 2,
+                Self::FirstEligibleObservation => 3,
+            }
+        }
+    }
+
+    /// `SG_CREDENTIAL_STORAGE_STATE_TYPE` (`WAWebWamEnumSgCredentialStorageStateType`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum SgCredentialStorageStateType {
+        /// `UNKNOWN` = 1.
+        Unknown,
+        /// `NOT_APPLICABLE` = 2.
+        NotApplicable,
+        /// `LEGACY` = 3.
+        Legacy,
+        /// `SECURE_WITH_BACKUP` = 4.
+        SecureWithBackup,
+        /// `SECURE_NO_BACKUP` = 5.
+        SecureNoBackup,
+        /// `PARTIAL_MIGRATION` = 6.
+        PartialMigration,
+        /// `MIXED_BACKUP` = 7.
+        MixedBackup,
+    }
+
+    impl SgCredentialStorageStateType {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::Unknown => 1,
+                Self::NotApplicable => 2,
+                Self::Legacy => 3,
+                Self::SecureWithBackup => 4,
+                Self::SecureNoBackup => 5,
+                Self::PartialMigration => 6,
+                Self::MixedBackup => 7,
+            }
+        }
+    }
+
+    /// `SG_CREDENTIAL_SWEEP_STATUS_TYPE` (`WAWebWamEnumSgCredentialSweepStatusType`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum SgCredentialSweepStatusType {
+        /// `UNKNOWN` = 1.
+        Unknown,
+        /// `COMPLETED` = 2.
+        Completed,
+        /// `FAILED` = 3.
+        Failed,
+        /// `DEFERRED` = 4.
+        Deferred,
+    }
+
+    impl SgCredentialSweepStatusType {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::Unknown => 1,
+                Self::Completed => 2,
+                Self::Failed => 3,
+                Self::Deferred => 4,
+            }
+        }
+    }
+
     /// `SHARE_CONTENT_USER_JOURNEY_ACTION` (`WAWebWamEnumShareContentUserJourneyAction`).
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
     pub enum ShareContentUserJourneyAction {
@@ -34214,6 +39707,47 @@ pub mod enums {
                 Self::Toolbar => 2,
                 Self::Fastforward => 3,
                 Self::Others => 4,
+            }
+        }
+    }
+
+    /// `SHARED_CHAT_THEME_SETTER` (`WAWebWamEnumSharedChatThemeSetter`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum SharedChatThemeSetter {
+        /// `ME` = 1.
+        Me,
+        /// `OTHER` = 2.
+        Other,
+    }
+
+    impl SharedChatThemeSetter {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::Me => 1,
+                Self::Other => 2,
+            }
+        }
+    }
+
+    /// `SHARED_CHAT_THEME_SHARING_RESULT` (`WAWebWamEnumSharedChatThemeSharingResult`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum SharedChatThemeSharingResult {
+        /// `SHARED` = 1.
+        Shared,
+        /// `NOT_SHARED` = 2.
+        NotShared,
+        /// `CANNOT_SHARE` = 3.
+        CannotShare,
+    }
+
+    impl SharedChatThemeSharingResult {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::Shared => 1,
+                Self::NotShared => 2,
+                Self::CannotShare => 3,
             }
         }
     }
@@ -34502,6 +40036,12 @@ pub mod enums {
         IabLpv,
         /// `IAB_LPV_BODY` = 29.
         IabLpvBody,
+        /// `IAB_LPV_V2` = 30.
+        IabLpvV2,
+        /// `IAB_LPV_BODY_V2` = 31.
+        IabLpvBodyV2,
+        /// `VIDEO_PLAYBACK` = 32.
+        VideoPlayback,
     }
 
     impl SignalType {
@@ -34538,6 +40078,9 @@ pub mod enums {
                 Self::UserBlockReasonDontRecognize => 27,
                 Self::IabLpv => 28,
                 Self::IabLpvBody => 29,
+                Self::IabLpvV2 => 30,
+                Self::IabLpvBodyV2 => 31,
+                Self::VideoPlayback => 32,
             }
         }
     }
@@ -34563,6 +40106,12 @@ pub mod enums {
         Messenger,
         /// `THREADS` = 8.
         Threads,
+        /// `CTWA_THREAD` = 9.
+        CtwaThread,
+        /// `CTWA_SIGNUP_MANUAL` = 10.
+        CtwaSignupManual,
+        /// `CTWA_SIGNUP_AGENTIC` = 11.
+        CtwaSignupAgentic,
     }
 
     impl SignupEntryPoint {
@@ -34578,6 +40127,9 @@ pub mod enums {
                 Self::External => 6,
                 Self::Messenger => 7,
                 Self::Threads => 8,
+                Self::CtwaThread => 9,
+                Self::CtwaSignupManual => 10,
+                Self::CtwaSignupAgentic => 11,
             }
         }
     }
@@ -34639,6 +40191,14 @@ pub mod enums {
         SignupConfirmationBottomsheetClosed,
         /// `SIGNUP_CONFIRMATION_WEBSITE_CTA_CLICKED` = 26.
         SignupConfirmationWebsiteCtaClicked,
+        /// `AGM_RECEIVED` = 27.
+        AgmReceived,
+        /// `SIGNUP_REQUEST_FAILED` = 28.
+        SignupRequestFailed,
+        /// `SIGNUP_CONFIRMATION_PARSE_FAILURE` = 29.
+        SignupConfirmationParseFailure,
+        /// `SIGNUP_CONFIRMATION_NOT_RECEIVED` = 30.
+        SignupConfirmationNotReceived,
     }
 
     impl SignupUserJourneyOperation {
@@ -34672,6 +40232,10 @@ pub mod enums {
                 Self::SignupConfirmationBottomsheetExternalNavigation => 24,
                 Self::SignupConfirmationBottomsheetClosed => 25,
                 Self::SignupConfirmationWebsiteCtaClicked => 26,
+                Self::AgmReceived => 27,
+                Self::SignupRequestFailed => 28,
+                Self::SignupConfirmationParseFailure => 29,
+                Self::SignupConfirmationNotReceived => 30,
             }
         }
     }
@@ -34904,6 +40468,10 @@ pub mod enums {
         StatusCrosspost,
         /// `CONNECTED_MEDIA` = 24.
         ConnectedMedia,
+        /// `CONTENT_HUB` = 25.
+        ContentHub,
+        /// `META_ONE_TRIAL_ACTIVATION_CARD` = 26.
+        MetaOneTrialActivationCard,
     }
 
     impl SmbFeatureNameEnum {
@@ -34935,6 +40503,8 @@ pub mod enums {
                 Self::SendQuickReply => 22,
                 Self::StatusCrosspost => 23,
                 Self::ConnectedMedia => 24,
+                Self::ContentHub => 25,
+                Self::MetaOneTrialActivationCard => 26,
             }
         }
     }
@@ -35246,6 +40816,80 @@ pub mod enums {
         }
     }
 
+    /// `START_CHAT_CONTEXT_ENTRY_POINT` (`WAWebWamEnumStartChatContextEntryPoint`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum StartChatContextEntryPoint {
+        /// `OTHER` = 0.
+        Other,
+        /// `WA_ME_LINK` = 1.
+        WaMeLink,
+        /// `HYPERLINK` = 2.
+        Hyperlink,
+        /// `GLOBAL_SEARCH` = 3.
+        GlobalSearch,
+        /// `NEW_CHAT_SEARCH` = 4.
+        NewChatSearch,
+        /// `CONTACT_CARD_MESSAGE` = 5.
+        ContactCardMessage,
+        /// `CTWA_LINK` = 6.
+        CtwaLink,
+    }
+
+    impl StartChatContextEntryPoint {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::Other => 0,
+                Self::WaMeLink => 1,
+                Self::Hyperlink => 2,
+                Self::GlobalSearch => 3,
+                Self::NewChatSearch => 4,
+                Self::ContactCardMessage => 5,
+                Self::CtwaLink => 6,
+            }
+        }
+    }
+
+    /// `START_CHAT_CONTEXT_UI_ACTION` (`WAWebWamEnumStartChatContextUiAction`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum StartChatContextUiAction {
+        /// `OTHER` = 0.
+        Other,
+        /// `BOTTOM_SHEET_OPENED` = 1.
+        BottomSheetOpened,
+        /// `GROUPS_IN_COMMON_TAPPED` = 2.
+        GroupsInCommonTapped,
+        /// `LEARN_MORE_TAPPED` = 3.
+        LearnMoreTapped,
+        /// `CONTINUE_TO_CHAT_BTN` = 4.
+        ContinueToChatBtn,
+        /// `CANCEL_CHAT_BTN` = 5.
+        CancelChatBtn,
+        /// `DRAG_DOWN_DISMISS` = 6.
+        DragDownDismiss,
+        /// `BACK_BUTTON_DISMISS` = 7.
+        BackButtonDismiss,
+        /// `OTHER_DISMISS` = 8.
+        OtherDismiss,
+    }
+
+    impl StartChatContextUiAction {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::Other => 0,
+                Self::BottomSheetOpened => 1,
+                Self::GroupsInCommonTapped => 2,
+                Self::LearnMoreTapped => 3,
+                Self::ContinueToChatBtn => 4,
+                Self::CancelChatBtn => 5,
+                Self::DragDownDismiss => 6,
+                Self::BackButtonDismiss => 7,
+                Self::OtherDismiss => 8,
+            }
+        }
+    }
+
     /// `STATUS_CATEGORY` (`WAWebWamEnumStatusCategory`).
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
     pub enum StatusCategory {
@@ -35477,6 +41121,14 @@ pub mod enums {
         GroupInfoBottomSheetChatsTab,
         /// `GROUP_INFO_BOTTOM_SHEET_CALLS_TAB` = 64.
         GroupInfoBottomSheetCallsTab,
+        /// `STATUS_PRIVACY_SETTINGS` = 65.
+        StatusPrivacySettings,
+        /// `STATUS_LINK_IN_APP_BROWSER` = 66.
+        StatusLinkInAppBrowser,
+        /// `UPDATES_TAB_PLUS_BUTTON` = 67.
+        UpdatesTabPlusButton,
+        /// `UPDATES_TAB_TAB_BAR_ITEM_MENU` = 68.
+        UpdatesTabTabBarItemMenu,
     }
 
     impl StatusCreationEntryPoint {
@@ -35546,6 +41198,10 @@ pub mod enums {
                 Self::GroupStatusReplyWithStatus => 62,
                 Self::GroupInfoBottomSheetChatsTab => 63,
                 Self::GroupInfoBottomSheetCallsTab => 64,
+                Self::StatusPrivacySettings => 65,
+                Self::StatusLinkInAppBrowser => 66,
+                Self::UpdatesTabPlusButton => 67,
+                Self::UpdatesTabTabBarItemMenu => 68,
             }
         }
     }
@@ -36502,6 +42158,14 @@ pub mod enums {
         GroupInfoBottomSheetChatsTab,
         /// `GROUP_INFO_BOTTOM_SHEET_CALLS_TAB` = 63.
         GroupInfoBottomSheetCallsTab,
+        /// `STATUS_PRIVACY_SETTINGS` = 64.
+        StatusPrivacySettings,
+        /// `STATUS_LINK_IN_APP_BROWSER` = 65.
+        StatusLinkInAppBrowser,
+        /// `UPDATES_TAB_PLUS_BUTTON` = 66.
+        UpdatesTabPlusButton,
+        /// `UPDATES_TAB_TAB_BAR_ITEM_MENU` = 67.
+        UpdatesTabTabBarItemMenu,
     }
 
     impl StatusPostOrigin {
@@ -36571,6 +42235,10 @@ pub mod enums {
                 Self::GroupChatAttachmentTray => 61,
                 Self::GroupInfoBottomSheetChatsTab => 62,
                 Self::GroupInfoBottomSheetCallsTab => 63,
+                Self::StatusPrivacySettings => 64,
+                Self::StatusLinkInAppBrowser => 65,
+                Self::UpdatesTabPlusButton => 66,
+                Self::UpdatesTabTabBarItemMenu => 67,
             }
         }
     }
@@ -36882,6 +42550,8 @@ pub mod enums {
         GroupStatusPickerLaunched,
         /// `GROUP_STATUS_CLICKED` = 46.
         GroupStatusClicked,
+        /// `ADD_STATUS_CLICKED` = 47.
+        AddStatusClicked,
     }
 
     impl StatusPrivacySettingsAction {
@@ -36934,6 +42604,7 @@ pub mod enums {
                 Self::CustomAudienceContactPickerNextClicked => 44,
                 Self::GroupStatusPickerLaunched => 45,
                 Self::GroupStatusClicked => 46,
+                Self::AddStatusClicked => 47,
             }
         }
     }
@@ -36947,6 +42618,12 @@ pub mod enums {
         SettingsBottomSheet,
         /// `SELECTION_PILLS` = 3.
         SelectionPills,
+        /// `CLOSE_FRIENDS_UPSELL_BANNER` = 4.
+        CloseFriendsUpsellBanner,
+        /// `AUDIENCE_PILLS` = 5.
+        AudiencePills,
+        /// `CF_SHEET` = 6.
+        CfSheet,
     }
 
     impl StatusPrivacySettingsView {
@@ -36956,6 +42633,9 @@ pub mod enums {
                 Self::SettingsFull => 1,
                 Self::SettingsBottomSheet => 2,
                 Self::SelectionPills => 3,
+                Self::CloseFriendsUpsellBanner => 4,
+                Self::AudiencePills => 5,
+                Self::CfSheet => 6,
             }
         }
     }
@@ -36975,6 +42655,8 @@ pub mod enums {
         VoiceComposer,
         /// `STATUS_VIEWER_CLOSE_SHARING_MIMICRY` = 6.
         StatusViewerCloseSharingMimicry,
+        /// `UPDATES_TAB` = 7.
+        UpdatesTab,
     }
 
     impl StatusPrivacySurface {
@@ -36987,6 +42669,7 @@ pub mod enums {
                 Self::ContactPicker => 4,
                 Self::VoiceComposer => 5,
                 Self::StatusViewerCloseSharingMimicry => 6,
+                Self::UpdatesTab => 7,
             }
         }
     }
@@ -37136,33 +42819,24 @@ pub mod enums {
         }
     }
 
-    /// `STATUS_ROW_ENTRY_METHOD` (`WAWebWamEnumStatusRowEntryMethod`).
+    /// `STATUS_REVOKE_DECRYPTION_FAILURE_ACTION` (`WAWebWamEnumStatusRevokeDecryptionFailureAction`).
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-    pub enum StatusRowEntryMethod {
-        /// `DIRECT_ROW_TAP` = 1.
-        DirectRowTap,
-        /// `BACKWARDS_SWIPE` = 2.
-        BackwardsSwipe,
-        /// `FOWARDS_SWIPE` = 3.
-        FowardsSwipe,
-        /// `BACKWARDS_TAP` = 4.
-        BackwardsTap,
-        /// `FOWARDS_TAP` = 5.
-        FowardsTap,
-        /// `PREVIOUS_ROW_TIMEOUT` = 6.
-        PreviousRowTimeout,
+    pub enum StatusRevokeDecryptionFailureAction {
+        /// `DELAY_ACK` = 1.
+        DelayAck,
+        /// `DROP_ACK` = 2.
+        DropAck,
+        /// `RETRY_RECEIPT` = 3.
+        RetryReceipt,
     }
 
-    impl StatusRowEntryMethod {
+    impl StatusRevokeDecryptionFailureAction {
         /// The integer WA Web writes for this member.
         pub const fn wire(self) -> i64 {
             match self {
-                Self::DirectRowTap => 1,
-                Self::BackwardsSwipe => 2,
-                Self::FowardsSwipe => 3,
-                Self::BackwardsTap => 4,
-                Self::FowardsTap => 5,
-                Self::PreviousRowTimeout => 6,
+                Self::DelayAck => 1,
+                Self::DropAck => 2,
+                Self::RetryReceipt => 3,
             }
         }
     }
@@ -37248,6 +42922,10 @@ pub mod enums {
         MeTab,
         /// `CHANNEL_INFO_SHEET` = 41.
         ChannelInfoSheet,
+        /// `CONTACTS_TAB` = 42.
+        ContactsTab,
+        /// `CONTENT_HUB` = 43.
+        ContentHub,
     }
 
     impl StatusRowSection {
@@ -37293,6 +42971,8 @@ pub mod enums {
                 Self::ArchiveStorage => 39,
                 Self::MeTab => 40,
                 Self::ChannelInfoSheet => 41,
+                Self::ContactsTab => 42,
+                Self::ContentHub => 43,
             }
         }
     }
@@ -37380,6 +43060,10 @@ pub mod enums {
         CloseSharingEmojiClick,
         /// `URL_CLICK` = 8.
         UrlClick,
+        /// `REPLY_UI_OPENED` = 9.
+        ReplyUiOpened,
+        /// `SPEED_UP_HOLD` = 10.
+        SpeedUpHold,
     }
 
     impl StatusViewActionType {
@@ -37395,6 +43079,8 @@ pub mod enums {
                 Self::ReshareButtonTap => 6,
                 Self::CloseSharingEmojiClick => 7,
                 Self::UrlClick => 8,
+                Self::ReplyUiOpened => 9,
+                Self::SpeedUpHold => 10,
             }
         }
     }
@@ -37527,6 +43213,14 @@ pub mod enums {
         StickerMaker,
         /// `MEDIA_HUB` = 9.
         MediaHub,
+        /// `MULTI_DEVICE_SYNC` = 10.
+        MultiDeviceSync,
+        /// `MESSAGE_MENU` = 11.
+        MessageMenu,
+        /// `STICKER_DETAILS_FROM_MENU` = 12.
+        StickerDetailsFromMenu,
+        /// `STICKER_DETAILS_FROM_TAP` = 13.
+        StickerDetailsFromTap,
     }
 
     impl StickerAddToFavoriteOriginType {
@@ -37542,6 +43236,10 @@ pub mod enums {
                 Self::DiscoveryPack => 7,
                 Self::StickerMaker => 8,
                 Self::MediaHub => 9,
+                Self::MultiDeviceSync => 10,
+                Self::MessageMenu => 11,
+                Self::StickerDetailsFromMenu => 12,
+                Self::StickerDetailsFromTap => 13,
             }
         }
     }
@@ -37837,6 +43535,56 @@ pub mod enums {
         }
     }
 
+    /// `STREAMING_ABANDON_REASON_TYPE` (`WAWebWamEnumStreamingAbandonReasonType`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum StreamingAbandonReasonType {
+        /// `UPLOAD_FAILED` = 1.
+        UploadFailed,
+        /// `PROCESSING_FAILED` = 2.
+        ProcessingFailed,
+        /// `OUTPUT_INVALIDATED` = 3.
+        OutputInvalidated,
+    }
+
+    impl StreamingAbandonReasonType {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::UploadFailed => 1,
+                Self::ProcessingFailed => 2,
+                Self::OutputInvalidated => 3,
+            }
+        }
+    }
+
+    /// `STREAMING_UPLOAD_OUTCOME_TYPE` (`WAWebWamEnumStreamingUploadOutcomeType`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum StreamingUploadOutcomeType {
+        /// `NOT_ATTEMPTED` = 1.
+        NotAttempted,
+        /// `STREAMED` = 2.
+        Streamed,
+        /// `FAILED_AFTER_CLAIM` = 3.
+        FailedAfterClaim,
+        /// `ABANDONED_BEFORE_CONNECT` = 4.
+        AbandonedBeforeConnect,
+        /// `ABANDONED_AFTER_CONNECT` = 5.
+        AbandonedAfterConnect,
+    }
+
+    impl StreamingUploadOutcomeType {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::NotAttempted => 1,
+                Self::Streamed => 2,
+                Self::FailedAfterClaim => 3,
+                Self::AbandonedBeforeConnect => 4,
+                Self::AbandonedAfterConnect => 5,
+            }
+        }
+    }
+
     /// `STRUCTURED_MESSAGE_CLASS` (`WAWebWamEnumStructuredMessageClass`).
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
     pub enum StructuredMessageClass {
@@ -37854,6 +43602,12 @@ pub mod enums {
         ProductItem,
         /// `SHOP_STOREFRONT` = 6.
         ShopStorefront,
+        /// `TEXT` = 7.
+        Text,
+        /// `MEDIA_CAPTION` = 8.
+        MediaCaption,
+        /// `CAROUSEL_CARD` = 9.
+        CarouselCard,
     }
 
     impl StructuredMessageClass {
@@ -37867,6 +43621,9 @@ pub mod enums {
                 Self::ButtonNfm => 4,
                 Self::ProductItem => 5,
                 Self::ShopStorefront => 6,
+                Self::Text => 7,
+                Self::MediaCaption => 8,
+                Self::CarouselCard => 9,
             }
         }
     }
@@ -38127,6 +43884,14 @@ pub mod enums {
         CallLogSwipe,
         /// `CALL_LOG_CLEAR_ALL` = 71.
         CallLogClearAll,
+        /// `KEYBOARD_SHORTCUT` = 72.
+        KeyboardShortcut,
+        /// `POPOUT_WINDOW` = 73.
+        PopoutWindow,
+        /// `DOC_PIP_WINDOW` = 74.
+        DocPipWindow,
+        /// `MINI_PLAYER` = 75.
+        MiniPlayer,
     }
 
     impl SubSurface {
@@ -38204,6 +43969,10 @@ pub mod enums {
                 Self::CallLogMultiSelectToolbar => 69,
                 Self::CallLogSwipe => 70,
                 Self::CallLogClearAll => 71,
+                Self::KeyboardShortcut => 72,
+                Self::PopoutWindow => 73,
+                Self::DocPipWindow => 74,
+                Self::MiniPlayer => 75,
             }
         }
     }
@@ -38989,6 +44758,54 @@ pub mod enums {
         GenAiBookAppointmentsNux,
         /// `GEN_AI_BOOK_APPOINTMENTS_OUTLOOK_CONNECT` = 323.
         GenAiBookAppointmentsOutlookConnect,
+        /// `GEN_AI_BOOK_APPOINTMENTS_CONNECTOR_LIST` = 324.
+        GenAiBookAppointmentsConnectorList,
+        /// `GEN_AI_BOOK_APPOINTMENTS_CONNECTOR_CONNECT` = 325.
+        GenAiBookAppointmentsConnectorConnect,
+        /// `GEN_AI_BOOK_APPOINTMENTS_SETUP_NUX` = 326.
+        GenAiBookAppointmentsSetupNux,
+        /// `GEN_AI_1P_CALENDAR_LIST` = 327.
+        GenAi1PCalendarList,
+        /// `GEN_AI_1P_CALENDAR_DETAIL` = 328.
+        GenAi1PCalendarDetail,
+        /// `GEN_AI_1P_CALENDAR_DELETE_CONFIRM_DIALOG` = 329.
+        GenAi1PCalendarDeleteConfirmDialog,
+        /// `GEN_AI_1P_CALENDAR_ERROR_DIALOG` = 330.
+        GenAi1PCalendarErrorDialog,
+        /// `GEN_AI_DAILY_ACTION_DASHBOARD` = 331.
+        GenAiDailyActionDashboard,
+        /// `BB_GENAI_NUX` = 332.
+        BbGenaiNux,
+        /// `BB_GENAI_DESCRIBE` = 333.
+        BbGenaiDescribe,
+        /// `BB_GENAI_SUGGESTIONS` = 334.
+        BbGenaiSuggestions,
+        /// `BB_GENAI_EDIT` = 335.
+        BbGenaiEdit,
+        /// `GEN_AI_AI_HUB_ADD_CLABE_ACCOUNT` = 336.
+        GenAiAiHubAddClabeAccount,
+        /// `GEN_AI_AI_HUB_CLABE_SUCCESS` = 337.
+        GenAiAiHubClabeSuccess,
+        /// `GEN_AI_AI_HUB_MANAGE_CLABE_ACCOUNT` = 338.
+        GenAiAiHubManageClabeAccount,
+        /// `GEN_AI_AI_HUB_LIST_CLABE_ACCOUNTS` = 339.
+        GenAiAiHubListClabeAccounts,
+        /// `GEN_AI_AGENT_SMART_COMPOSER_REPLY_CARD` = 340.
+        GenAiAgentSmartComposerReplyCard,
+        /// `BIZ_PROFILE_IMPORT_RECAP` = 341.
+        BizProfileImportRecap,
+        /// `AGENTIC_ONBOARDING_FOOTER` = 342.
+        AgenticOnboardingFooter,
+        /// `PARTNERS_CONNECTOR_CONNECT` = 343.
+        PartnersConnectorConnect,
+        /// `CONTENT_HUB` = 344.
+        ContentHub,
+        /// `CONTENT_HUB_MEDIA_DETAIL` = 345.
+        ContentHubMediaDetail,
+        /// `GEN_AI_DEMO_MODE_V2` = 346.
+        GenAiDemoModeV2,
+        /// `GEN_AI_AGENT_SMART_COMPOSER_SUGGESTIONS_CARD` = 347.
+        GenAiAgentSmartComposerSuggestionsCard,
     }
 
     impl SurfaceType {
@@ -39318,6 +45135,30 @@ pub mod enums {
                 Self::BbMessagePacksMetaOneTab => 321,
                 Self::GenAiBookAppointmentsNux => 322,
                 Self::GenAiBookAppointmentsOutlookConnect => 323,
+                Self::GenAiBookAppointmentsConnectorList => 324,
+                Self::GenAiBookAppointmentsConnectorConnect => 325,
+                Self::GenAiBookAppointmentsSetupNux => 326,
+                Self::GenAi1PCalendarList => 327,
+                Self::GenAi1PCalendarDetail => 328,
+                Self::GenAi1PCalendarDeleteConfirmDialog => 329,
+                Self::GenAi1PCalendarErrorDialog => 330,
+                Self::GenAiDailyActionDashboard => 331,
+                Self::BbGenaiNux => 332,
+                Self::BbGenaiDescribe => 333,
+                Self::BbGenaiSuggestions => 334,
+                Self::BbGenaiEdit => 335,
+                Self::GenAiAiHubAddClabeAccount => 336,
+                Self::GenAiAiHubClabeSuccess => 337,
+                Self::GenAiAiHubManageClabeAccount => 338,
+                Self::GenAiAiHubListClabeAccounts => 339,
+                Self::GenAiAgentSmartComposerReplyCard => 340,
+                Self::BizProfileImportRecap => 341,
+                Self::AgenticOnboardingFooter => 342,
+                Self::PartnersConnectorConnect => 343,
+                Self::ContentHub => 344,
+                Self::ContentHubMediaDetail => 345,
+                Self::GenAiDemoModeV2 => 346,
+                Self::GenAiAgentSmartComposerSuggestionsCard => 347,
             }
         }
     }
@@ -39552,6 +45393,73 @@ pub mod enums {
         }
     }
 
+    /// `THREAD_ACTION_ENTRY_POINT` (`WAWebWamEnumThreadActionEntryPoint`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum ThreadActionEntryPoint {
+        /// `CHATLIST` = 0.
+        Chatlist,
+        /// `INTRO_CARD` = 1.
+        IntroCard,
+        /// `PROFILE_VIEW` = 2.
+        ProfileView,
+        /// `OTHER` = 3.
+        Other,
+        /// `CONTEXT_MENU` = 4.
+        ContextMenu,
+        /// `SYNC_MUTATION` = 5.
+        SyncMutation,
+        /// `NOTIFICATION` = 6.
+        Notification,
+        /// `CALL_PERMISSION_REQUEST` = 7.
+        CallPermissionRequest,
+        /// `CALL_OUTGOING_UNANSWERED` = 8.
+        CallOutgoingUnanswered,
+        /// `CALLBACK_SYSTEM_MESSAGE` = 9.
+        CallbackSystemMessage,
+        /// `MARKETING_MESSAGE_FEEDBACK_BUBBLE` = 10.
+        MarketingMessageFeedbackBubble,
+        /// `INTRO_CARD_V2` = 11.
+        IntroCardV2,
+        /// `SYSTEM_MESSAGE` = 13.
+        SystemMessage,
+        /// `MARKETING_MESSAGE_FEEDBACK_THUMBS` = 14.
+        MarketingMessageFeedbackThumbs,
+        /// `POST_SEND_SYSTEM_MESSAGE` = 15.
+        PostSendSystemMessage,
+        /// `NUDGE_CHAT` = 16.
+        NudgeChat,
+        /// `BIZ_AI_ICEBREAKER` = 17.
+        BizAiIcebreaker,
+        /// `BIZ_AI_REPLY_PILLS` = 18.
+        BizAiReplyPills,
+    }
+
+    impl ThreadActionEntryPoint {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::Chatlist => 0,
+                Self::IntroCard => 1,
+                Self::ProfileView => 2,
+                Self::Other => 3,
+                Self::ContextMenu => 4,
+                Self::SyncMutation => 5,
+                Self::Notification => 6,
+                Self::CallPermissionRequest => 7,
+                Self::CallOutgoingUnanswered => 8,
+                Self::CallbackSystemMessage => 9,
+                Self::MarketingMessageFeedbackBubble => 10,
+                Self::IntroCardV2 => 11,
+                Self::SystemMessage => 13,
+                Self::MarketingMessageFeedbackThumbs => 14,
+                Self::PostSendSystemMessage => 15,
+                Self::NudgeChat => 16,
+                Self::BizAiIcebreaker => 17,
+                Self::BizAiReplyPills => 18,
+            }
+        }
+    }
+
     /// `THREAD_ACTION_TYPES` (`WAWebWamEnumThreadActionTypes`).
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
     pub enum ThreadActionTypes {
@@ -39587,6 +45495,34 @@ pub mod enums {
         AiHomeImpression,
         /// `CLICK_CONTINUE_CHAT_MODULE` = 16.
         ClickContinueChatModule,
+        /// `CREATION_SHEET_SHOWN` = 17.
+        CreationSheetShown,
+        /// `THREAD_PHOTO_CHANGED` = 18.
+        ThreadPhotoChanged,
+        /// `THREAD_CREATE_REQUEST` = 19.
+        ThreadCreateRequest,
+        /// `THREAD_CREATE_RESPONSE` = 20.
+        ThreadCreateResponse,
+        /// `GREETING_RECEIVED` = 21.
+        GreetingReceived,
+        /// `CLICK_CHAT_INFO` = 22.
+        ClickChatInfo,
+        /// `CREATION_SHEET_DISMISSED` = 23.
+        CreationSheetDismissed,
+        /// `TOP_NAV` = 24.
+        TopNav,
+        /// `MUTE` = 25.
+        Mute,
+        /// `UNMUTE` = 26.
+        Unmute,
+        /// `CLEAR` = 27.
+        Clear,
+        /// `SHARE` = 28.
+        Share,
+        /// `ARCHIVE` = 29.
+        Archive,
+        /// `UNARCHIVE` = 30.
+        Unarchive,
     }
 
     impl ThreadActionTypes {
@@ -39609,6 +45545,20 @@ pub mod enums {
                 Self::SearchResultShown => 14,
                 Self::AiHomeImpression => 15,
                 Self::ClickContinueChatModule => 16,
+                Self::CreationSheetShown => 17,
+                Self::ThreadPhotoChanged => 18,
+                Self::ThreadCreateRequest => 19,
+                Self::ThreadCreateResponse => 20,
+                Self::GreetingReceived => 21,
+                Self::ClickChatInfo => 22,
+                Self::CreationSheetDismissed => 23,
+                Self::TopNav => 24,
+                Self::Mute => 25,
+                Self::Unmute => 26,
+                Self::Clear => 27,
+                Self::Share => 28,
+                Self::Archive => 29,
+                Self::Unarchive => 30,
             }
         }
     }
@@ -39634,6 +45584,181 @@ pub mod enums {
                 Self::LessThan7DaysAgo => 1,
                 Self::LessThan30DaysAgo => 2,
                 Self::MoreThan30DaysAgo => 3,
+            }
+        }
+    }
+
+    /// `THREAD_LEVEL_ACTION` (`WAWebWamEnumThreadLevelAction`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum ThreadLevelAction {
+        /// `ARCHIVE` = 0.
+        Archive,
+        /// `UNARCHIVE` = 1.
+        Unarchive,
+        /// `MUTE` = 2.
+        Mute,
+        /// `UNMUTE` = 3.
+        Unmute,
+        /// `CLEAR` = 4.
+        Clear,
+        /// `DELETE` = 5.
+        Delete,
+        /// `BLOCK` = 6.
+        Block,
+        /// `REPORT` = 7.
+        Report,
+        /// `OPT_OUT` = 8.
+        OptOut,
+        /// `OPT_IN` = 9.
+        OptIn,
+        /// `CHAT_VIEW` = 10.
+        ChatView,
+        /// `MARK_AS_READ` = 11.
+        MarkAsRead,
+        /// `CLICK_CONTINUE_SUSPICIOUS_BANNER` = 12.
+        ClickContinueSuspiciousBanner,
+        /// `CALL_PERMISSION_APPROVE` = 13.
+        CallPermissionApprove,
+        /// `CALL_PERMISSION_REJECT` = 14.
+        CallPermissionReject,
+        /// `PROFILE_VIEW` = 15.
+        ProfileView,
+        /// `INTERESTED` = 16.
+        Interested,
+        /// `NOT_INTERESTED` = 17.
+        NotInterested,
+        /// `STOP` = 18.
+        Stop,
+        /// `RESUME` = 19.
+        Resume,
+        /// `UNDO_INTERESTED` = 20.
+        UndoInterested,
+        /// `UNDO_NOT_INTERESTED` = 21.
+        UndoNotInterested,
+        /// `UNDO_STOP` = 22.
+        UndoStop,
+        /// `UNDO_RESUME` = 23.
+        UndoResume,
+        /// `CALL_PERMISSION_APPROVE_PERMANENT` = 24.
+        CallPermissionApprovePermanent,
+        /// `FMX_IMPRESSION` = 25.
+        FmxImpression,
+        /// `FMX_CLICK_MANAGED_MESSAGES` = 26.
+        FmxClickManagedMessages,
+        /// `FMX_MUTE` = 27.
+        FmxMute,
+        /// `FMX_UNMUTE` = 28.
+        FmxUnmute,
+        /// `FMX_STOP` = 29.
+        FmxStop,
+        /// `FMX_STOP_CONFIRMATION` = 30.
+        FmxStopConfirmation,
+        /// `FMX_RESUME` = 31.
+        FmxResume,
+        /// `FMX_MANAGE_MESSAGES_BLOCK` = 32.
+        FmxManageMessagesBlock,
+        /// `FMX_BLOCK_CONFIRMATION` = 33.
+        FmxBlockConfirmation,
+        /// `FMX_BOCK_AND_REPORT_CONFIRMATION` = 34.
+        FmxBockAndReportConfirmation,
+        /// `FMX_ADD` = 35.
+        FmxAdd,
+        /// `FMX_TRUST_CARD_BLOCK` = 36.
+        FmxTrustCardBlock,
+        /// `FMX_TRUST_CARD_STOP` = 37.
+        FmxTrustCardStop,
+        /// `PROFILE_VISIT` = 38.
+        ProfileVisit,
+        /// `ELIGIBLE` = 39.
+        Eligible,
+        /// `TRUST_UNRESOLVED` = 40.
+        TrustUnresolved,
+        /// `EXPAND` = 41.
+        Expand,
+        /// `COLLAPSE` = 42.
+        Collapse,
+        /// `CATALOG_OPEN` = 43.
+        CatalogOpen,
+        /// `CALL` = 44.
+        Call,
+        /// `ADD_TO_CONTACT` = 45.
+        AddToContact,
+        /// `CONTACT_SHARE` = 46.
+        ContactShare,
+        /// `STATUS_VIEW` = 47.
+        StatusView,
+        /// `RENDER_FAILED` = 48.
+        RenderFailed,
+        /// `SUGGESTION_ELIGIBLE` = 49.
+        SuggestionEligible,
+        /// `SUGGESTION_IMPRESSION` = 50.
+        SuggestionImpression,
+        /// `SUGGESTION_TAP` = 51.
+        SuggestionTap,
+        /// `SUGGESTION_DISMISS` = 52.
+        SuggestionDismiss,
+        /// `SUBTITLE_ROTATE` = 53.
+        SubtitleRotate,
+    }
+
+    impl ThreadLevelAction {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::Archive => 0,
+                Self::Unarchive => 1,
+                Self::Mute => 2,
+                Self::Unmute => 3,
+                Self::Clear => 4,
+                Self::Delete => 5,
+                Self::Block => 6,
+                Self::Report => 7,
+                Self::OptOut => 8,
+                Self::OptIn => 9,
+                Self::ChatView => 10,
+                Self::MarkAsRead => 11,
+                Self::ClickContinueSuspiciousBanner => 12,
+                Self::CallPermissionApprove => 13,
+                Self::CallPermissionReject => 14,
+                Self::ProfileView => 15,
+                Self::Interested => 16,
+                Self::NotInterested => 17,
+                Self::Stop => 18,
+                Self::Resume => 19,
+                Self::UndoInterested => 20,
+                Self::UndoNotInterested => 21,
+                Self::UndoStop => 22,
+                Self::UndoResume => 23,
+                Self::CallPermissionApprovePermanent => 24,
+                Self::FmxImpression => 25,
+                Self::FmxClickManagedMessages => 26,
+                Self::FmxMute => 27,
+                Self::FmxUnmute => 28,
+                Self::FmxStop => 29,
+                Self::FmxStopConfirmation => 30,
+                Self::FmxResume => 31,
+                Self::FmxManageMessagesBlock => 32,
+                Self::FmxBlockConfirmation => 33,
+                Self::FmxBockAndReportConfirmation => 34,
+                Self::FmxAdd => 35,
+                Self::FmxTrustCardBlock => 36,
+                Self::FmxTrustCardStop => 37,
+                Self::ProfileVisit => 38,
+                Self::Eligible => 39,
+                Self::TrustUnresolved => 40,
+                Self::Expand => 41,
+                Self::Collapse => 42,
+                Self::CatalogOpen => 43,
+                Self::Call => 44,
+                Self::AddToContact => 45,
+                Self::ContactShare => 46,
+                Self::StatusView => 47,
+                Self::RenderFailed => 48,
+                Self::SuggestionEligible => 49,
+                Self::SuggestionImpression => 50,
+                Self::SuggestionTap => 51,
+                Self::SuggestionDismiss => 52,
+                Self::SubtitleRotate => 53,
             }
         }
     }
@@ -39707,6 +45832,8 @@ pub mod enums {
         TurnOn,
         /// `TURN_OFF` = 1.
         TurnOff,
+        /// `UPGRADE` = 2.
+        Upgrade,
     }
 
     impl ToggleUpdateAction {
@@ -39715,6 +45842,7 @@ pub mod enums {
             match self {
                 Self::TurnOn => 0,
                 Self::TurnOff => 1,
+                Self::Upgrade => 2,
             }
         }
     }
@@ -40136,12 +46264,6 @@ pub mod enums {
         SelfProfile,
         /// `PROFILE_PICTURE_PREVIEW` = 116.
         ProfilePicturePreview,
-        /// `COINFLIP_PREVIEW` = 117.
-        CoinflipPreview,
-        /// `AVATAR_HOME` = 118.
-        AvatarHome,
-        /// `AVATAR_POSE_AND_BACKGROUND` = 119.
-        AvatarPoseAndBackground,
         /// `CHANNEL_DIRECTORY_SEARCH` = 120.
         ChannelDirectorySearch,
         /// `CHANNEL_DIRECTORY_CATEGORIES_SEARCH` = 121.
@@ -40152,8 +46274,6 @@ pub mod enums {
         UnifiedUpdateCreation,
         /// `IAB_EXPERIENCE` = 124.
         IabExperience,
-        /// `AVATAR_HOME_PREVIEW` = 125.
-        AvatarHomePreview,
         /// `STICKER_STORE` = 126.
         StickerStore,
         /// `STICKER_PACK_DETAILS` = 127.
@@ -40438,6 +46558,52 @@ pub mod enums {
         EventV2ContactPicker,
         /// `EVENT_V2_GUEST_LIST` = 267.
         EventV2GuestList,
+        /// `CHANNEL_SCHEDULED_UPDATES` = 268.
+        ChannelScheduledUpdates,
+        /// `MEMBERSHIP_APPROVAL_REQUESTS` = 269.
+        MembershipApprovalRequests,
+        /// `ADD_CONTACT_TO_GROUPS_PICKER` = 270.
+        AddContactToGroupsPicker,
+        /// `CTWA_MIDSTAGE_COMPOSER` = 271.
+        CtwaMidstageComposer,
+        /// `LEAD_GEN` = 272.
+        LeadGen,
+        /// `CHANNELS_MIGRATION` = 273.
+        ChannelsMigration,
+        /// `CHANNEL_RESPONSE_VIEWER` = 274.
+        ChannelResponseViewer,
+        /// `CONNECTORS_HATCH` = 275.
+        ConnectorsHatch,
+        /// `CONNECTOR_DETAIL_HATCH` = 276.
+        ConnectorDetailHatch,
+        /// `CHANNELS_QUESTION_RESPONSE_VIEWER` = 277.
+        ChannelsQuestionResponseViewer,
+        /// `MANAGE_STATUSES` = 278.
+        ManageStatuses,
+        /// `DATA_CONTROLS_HATCH` = 279.
+        DataControlsHatch,
+        /// `ACTIVITY_HATCH` = 280.
+        ActivityHatch,
+        /// `APPROVAL_HISTORY_HATCH` = 281.
+        ApprovalHistoryHatch,
+        /// `SCHEDULED_TASKS_HATCH` = 282.
+        ScheduledTasksHatch,
+        /// `IDENTITY_HATCH` = 283.
+        IdentityHatch,
+        /// `PERMISSIONS_HATCH` = 284.
+        PermissionsHatch,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `COINFLIP_PREVIEW` = 117.
+        CoinflipPreview,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `AVATAR_HOME` = 118.
+        AvatarHome,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `AVATAR_POSE_AND_BACKGROUND` = 119.
+        AvatarPoseAndBackground,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `AVATAR_HOME_PREVIEW` = 125.
+        AvatarHomePreview,
     }
 
     impl TsSurface {
@@ -40559,15 +46725,11 @@ pub mod enums {
                 Self::ChannelQrCode => 114,
                 Self::SelfProfile => 115,
                 Self::ProfilePicturePreview => 116,
-                Self::CoinflipPreview => 117,
-                Self::AvatarHome => 118,
-                Self::AvatarPoseAndBackground => 119,
                 Self::ChannelDirectorySearch => 120,
                 Self::ChannelDirectoryCategoriesSearch => 121,
                 Self::ChannelUpdatesHomeSearch => 122,
                 Self::UnifiedUpdateCreation => 123,
                 Self::IabExperience => 124,
-                Self::AvatarHomePreview => 125,
                 Self::StickerStore => 126,
                 Self::StickerPackDetails => 127,
                 Self::ProfilePictureEdit => 128,
@@ -40710,6 +46872,27 @@ pub mod enums {
                 Self::EventV2Details => 265,
                 Self::EventV2ContactPicker => 266,
                 Self::EventV2GuestList => 267,
+                Self::ChannelScheduledUpdates => 268,
+                Self::MembershipApprovalRequests => 269,
+                Self::AddContactToGroupsPicker => 270,
+                Self::CtwaMidstageComposer => 271,
+                Self::LeadGen => 272,
+                Self::ChannelsMigration => 273,
+                Self::ChannelResponseViewer => 274,
+                Self::ConnectorsHatch => 275,
+                Self::ConnectorDetailHatch => 276,
+                Self::ChannelsQuestionResponseViewer => 277,
+                Self::ManageStatuses => 278,
+                Self::DataControlsHatch => 279,
+                Self::ActivityHatch => 280,
+                Self::ApprovalHistoryHatch => 281,
+                Self::ScheduledTasksHatch => 282,
+                Self::IdentityHatch => 283,
+                Self::PermissionsHatch => 284,
+                Self::CoinflipPreview => 117,
+                Self::AvatarHome => 118,
+                Self::AvatarPoseAndBackground => 119,
+                Self::AvatarHomePreview => 125,
             }
         }
     }
@@ -40775,6 +46958,8 @@ pub mod enums {
         MetaAi,
         /// `AI_CHARACTERS` = 7.
         AiCharacters,
+        /// `MUSE` = 8.
+        Muse,
     }
 
     impl UiActionChatType {
@@ -40788,6 +46973,7 @@ pub mod enums {
                 Self::Channel => 5,
                 Self::MetaAi => 6,
                 Self::AiCharacters => 7,
+                Self::Muse => 8,
             }
         }
     }
@@ -40925,6 +47111,12 @@ pub mod enums {
         ArchivedOpenedChatListChip,
         /// `EXTENDED_EMOJI_OPENED` = 65.
         ExtendedEmojiOpened,
+        /// `MEDIA_EDITOR_OPEN` = 66.
+        MediaEditorOpen,
+        /// `IOS_MEDIA_PICKER_PREPARATION` = 67.
+        IosMediaPickerPreparation,
+        /// `CONTACT_PICKER_ROW_INFLATION_LATENCY` = 68.
+        ContactPickerRowInflationLatency,
     }
 
     impl UiActionType {
@@ -40996,6 +47188,9 @@ pub mod enums {
                 Self::ArchivedOpenedMenuRow => 63,
                 Self::ArchivedOpenedChatListChip => 64,
                 Self::ExtendedEmojiOpened => 65,
+                Self::MediaEditorOpen => 66,
+                Self::IosMediaPickerPreparation => 67,
+                Self::ContactPickerRowInflationLatency => 68,
             }
         }
     }
@@ -41015,6 +47210,16 @@ pub mod enums {
         NewNtsCreated,
         /// `EXISTING_NTS_OPENED` = 6.
         ExistingNtsOpened,
+        /// `NTS_CARD_IMPRESSION` = 7.
+        NtsCardImpression,
+        /// `NTS_CARD_PIN_CHAT_TAPPED` = 8.
+        NtsCardPinChatTapped,
+        /// `NTS_CARD_LINK_DEVICES_TAPPED` = 9.
+        NtsCardLinkDevicesTapped,
+        /// `DEFAULT_NTS_CREATED` = 10.
+        DefaultNtsCreated,
+        /// `DEFAULT_NTS_DELETED` = 11.
+        DefaultNtsDeleted,
     }
 
     impl UiMessageYourselfActionType {
@@ -41027,6 +47232,11 @@ pub mod enums {
                 Self::SearchFullNameYouSelected => 4,
                 Self::NewNtsCreated => 5,
                 Self::ExistingNtsOpened => 6,
+                Self::NtsCardImpression => 7,
+                Self::NtsCardPinChatTapped => 8,
+                Self::NtsCardLinkDevicesTapped => 9,
+                Self::DefaultNtsCreated => 10,
+                Self::DefaultNtsDeleted => 11,
             }
         }
     }
@@ -41038,6 +47248,10 @@ pub mod enums {
         NewChat,
         /// `CONTACT_AND_GLOBAL_SEARCH` = 2.
         ContactAndGlobalSearch,
+        /// `INBOX` = 3.
+        Inbox,
+        /// `FORWARD_PICKER` = 4.
+        ForwardPicker,
     }
 
     impl UiMessageYourselfFunnelName {
@@ -41046,6 +47260,8 @@ pub mod enums {
             match self {
                 Self::NewChat => 1,
                 Self::ContactAndGlobalSearch => 2,
+                Self::Inbox => 3,
+                Self::ForwardPicker => 4,
             }
         }
     }
@@ -41077,6 +47293,28 @@ pub mod enums {
                 Self::SenderDeleteForEveryone => 3,
                 Self::AdminAndSenderDeleteForEveryone => 4,
                 Self::DeleteForEveryoneSelected => 5,
+            }
+        }
+    }
+
+    /// `UNKNOWN_USER_RECOVERY_PATH` (`WAWebWamEnumUnknownUserRecoveryPath`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum UnknownUserRecoveryPath {
+        /// `NONE` = 1.
+        None,
+        /// `LOCAL_HEAL` = 2.
+        LocalHeal,
+        /// `USYNC` = 3.
+        Usync,
+    }
+
+    impl UnknownUserRecoveryPath {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::None => 1,
+                Self::LocalHeal => 2,
+                Self::Usync => 3,
             }
         }
     }
@@ -41696,6 +47934,10 @@ pub mod enums {
         PdfnErrorUnknown,
         /// `FINAL_END` = 999.
         FinalEnd,
+        /// `PDFN_PRESENTATION_REFUSED` = 1000.
+        PdfnPresentationRefused,
+        /// `PDFN_BLOCKED_BY_ANOTHER_NOTICE` = 1001.
+        PdfnBlockedByAnotherNotice,
         /// `PDFN_0_SECONDARY_BTN_CLICKED` = 1014.
         Pdfn0SecondaryBtnClicked,
         /// `PDFN_1_SECONDARY_BTN_CLICKED` = 1015.
@@ -41765,6 +48007,8 @@ pub mod enums {
                 Self::PdfnErrorMismatchedTemplate => 420,
                 Self::PdfnErrorUnknown => 499,
                 Self::FinalEnd => 999,
+                Self::PdfnPresentationRefused => 1000,
+                Self::PdfnBlockedByAnotherNotice => 1001,
                 Self::Pdfn0SecondaryBtnClicked => 1014,
                 Self::Pdfn1SecondaryBtnClicked => 1015,
                 Self::Pdfn2SecondaryBtnClicked => 1016,
@@ -41990,6 +48234,8 @@ pub mod enums {
         ActivationRequestJittered,
         /// `CLICK_NOT_YOU` = 93.
         ClickNotYou,
+        /// `VIEW_LINK_ERROR_UPSELL_USE_CONSUMER` = 94.
+        ViewLinkErrorUpsellUseConsumer,
     }
 
     impl UsernameCreationActionName {
@@ -42089,6 +48335,7 @@ pub mod enums {
                 Self::AppSwitchToIgKeyFlow => 91,
                 Self::ActivationRequestJittered => 92,
                 Self::ClickNotYou => 93,
+                Self::ViewLinkErrorUpsellUseConsumer => 94,
             }
         }
     }
@@ -42197,6 +48444,8 @@ pub mod enums {
         UsernameKeyUpsellPreactivationBannerWa,
         /// `ACCOUNT_SETTING` = 14.
         AccountSetting,
+        /// `SMB_ACCOUNT_LINKING` = 15.
+        SmbAccountLinking,
     }
 
     impl UsernameCreationEntrypoint {
@@ -42217,6 +48466,7 @@ pub mod enums {
                 Self::UsernameUpsellSysMsg => 12,
                 Self::UsernameKeyUpsellPreactivationBannerWa => 13,
                 Self::AccountSetting => 14,
+                Self::SmbAccountLinking => 15,
             }
         }
     }
@@ -42381,90 +48631,6 @@ pub mod enums {
         }
     }
 
-    /// `VIDEO_PLAY_ORIGIN` (`WAWebWamEnumVideoPlayOrigin`).
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-    pub enum VideoPlayOrigin {
-        /// `CONVERSATION` = 1.
-        Conversation,
-        /// `GALLERY_PICKER` = 2.
-        GalleryPicker,
-        /// `STARRED_MESSAGES` = 3.
-        StarredMessages,
-        /// `MEDIA_VIEW_PAGER` = 4.
-        MediaViewPager,
-        /// `OTHER_ORIGIN` = 5.
-        OtherOrigin,
-        /// `CHANNELS` = 6.
-        Channels,
-        /// `STATUS` = 7.
-        Status,
-    }
-
-    impl VideoPlayOrigin {
-        /// The integer WA Web writes for this member.
-        pub const fn wire(self) -> i64 {
-            match self {
-                Self::Conversation => 1,
-                Self::GalleryPicker => 2,
-                Self::StarredMessages => 3,
-                Self::MediaViewPager => 4,
-                Self::OtherOrigin => 5,
-                Self::Channels => 6,
-                Self::Status => 7,
-            }
-        }
-    }
-
-    /// `VIDEO_PLAY_RESULT` (`WAWebWamEnumVideoPlayResult`).
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-    pub enum VideoPlayResult {
-        /// `OK` = 1.
-        Ok,
-        /// `ERROR_PLAYER` = 2.
-        ErrorPlayer,
-        /// `ERROR_VIDEO_TRACK` = 3.
-        ErrorVideoTrack,
-        /// `ERROR_AUDIO_TRACK` = 4.
-        ErrorAudioTrack,
-        /// `ERROR_DOWNLOAD_FAILED` = 5.
-        ErrorDownloadFailed,
-    }
-
-    impl VideoPlayResult {
-        /// The integer WA Web writes for this member.
-        pub const fn wire(self) -> i64 {
-            match self {
-                Self::Ok => 1,
-                Self::ErrorPlayer => 2,
-                Self::ErrorVideoTrack => 3,
-                Self::ErrorAudioTrack => 4,
-                Self::ErrorDownloadFailed => 5,
-            }
-        }
-    }
-
-    /// `VIDEO_PLAY_TYPE` (`WAWebWamEnumVideoPlayType`).
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-    pub enum VideoPlayType {
-        /// `FILE` = 1.
-        File,
-        /// `STREAM` = 2.
-        Stream,
-        /// `SENT` = 3.
-        Sent,
-    }
-
-    impl VideoPlayType {
-        /// The integer WA Web writes for this member.
-        pub const fn wire(self) -> i64 {
-            match self {
-                Self::File => 1,
-                Self::Stream => 2,
-                Self::Sent => 3,
-            }
-        }
-    }
-
     /// `VIDEO_TRANSCODER_ALGORITHM_TYPE` (`WAWebWamEnumVideoTranscoderAlgorithmType`).
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
     pub enum VideoTranscoderAlgorithmType {
@@ -42619,6 +48785,16 @@ pub mod enums {
         ActionClickCoverPhoto,
         /// `ACTION_CLICK_OFFERINGS` = 27.
         ActionClickOfferings,
+        /// `ACTION_CLICK_CTA` = 28.
+        ActionClickCta,
+        /// `ACTION_SOCIAL_PROOF_RENDERED` = 29.
+        ActionSocialProofRendered,
+        /// `ACTION_LINKED_ACCOUNTS_SHEET_OPENED` = 30.
+        ActionLinkedAccountsSheetOpened,
+        /// `ACTION_FB_COVER_IMAGE_RENDERED` = 31.
+        ActionFbCoverImageRendered,
+        /// `ACTION_FB_COVER_IMAGE_FALLBACK` = 32.
+        ActionFbCoverImageFallback,
     }
 
     impl ViewBusinessProfileAction {
@@ -42652,6 +48828,11 @@ pub mod enums {
                 Self::ActionClickReport => 25,
                 Self::ActionClickCoverPhoto => 26,
                 Self::ActionClickOfferings => 27,
+                Self::ActionClickCta => 28,
+                Self::ActionSocialProofRendered => 29,
+                Self::ActionLinkedAccountsSheetOpened => 30,
+                Self::ActionFbCoverImageRendered => 31,
+                Self::ActionFbCoverImageFallback => 32,
             }
         }
     }
@@ -42922,6 +49103,10 @@ pub mod enums {
         Pause,
         /// `FAIL` = 5.
         Fail,
+        /// `REFRESH_TOKEN` = 6.
+        RefreshToken,
+        /// `REFETCH_CERTS` = 7.
+        RefetchCerts,
     }
 
     impl WaffleLifecycleErrorActionType {
@@ -42934,6 +49119,8 @@ pub mod enums {
                 Self::Purge => 3,
                 Self::Pause => 4,
                 Self::Fail => 5,
+                Self::RefreshToken => 6,
+                Self::RefetchCerts => 7,
             }
         }
     }
@@ -42959,6 +49146,8 @@ pub mod enums {
         WfSuspended,
         /// `UNKNOWN` = 8.
         Unknown,
+        /// `PAYLOAD_ENC_DEC` = 9.
+        PayloadEncDec,
     }
 
     impl WaffleLifecycleErrorCodeType {
@@ -42974,6 +49163,7 @@ pub mod enums {
                 Self::WfStateMismatch => 6,
                 Self::WfSuspended => 7,
                 Self::Unknown => 8,
+                Self::PayloadEncDec => 9,
             }
         }
     }
@@ -42999,6 +49189,28 @@ pub mod enums {
                 Self::Active => 1,
                 Self::Paused => 2,
                 Self::Unlinked => 3,
+            }
+        }
+    }
+
+    /// `WAFFLE_LIFECYCLE_PKI_VERSION_TYPE` (`WAWebWamEnumWaffleLifecyclePkiVersionType`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum WaffleLifecyclePkiVersionType {
+        /// `NOT_APPLICABLE` = 0.
+        NotApplicable,
+        /// `V1` = 1.
+        V1,
+        /// `V2` = 2.
+        V2,
+    }
+
+    impl WaffleLifecyclePkiVersionType {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::NotApplicable => 0,
+                Self::V1 => 1,
+                Self::V2 => 2,
             }
         }
     }
@@ -43266,6 +49478,31 @@ pub mod enums {
         }
     }
 
+    /// `WEB_PERMISSION_STATE` (`WAWebWamEnumWebPermissionState`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum WebPermissionState {
+        /// `GRANTED` = 1.
+        Granted,
+        /// `BLOCKED` = 2.
+        Blocked,
+        /// `NOT_DECIDED` = 3.
+        NotDecided,
+        /// `UNSUPPORTED` = 4.
+        Unsupported,
+    }
+
+    impl WebPermissionState {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::Granted => 1,
+                Self::Blocked => 2,
+                Self::NotDecided => 3,
+                Self::Unsupported => 4,
+            }
+        }
+    }
+
     /// `WEB_SCENARIO_CODE` (`WAWebWamEnumWebScenarioCode`).
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
     pub enum WebScenarioCode {
@@ -43300,6 +49537,53 @@ pub mod enums {
                 Self::Main => 1,
                 Self::WebWorker => 2,
                 Self::ServiceWorker => 3,
+            }
+        }
+    }
+
+    /// `WEB_SETTING_STATE` (`WAWebWamEnumWebSettingState`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum WebSettingState {
+        /// `ON` = 1.
+        On,
+        /// `OFF` = 2.
+        Off,
+        /// `UNKNOWN` = 3.
+        Unknown,
+    }
+
+    impl WebSettingState {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::On => 1,
+                Self::Off => 2,
+                Self::Unknown => 3,
+            }
+        }
+    }
+
+    /// `WEB_TAB_STATE` (`WAWebWamEnumWebTabState`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum WebTabState {
+        /// `ACTIVE` = 1.
+        Active,
+        /// `VISIBLE_UNFOCUSED` = 2.
+        VisibleUnfocused,
+        /// `HIDDEN` = 3.
+        Hidden,
+        /// `CLOSED` = 4.
+        Closed,
+    }
+
+    impl WebTabState {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::Active => 1,
+                Self::VisibleUnfocused => 2,
+                Self::Hidden => 3,
+                Self::Closed => 4,
             }
         }
     }
@@ -43512,6 +49796,90 @@ pub mod enums {
                 Self::PreviewNotFound => 4,
                 Self::PreviewGeneralError => 5,
                 Self::PreviewDecryptionError => 6,
+            }
+        }
+    }
+
+    /// `WEBC_EMAIL_INVITE_ACTION_TYPE` (`WAWebWamEnumWebcEmailInviteActionType`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum WebcEmailInviteActionType {
+        /// `ENTRY_POINT_CLICK` = 1.
+        EntryPointClick,
+        /// `EMAIL_TYPING_START` = 2.
+        EmailTypingStart,
+        /// `GMAIL_CLICK` = 3.
+        GmailClick,
+        /// `MAILTO_CLICK` = 4.
+        MailtoClick,
+        /// `SERVER_SEND_START` = 5.
+        ServerSendStart,
+        /// `SERVER_SEND_RESULT` = 6.
+        ServerSendResult,
+    }
+
+    impl WebcEmailInviteActionType {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::EntryPointClick => 1,
+                Self::EmailTypingStart => 2,
+                Self::GmailClick => 3,
+                Self::MailtoClick => 4,
+                Self::ServerSendStart => 5,
+                Self::ServerSendResult => 6,
+            }
+        }
+    }
+
+    /// `WEBC_EMAIL_INVITE_ENTRY_POINT_TYPE` (`WAWebWamEnumWebcEmailInviteEntryPointType`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum WebcEmailInviteEntryPointType {
+        /// `GROUP_INFO_EMAIL` = 1.
+        GroupInfoEmail,
+        /// `INTRO_PANEL_EMAIL` = 2.
+        IntroPanelEmail,
+    }
+
+    impl WebcEmailInviteEntryPointType {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::GroupInfoEmail => 1,
+                Self::IntroPanelEmail => 2,
+            }
+        }
+    }
+
+    /// `WEBC_EMAIL_INVITE_SERVER_SEND_RESULT_TYPE` (`WAWebWamEnumWebcEmailInviteServerSendResultType`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum WebcEmailInviteServerSendResultType {
+        /// `SUCCESS` = 1.
+        Success,
+        /// `PARTIAL` = 2.
+        Partial,
+        /// `UNAVAILABLE` = 3.
+        Unavailable,
+        /// `NOT_AUTHORIZED` = 4.
+        NotAuthorized,
+        /// `INVALID_BATCH` = 5.
+        InvalidBatch,
+        /// `SKIPPED` = 6.
+        Skipped,
+        /// `UNCERTAIN` = 7.
+        Uncertain,
+    }
+
+    impl WebcEmailInviteServerSendResultType {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::Success => 1,
+                Self::Partial => 2,
+                Self::Unavailable => 3,
+                Self::NotAuthorized => 4,
+                Self::InvalidBatch => 5,
+                Self::Skipped => 6,
+                Self::Uncertain => 7,
             }
         }
     }
@@ -43751,6 +50119,8 @@ pub mod enums {
         CtaBtnClick,
         /// `CTA_DISMISS` = 3.
         CtaDismiss,
+        /// `CTA_SECONDARY_BTN_CLICK` = 4.
+        CtaSecondaryBtnClick,
     }
 
     impl WebcNativeUpsellCtaEventType {
@@ -43760,6 +50130,7 @@ pub mod enums {
                 Self::Impression => 1,
                 Self::CtaBtnClick => 2,
                 Self::CtaDismiss => 3,
+                Self::CtaSecondaryBtnClick => 4,
             }
         }
     }
@@ -43843,6 +50214,10 @@ pub mod enums {
         SettingsHelp,
         /// `LINK_DEVICE_APPLE_TOUCHSCREEN_OVERLAY` = 16.
         LinkDeviceAppleTouchscreenOverlay,
+        /// `LINK_DEVICE_ANDROID_TABLET_OVERLAY` = 17.
+        LinkDeviceAndroidTabletOverlay,
+        /// `LINK_DEVICE_GOOGLEBOOK_OVERLAY` = 18.
+        LinkDeviceGooglebookOverlay,
     }
 
     impl WebcNativeUpsellCtaSourceType {
@@ -43865,6 +50240,8 @@ pub mod enums {
                 Self::Settings => 14,
                 Self::SettingsHelp => 15,
                 Self::LinkDeviceAppleTouchscreenOverlay => 16,
+                Self::LinkDeviceAndroidTabletOverlay => 17,
+                Self::LinkDeviceGooglebookOverlay => 18,
             }
         }
     }
@@ -44037,6 +50414,14 @@ pub mod enums {
         StartCall,
         /// `GO_TO_CALLS` = 14.
         GoToCalls,
+        /// `NEW_CALL_LINK` = 15.
+        NewCallLink,
+        /// `OPEN_DIALER` = 16.
+        OpenDialer,
+        /// `SCHEDULE_CALL` = 17.
+        ScheduleCall,
+        /// `CREATE_GROUP` = 18.
+        CreateGroup,
     }
 
     impl WebcQuickActionId {
@@ -44057,6 +50442,10 @@ pub mod enums {
                 Self::AskMetaAi => 12,
                 Self::StartCall => 13,
                 Self::GoToCalls => 14,
+                Self::NewCallLink => 15,
+                Self::OpenDialer => 16,
+                Self::ScheduleCall => 17,
+                Self::CreateGroup => 18,
             }
         }
     }
@@ -44074,6 +50463,8 @@ pub mod enums {
         Chats,
         /// `SETTINGS_ME` = 5.
         SettingsMe,
+        /// `CALLS` = 6.
+        Calls,
     }
 
     impl WebcQuickActionSurface {
@@ -44085,6 +50476,7 @@ pub mod enums {
                 Self::CommunityNavigation => 3,
                 Self::Chats => 4,
                 Self::SettingsMe => 5,
+                Self::Calls => 6,
             }
         }
     }
@@ -44555,6 +50947,28 @@ pub mod enums {
         }
     }
 
+    /// `WINDOWS_ACTIVATION_APP_STATE_TYPE` (`WAWebWamEnumWindowsActivationAppStateType`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum WindowsActivationAppStateType {
+        /// `NOT_RUNNING` = 0.
+        NotRunning,
+        /// `RUNNING_BACKGROUND` = 1.
+        RunningBackground,
+        /// `RUNNING_VISIBLE` = 2.
+        RunningVisible,
+    }
+
+    impl WindowsActivationAppStateType {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::NotRunning => 0,
+                Self::RunningBackground => 1,
+                Self::RunningVisible => 2,
+            }
+        }
+    }
+
     /// `WPBUJ_ACTION` (`WAWebWamEnumWpbujAction`).
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
     pub enum WpbujAction {
@@ -44621,6 +51035,12 @@ pub mod enums {
         NotApplicable,
         /// `CLOUD_STORAGE` = 8.
         CloudStorage,
+        /// `CUSTOM_REACTIONS` = 9.
+        CustomReactions,
+        /// `FOCUS_LISTS` = 10.
+        FocusLists,
+        /// `ORIGINAL_MEDIA` = 11.
+        OriginalMedia,
     }
 
     impl WpbujBenefitType {
@@ -44635,6 +51055,9 @@ pub mod enums {
                 Self::Lists => 6,
                 Self::NotApplicable => 7,
                 Self::CloudStorage => 8,
+                Self::CustomReactions => 9,
+                Self::FocusLists => 10,
+                Self::OriginalMedia => 11,
             }
         }
     }
@@ -44686,6 +51109,28 @@ pub mod enums {
         RegistrationRestoreSetup,
         /// `CHAT_LIST_BACKUP_SETUP_PROMPT` = 11.
         ChatListBackupSetupPrompt,
+        /// `META_SUBS_DEEPLINK` = 12.
+        MetaSubsDeeplink,
+        /// `THIRD_PARTY_MANAGE_STORAGE_BOTTOM_SHEET` = 13.
+        ThirdPartyManageStorageBottomSheet,
+        /// `SETTINGS_NOTIFICATIONS` = 14.
+        SettingsNotifications,
+        /// `SETTINGS_LISTS` = 15.
+        SettingsLists,
+        /// `CHAT_LIST_MORE_SHEET` = 16.
+        ChatListMoreSheet,
+        /// `HIDDEN_CHATS_CAPTION` = 17.
+        HiddenChatsCaption,
+        /// `FOCUS_SCHEDULES` = 18.
+        FocusSchedules,
+        /// `LIST_MUTE_DIALOG` = 19.
+        ListMuteDialog,
+        /// `LIST_EDIT` = 20.
+        ListEdit,
+        /// `LIST_CREATE` = 21.
+        ListCreate,
+        /// `LIST_SCHEDULE` = 22.
+        ListSchedule,
     }
 
     impl WpbujSource {
@@ -44703,6 +51148,17 @@ pub mod enums {
                 Self::ChatListFixEncryptionBanner => 9,
                 Self::RegistrationRestoreSetup => 10,
                 Self::ChatListBackupSetupPrompt => 11,
+                Self::MetaSubsDeeplink => 12,
+                Self::ThirdPartyManageStorageBottomSheet => 13,
+                Self::SettingsNotifications => 14,
+                Self::SettingsLists => 15,
+                Self::ChatListMoreSheet => 16,
+                Self::HiddenChatsCaption => 17,
+                Self::FocusSchedules => 18,
+                Self::ListMuteDialog => 19,
+                Self::ListEdit => 20,
+                Self::ListCreate => 21,
+                Self::ListSchedule => 22,
             }
         }
     }
@@ -44742,6 +51198,26 @@ pub mod enums {
         BackupProviderSelection,
         /// `BACKUP_NEW_USER_SETUP` = 16.
         BackupNewUserSetup,
+        /// `CUSTOM_REACTIONS_SETTINGS` = 17.
+        CustomReactionsSettings,
+        /// `REACTION_TRAY` = 18.
+        ReactionTray,
+        /// `REACTION_KEYBOARD` = 19.
+        ReactionKeyboard,
+        /// `FOCUS_SCHEDULES_ENTRY` = 20.
+        FocusSchedulesEntry,
+        /// `FOCUS_SCHEDULES` = 21.
+        FocusSchedules,
+        /// `LIST_MUTE_DIALOG` = 22.
+        ListMuteDialog,
+        /// `LIST_SCHEDULE` = 23.
+        ListSchedule,
+        /// `SCHEDULE_TIME_EDITOR` = 24.
+        ScheduleTimeEditor,
+        /// `GROUP_INFO` = 25.
+        GroupInfo,
+        /// `GROUP_SYSTEM_MESSAGE` = 26.
+        GroupSystemMessage,
     }
 
     impl WpbujSurface {
@@ -44764,6 +51240,16 @@ pub mod enums {
                 Self::StickerGeneric => 14,
                 Self::BackupProviderSelection => 15,
                 Self::BackupNewUserSetup => 16,
+                Self::CustomReactionsSettings => 17,
+                Self::ReactionTray => 18,
+                Self::ReactionKeyboard => 19,
+                Self::FocusSchedulesEntry => 20,
+                Self::FocusSchedules => 21,
+                Self::ListMuteDialog => 22,
+                Self::ListSchedule => 23,
+                Self::ScheduleTimeEditor => 24,
+                Self::GroupInfo => 25,
+                Self::GroupSystemMessage => 26,
             }
         }
     }
@@ -44871,6 +51357,28 @@ pub mod enums {
         MetaOneBusinessEntryPoint,
         /// `GET_META_ONE_BUSINESS` = 39.
         GetMetaOneBusiness,
+        /// `CUSTOM_REACTIONS_LIST_ITEM` = 40.
+        CustomReactionsListItem,
+        /// `EDIT_DEFAULT_REACTIONS` = 41.
+        EditDefaultReactions,
+        /// `DEFAULT_REACTION_SLOT` = 42.
+        DefaultReactionSlot,
+        /// `RESET_DEFAULT_REACTIONS` = 43.
+        ResetDefaultReactions,
+        /// `TURN_ON_BACKUP` = 44.
+        TurnOnBackup,
+        /// `GHOST_BADGE` = 45.
+        GhostBadge,
+        /// `GET_VERIFIED` = 46.
+        GetVerified,
+        /// `CHANGE_SUBSCRIPTION` = 47.
+        ChangeSubscription,
+        /// `CANCEL_SUBSCRIPTION` = 48.
+        CancelSubscription,
+        /// `RENEW_SUBSCRIPTION` = 49.
+        RenewSubscription,
+        /// `MUSE_UPGRADE_TOS` = 50.
+        MuseUpgradeTos,
     }
 
     impl WsuaActionTarget {
@@ -44916,6 +51424,17 @@ pub mod enums {
                 Self::UpsellCard => 37,
                 Self::MetaOneBusinessEntryPoint => 38,
                 Self::GetMetaOneBusiness => 39,
+                Self::CustomReactionsListItem => 40,
+                Self::EditDefaultReactions => 41,
+                Self::DefaultReactionSlot => 42,
+                Self::ResetDefaultReactions => 43,
+                Self::TurnOnBackup => 44,
+                Self::GhostBadge => 45,
+                Self::GetVerified => 46,
+                Self::ChangeSubscription => 47,
+                Self::CancelSubscription => 48,
+                Self::RenewSubscription => 49,
+                Self::MuseUpgradeTos => 50,
             }
         }
     }
@@ -44935,6 +51454,8 @@ pub mod enums {
         MetaOneConsumer,
         /// `META_ONE_BUSINESS` = 6.
         MetaOneBusiness,
+        /// `HATCH` = 7.
+        Hatch,
     }
 
     impl WsuaProductType {
@@ -44947,6 +51468,7 @@ pub mod enums {
                 Self::MetaOne => 4,
                 Self::MetaOneConsumer => 5,
                 Self::MetaOneBusiness => 6,
+                Self::Hatch => 7,
             }
         }
     }
@@ -45022,6 +51544,26 @@ pub mod enums {
         BizAiThread,
         /// `BIZ_AI` = 34.
         BizAi,
+        /// `IMAGINE_INTENTS` = 35.
+        ImagineIntents,
+        /// `AI_MEDIA_EDITOR` = 36.
+        AiMediaEditor,
+        /// `CUSTOM_REACTIONS_SETTINGS` = 37.
+        CustomReactionsSettings,
+        /// `FOCUS_LISTS` = 38.
+        FocusLists,
+        /// `CUSTOMER_MANAGER` = 39.
+        CustomerManager,
+        /// `MUSE_CHAT_THREAD` = 40.
+        MuseChatThread,
+        /// `MUSE_CHAT_INFO` = 41.
+        MuseChatInfo,
+        /// `ORIGINAL_MEDIA` = 42.
+        OriginalMedia,
+        /// `GROUP_CUSTOM_REACTIONS_SETTINGS` = 43.
+        GroupCustomReactionsSettings,
+        /// `MUSE_CVM_SIGNUP` = 44.
+        MuseCvmSignup,
     }
 
     impl WsuaReferral {
@@ -45062,6 +51604,16 @@ pub mod enums {
                 Self::ChatList => 32,
                 Self::BizAiThread => 33,
                 Self::BizAi => 34,
+                Self::ImagineIntents => 35,
+                Self::AiMediaEditor => 36,
+                Self::CustomReactionsSettings => 37,
+                Self::FocusLists => 38,
+                Self::CustomerManager => 39,
+                Self::MuseChatThread => 40,
+                Self::MuseChatInfo => 41,
+                Self::OriginalMedia => 42,
+                Self::GroupCustomReactionsSettings => 43,
+                Self::MuseCvmSignup => 44,
             }
         }
     }
@@ -45177,6 +51729,126 @@ pub mod enums {
         PaymentCheckout,
         /// `AI_RESPONSES` = 54.
         AiResponses,
+        /// `IMAGINE_INTENTS_BOTTOM_SHEET` = 55.
+        ImagineIntentsBottomSheet,
+        /// `IMAGINE_INTENTS_CREATE_IMAGE` = 56.
+        ImagineIntentsCreateImage,
+        /// `IMAGINE_INTENTS_EDIT_IMAGE` = 57.
+        ImagineIntentsEditImage,
+        /// `IMAGINE_INTENTS_PRESETS` = 58.
+        ImagineIntentsPresets,
+        /// `IMAGINE_INTENTS_RESTYLE` = 59.
+        ImagineIntentsRestyle,
+        /// `IMAGINE_INTENTS_ANIMATE` = 60.
+        ImagineIntentsAnimate,
+        /// `MEDIA_EDITOR_BOTTOM_SHEET` = 61.
+        MediaEditorBottomSheet,
+        /// `MEDIA_EDITOR_RESTYLE` = 62.
+        MediaEditorRestyle,
+        /// `MEDIA_EDITOR_EDIT_OPTION` = 63.
+        MediaEditorEditOption,
+        /// `MEDIA_EDITOR_ANIMATE` = 64.
+        MediaEditorAnimate,
+        /// `MEDIA_EDITOR_VIDEO_RESTYLE` = 65.
+        MediaEditorVideoRestyle,
+        /// `IMAGINE_INTENTS_REGENERATE` = 66.
+        ImagineIntentsRegenerate,
+        /// `MEDIA_EDITOR_REGENERATE` = 67.
+        MediaEditorRegenerate,
+        /// `CHAT_SETTINGS` = 68.
+        ChatSettings,
+        /// `CUSTOM_REACTIONS_SETTINGS` = 69.
+        CustomReactionsSettings,
+        /// `REACTION_KEYBOARD` = 70.
+        ReactionKeyboard,
+        /// `WAPLUS_CONSUMER_WEB` = 71.
+        WaplusConsumerWeb,
+        /// `WAPLUS_CONSUMER_HOUSEAD` = 72.
+        WaplusConsumerHousead,
+        /// `META_SUBS_PRO_ACQ_WA_EMAIL` = 73.
+        MetaSubsProAcqWaEmail,
+        /// `META_SUBS_PRO_WABIZAI_EMAIL` = 74.
+        MetaSubsProWabizaiEmail,
+        /// `META_SUBS_PRO_WABIZAI_FBADS` = 75.
+        MetaSubsProWabizaiFbads,
+        /// `NCT_FIRST_WARNING` = 76.
+        NctFirstWarning,
+        /// `NCT_SECOND_WARNING` = 77.
+        NctSecondWarning,
+        /// `NCT_LIMIT_REACHED` = 78.
+        NctLimitReached,
+        /// `NCT_HOME` = 79.
+        NctHome,
+        /// `BACKUP_SETTINGS_PROVIDER_SELECTION` = 80.
+        BackupSettingsProviderSelection,
+        /// `BACKUP_NUX_PROVIDER_SELECTION` = 81.
+        BackupNuxProviderSelection,
+        /// `CHAT_BACKUP_BOTTOMSHEET` = 82.
+        ChatBackupBottomsheet,
+        /// `SMART_COMPOSER_SELECTOR` = 83.
+        SmartComposerSelector,
+        /// `AI_REPLY` = 84.
+        AiReply,
+        /// `META_SUBS_PRO_MSGRBIZAI_EMAIL` = 85.
+        MetaSubsProMsgrbizaiEmail,
+        /// `META_SUBS_PRO_MSGRBIZAI_AYMT` = 86.
+        MetaSubsProMsgrbizaiAymt,
+        /// `META_SUBS_PRO_MSGRBIZAI_FBADS` = 87.
+        MetaSubsProMsgrbizaiFbads,
+        /// `META_SUBS_PRO_WEB` = 88.
+        MetaSubsProWeb,
+        /// `META_SUBS_PRO_SEM_WEB` = 89.
+        MetaSubsProSemWeb,
+        /// `CHAT_BACKUP_SETTINGS` = 90.
+        ChatBackupSettings,
+        /// `WAPLUS_CONSUMER_SEM_WEB` = 91.
+        WaplusConsumerSemWeb,
+        /// `CONSUMER_SUBS_PAYMENT_ABANDONMENT_NOTIF` = 92.
+        ConsumerSubsPaymentAbandonmentNotif,
+        /// `BIZ_SUB_VERIFICATION_ELIGIBLE_NOTIFICATION` = 93.
+        BizSubVerificationEligibleNotification,
+        /// `BIZ_SUB_VERIFICATION_ELIGIBLE_BUSINESS_ALERT` = 94.
+        BizSubVerificationEligibleBusinessAlert,
+        /// `BIZ_SUBS_PAYMENT_ABANDONMENT_NOTIF` = 95.
+        BizSubsPaymentAbandonmentNotif,
+        /// `CONSUMER_SUBS_CHURNED_USER_REMINDER_NOTIF` = 96.
+        ConsumerSubsChurnedUserReminderNotif,
+        /// `BIZ_SUBS_CHURNED_USER_REMINDER_NOTIF` = 97.
+        BizSubsChurnedUserReminderNotif,
+        /// `STORAGE_WARNING_NOTIF` = 98.
+        StorageWarningNotif,
+        /// `CONSUMER_SUBS_EXPIRATION_REMINDER_NOTIF` = 99.
+        ConsumerSubsExpirationReminderNotif,
+        /// `BIZ_SUBS_EXPIRATION_REMINDER_NOTIF` = 100.
+        BizSubsExpirationReminderNotif,
+        /// `CUSTOMER_MANAGER` = 101.
+        CustomerManager,
+        /// `BIZ_SUBS_XGRADE_UPGRADE_COMPLETION_NOTIF` = 102.
+        BizSubsXgradeUpgradeCompletionNotif,
+        /// `BIZ_SUBS_XGRADE_DOWNGRADE_COMPLETION_NOTIF` = 103.
+        BizSubsXgradeDowngradeCompletionNotif,
+        /// `AI_SUGGESTIONS` = 104.
+        AiSuggestions,
+        /// `MUSE_CHAT_THREAD` = 105.
+        MuseChatThread,
+        /// `MUSE_CHAT_INFO` = 106.
+        MuseChatInfo,
+        /// `MUSE_MANAGE_SUBSCRIPTION` = 107.
+        MuseManageSubscription,
+        /// `MUSE_CHANGE_SUBSCRIPTION_SHEET` = 108.
+        MuseChangeSubscriptionSheet,
+        /// `MUSE_CHANGE_SUBSCRIPTION_DIALOG` = 109.
+        MuseChangeSubscriptionDialog,
+        /// `MUSE_CANCEL_DIALOG` = 110.
+        MuseCancelDialog,
+        /// `MUSE_RENEW_DIALOG` = 111.
+        MuseRenewDialog,
+        /// `MUSE_PURCHASE_RESULT` = 112.
+        MusePurchaseResult,
+        /// `GROUP_CUSTOM_REACTIONS_SETTINGS` = 113.
+        GroupCustomReactionsSettings,
+        /// `CVM_SUBSCRIPTION_UPSELL` = 114.
+        CvmSubscriptionUpsell,
     }
 
     impl WsuaScreen {
@@ -45237,6 +51909,66 @@ pub mod enums {
                 Self::ApptBooking => 52,
                 Self::PaymentCheckout => 53,
                 Self::AiResponses => 54,
+                Self::ImagineIntentsBottomSheet => 55,
+                Self::ImagineIntentsCreateImage => 56,
+                Self::ImagineIntentsEditImage => 57,
+                Self::ImagineIntentsPresets => 58,
+                Self::ImagineIntentsRestyle => 59,
+                Self::ImagineIntentsAnimate => 60,
+                Self::MediaEditorBottomSheet => 61,
+                Self::MediaEditorRestyle => 62,
+                Self::MediaEditorEditOption => 63,
+                Self::MediaEditorAnimate => 64,
+                Self::MediaEditorVideoRestyle => 65,
+                Self::ImagineIntentsRegenerate => 66,
+                Self::MediaEditorRegenerate => 67,
+                Self::ChatSettings => 68,
+                Self::CustomReactionsSettings => 69,
+                Self::ReactionKeyboard => 70,
+                Self::WaplusConsumerWeb => 71,
+                Self::WaplusConsumerHousead => 72,
+                Self::MetaSubsProAcqWaEmail => 73,
+                Self::MetaSubsProWabizaiEmail => 74,
+                Self::MetaSubsProWabizaiFbads => 75,
+                Self::NctFirstWarning => 76,
+                Self::NctSecondWarning => 77,
+                Self::NctLimitReached => 78,
+                Self::NctHome => 79,
+                Self::BackupSettingsProviderSelection => 80,
+                Self::BackupNuxProviderSelection => 81,
+                Self::ChatBackupBottomsheet => 82,
+                Self::SmartComposerSelector => 83,
+                Self::AiReply => 84,
+                Self::MetaSubsProMsgrbizaiEmail => 85,
+                Self::MetaSubsProMsgrbizaiAymt => 86,
+                Self::MetaSubsProMsgrbizaiFbads => 87,
+                Self::MetaSubsProWeb => 88,
+                Self::MetaSubsProSemWeb => 89,
+                Self::ChatBackupSettings => 90,
+                Self::WaplusConsumerSemWeb => 91,
+                Self::ConsumerSubsPaymentAbandonmentNotif => 92,
+                Self::BizSubVerificationEligibleNotification => 93,
+                Self::BizSubVerificationEligibleBusinessAlert => 94,
+                Self::BizSubsPaymentAbandonmentNotif => 95,
+                Self::ConsumerSubsChurnedUserReminderNotif => 96,
+                Self::BizSubsChurnedUserReminderNotif => 97,
+                Self::StorageWarningNotif => 98,
+                Self::ConsumerSubsExpirationReminderNotif => 99,
+                Self::BizSubsExpirationReminderNotif => 100,
+                Self::CustomerManager => 101,
+                Self::BizSubsXgradeUpgradeCompletionNotif => 102,
+                Self::BizSubsXgradeDowngradeCompletionNotif => 103,
+                Self::AiSuggestions => 104,
+                Self::MuseChatThread => 105,
+                Self::MuseChatInfo => 106,
+                Self::MuseManageSubscription => 107,
+                Self::MuseChangeSubscriptionSheet => 108,
+                Self::MuseChangeSubscriptionDialog => 109,
+                Self::MuseCancelDialog => 110,
+                Self::MuseRenewDialog => 111,
+                Self::MusePurchaseResult => 112,
+                Self::GroupCustomReactionsSettings => 113,
+                Self::CvmSubscriptionUpsell => 114,
             }
         }
     }
@@ -45310,6 +52042,22 @@ pub mod enums {
         BizAiLimitReached,
         /// `BIZ_AI_META_ONE_ENTRYPOINT` = 33.
         BizAiMetaOneEntrypoint,
+        /// `CUSTOM_REACTIONS_LIST_ITEM` = 34.
+        CustomReactionsListItem,
+        /// `EDIT_DEFAULT_REACTIONS` = 35.
+        EditDefaultReactions,
+        /// `WA_STORAGE` = 36.
+        WaStorage,
+        /// `STORAGE_LIMIT_WARNING` = 37.
+        StorageLimitWarning,
+        /// `STORAGE_LIMIT_REACHED` = 38.
+        StorageLimitReached,
+        /// `THIRD_PARTY_UPSELL` = 39.
+        ThirdPartyUpsell,
+        /// `GHOST_BADGE` = 40.
+        GhostBadge,
+        /// `BIZ_AI_POWER_USER_UPSELL` = 41.
+        BizAiPowerUserUpsell,
     }
 
     impl WsuaScreenElement {
@@ -45349,6 +52097,14 @@ pub mod enums {
                 Self::BizAiNearingLimit => 31,
                 Self::BizAiLimitReached => 32,
                 Self::BizAiMetaOneEntrypoint => 33,
+                Self::CustomReactionsListItem => 34,
+                Self::EditDefaultReactions => 35,
+                Self::WaStorage => 36,
+                Self::StorageLimitWarning => 37,
+                Self::StorageLimitReached => 38,
+                Self::ThirdPartyUpsell => 39,
+                Self::GhostBadge => 40,
+                Self::BizAiPowerUserUpsell => 41,
             }
         }
     }
@@ -45396,6 +52152,250 @@ pub mod enums {
                 Self::Connecting => 2,
                 Self::Connected => 3,
                 Self::Unknown => 4,
+            }
+        }
+    }
+
+    /// Historical SDK enum from whatspec ae388092; absent from the current Web capture.
+    /// `GROUP_INVITE_LINK_CLICK_ACTION_TYPE` (`WAWebWamEnumGroupInviteLinkClickActionType`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum GroupInviteLinkClickActionType {
+        /// Historical SDK member; absent from the current Web capture.
+        /// `GROUP_INVITE_LINK_SMS_SENT` = 0.
+        GroupInviteLinkSmsSent,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `GROUP_INVITE_LINK_EMAIL_SENT` = 1.
+        GroupInviteLinkEmailSent,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `GROUP_INVITE_LINK_SMS_TAPPED` = 2.
+        GroupInviteLinkSmsTapped,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `GROUP_INVITE_LINK_EMAIL_TAPPED` = 3.
+        GroupInviteLinkEmailTapped,
+    }
+
+    impl GroupInviteLinkClickActionType {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::GroupInviteLinkSmsSent => 0,
+                Self::GroupInviteLinkEmailSent => 1,
+                Self::GroupInviteLinkSmsTapped => 2,
+                Self::GroupInviteLinkEmailTapped => 3,
+            }
+        }
+    }
+
+    /// Historical SDK enum from whatspec ae388092; absent from the current Web capture.
+    /// `GROUP_INVITE_LINK_ENTRY_POINT` (`WAWebWamEnumGroupInviteLinkEntryPoint`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum GroupInviteLinkEntryPoint {
+        /// Historical SDK member; absent from the current Web capture.
+        /// `COPY_LINK` = 1.
+        CopyLink,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `QR_CODE` = 2.
+        QrCode,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `SHARE_GROUP_LINK` = 3.
+        ShareGroupLink,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `SEND_IN_WHATSAPP` = 4.
+        SendInWhatsapp,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `SEND_IN_STATUS` = 5.
+        SendInStatus,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `SEND_VIA_SMS` = 6.
+        SendViaSms,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `SEND_VIA_EMAIL` = 7.
+        SendViaEmail,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `GROUP_LINK_HEADER` = 8.
+        GroupLinkHeader,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `SEND_VIA_INSTAGRAM` = 9.
+        SendViaInstagram,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `SEND_VIA_MESSENGER` = 10.
+        SendViaMessenger,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `COPY_LINK_ADD_MEMBER` = 11.
+        CopyLinkAddMember,
+    }
+
+    impl GroupInviteLinkEntryPoint {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::CopyLink => 1,
+                Self::QrCode => 2,
+                Self::ShareGroupLink => 3,
+                Self::SendInWhatsapp => 4,
+                Self::SendInStatus => 5,
+                Self::SendViaSms => 6,
+                Self::SendViaEmail => 7,
+                Self::GroupLinkHeader => 8,
+                Self::SendViaInstagram => 9,
+                Self::SendViaMessenger => 10,
+                Self::CopyLinkAddMember => 11,
+            }
+        }
+    }
+
+    /// Historical SDK enum from whatspec ae388092; absent from the current Web capture.
+    /// `HARMFUL_FILE_WARNING_CLICKTHROUGH_ACTION` (`WAWebWamEnumHarmfulFileWarningClickthroughAction`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum HarmfulFileWarningClickthroughAction {
+        /// Historical SDK member; absent from the current Web capture.
+        /// `CANCEL` = 0.
+        Cancel,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `OPEN` = 1.
+        Open,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `DIALOG_DISMISSED` = 2.
+        DialogDismissed,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `LEARN_MORE` = 3.
+        LearnMore,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `DIALOG_OPEN` = 4.
+        DialogOpen,
+    }
+
+    impl HarmfulFileWarningClickthroughAction {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::Cancel => 0,
+                Self::Open => 1,
+                Self::DialogDismissed => 2,
+                Self::LearnMore => 3,
+                Self::DialogOpen => 4,
+            }
+        }
+    }
+
+    /// Historical SDK enum from whatspec ae388092; absent from the current Web capture.
+    /// `HARMFUL_FILE_WARNING_SENDER_RELATIONSHIP` (`WAWebWamEnumHarmfulFileWarningSenderRelationship`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum HarmfulFileWarningSenderRelationship {
+        /// Historical SDK member; absent from the current Web capture.
+        /// `NON_CONTACT` = 0.
+        NonContact,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `CONTACT` = 1.
+        Contact,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `SIDE_CONTACT` = 2.
+        SideContact,
+    }
+
+    impl HarmfulFileWarningSenderRelationship {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::NonContact => 0,
+                Self::Contact => 1,
+                Self::SideContact => 2,
+            }
+        }
+    }
+
+    /// Historical SDK enum from whatspec ae388092; absent from the current Web capture.
+    /// `INVITE_LINK_ENTRY_POINT_TYPE` (`WAWebWamEnumInviteLinkEntryPointType`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum InviteLinkEntryPointType {
+        /// Historical SDK member; absent from the current Web capture.
+        /// `UNKNOWN` = 0.
+        Unknown,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `QR_ICON` = 1.
+        QrIcon,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `PARTICIPANTS_ROW` = 2.
+        ParticipantsRow,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `CONTEXT_CARD` = 3.
+        ContextCard,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `ADD_MEMBER` = 4.
+        AddMember,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `COMMUNITY_HOME_HEADER` = 5.
+        CommunityHomeHeader,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `COMMUNITY_HOME_ADD_MEMBERS_BOTTOM_SHEET` = 6.
+        CommunityHomeAddMembersBottomSheet,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `SYSTEM_MESSAGE_INVITE_LINK_AVAILABLE_AGAIN` = 7.
+        SystemMessageInviteLinkAvailableAgain,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `SYSTEM_MESSAGE_INVITE_LINK_AVAILABLE_REVOKED` = 8.
+        SystemMessageInviteLinkAvailableRevoked,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `GROUP_INFO_ACTION_TILE` = 9.
+        GroupInfoActionTile,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `MEMBERS_LIST_INVITE_BUTTON` = 10.
+        MembersListInviteButton,
+    }
+
+    impl InviteLinkEntryPointType {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::Unknown => 0,
+                Self::QrIcon => 1,
+                Self::ParticipantsRow => 2,
+                Self::ContextCard => 3,
+                Self::AddMember => 4,
+                Self::CommunityHomeHeader => 5,
+                Self::CommunityHomeAddMembersBottomSheet => 6,
+                Self::SystemMessageInviteLinkAvailableAgain => 7,
+                Self::SystemMessageInviteLinkAvailableRevoked => 8,
+                Self::GroupInfoActionTile => 9,
+                Self::MembersListInviteButton => 10,
+            }
+        }
+    }
+
+    /// Historical SDK enum from whatspec ae388092; absent from the current Web capture.
+    /// `STATUS_ROW_ENTRY_METHOD` (`WAWebWamEnumStatusRowEntryMethod`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum StatusRowEntryMethod {
+        /// Historical SDK member; absent from the current Web capture.
+        /// `DIRECT_ROW_TAP` = 1.
+        DirectRowTap,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `BACKWARDS_SWIPE` = 2.
+        BackwardsSwipe,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `FOWARDS_SWIPE` = 3.
+        FowardsSwipe,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `BACKWARDS_TAP` = 4.
+        BackwardsTap,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `FOWARDS_TAP` = 5.
+        FowardsTap,
+        /// Historical SDK member; absent from the current Web capture.
+        /// `PREVIOUS_ROW_TIMEOUT` = 6.
+        PreviousRowTimeout,
+    }
+
+    impl StatusRowEntryMethod {
+        /// The integer WA Web writes for this member.
+        pub const fn wire(self) -> i64 {
+            match self {
+                Self::DirectRowTap => 1,
+                Self::BackwardsSwipe => 2,
+                Self::FowardsSwipe => 3,
+                Self::BackwardsTap => 4,
+                Self::FowardsTap => 5,
+                Self::PreviousRowTimeout => 6,
             }
         }
     }
@@ -45836,6 +52836,7 @@ pub mod globals {
 /// that was written from one that was not and so does the server.
 pub mod events {
     use super::enums;
+    pub use crate::unlisted::{ChannelsVideoPlay, MediaStreamPlayback, RingtoneScreen};
     use crate::{Channel, EventFields, WamEvent};
 
     /// `GroupCreateC`: WAM event 156 on the `regular` channel.
@@ -45843,7 +52844,10 @@ pub mod events {
     /// Declared in `WAWebGroupCreateCWamEvent`. Sampling weights `[1, 1, 1]` as the catalog lists them;
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct GroupCreateC {}
+    pub struct GroupCreateC {
+        /// `dedupKey` (id 1).
+        pub dedup_key: Option<i64>,
+    }
 
     impl WamEvent for GroupCreateC {
         const NAME: &'static str = "GroupCreateC";
@@ -45853,7 +52857,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
-            let _ = fields;
+            fields.integer(1, self.dedup_key);
         }
     }
 
@@ -45862,7 +52866,10 @@ pub mod events {
     /// Declared in `WAWebGroupJoinCWamEvent`. Sampling weights `[1, 1, 1]` as the catalog lists them;
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct GroupJoinC {}
+    pub struct GroupJoinC {
+        /// `dedupKey` (id 1).
+        pub dedup_key: Option<i64>,
+    }
 
     impl WamEvent for GroupJoinC {
         const NAME: &'static str = "GroupJoinC";
@@ -45872,7 +52879,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
-            let _ = fields;
+            fields.integer(1, self.dedup_key);
         }
     }
 
@@ -45894,6 +52901,8 @@ pub mod events {
         pub bot_type: Option<enums::BotType>,
         /// `chatOrigins` (id 38).
         pub chat_origins: Option<enums::ChatOriginsType>,
+        /// `dedupKey` (id 68).
+        pub dedup_key: Option<i64>,
         /// `deviceCount` (id 16).
         pub device_count: Option<i64>,
         /// `deviceSizeBucket` (id 10).
@@ -45912,6 +52921,8 @@ pub mod events {
         pub ephemerality_initiator: Option<enums::EphemeralityInitiatorType>,
         /// `ephemeralityTriggerAction` (id 27).
         pub ephemerality_trigger_action: Option<enums::EphemeralityTriggerActionType>,
+        /// `experienceIds` (id 67).
+        pub experience_ids: Option<String>,
         /// `hasUsername` (id 39).
         pub has_username: Option<bool>,
         /// `hasUsernamePin` (id 45).
@@ -45980,6 +52991,8 @@ pub mod events {
         pub received_contact_card_type: Option<String>,
         /// `receivedContactMetadataTypes` (id 59).
         pub received_contact_metadata_types: Option<String>,
+        /// `receivedForwardingScore` (id 76).
+        pub received_forwarding_score: Option<i64>,
         /// `receivedPhoneNumberContactSize` (id 50).
         pub received_phone_number_contact_size: Option<i64>,
         /// `receivedPhoneNumberWithUsernameContactSize` (id 51).
@@ -45998,8 +53011,22 @@ pub mod events {
         pub server_addressing_mode: Option<enums::AddressingMode>,
         /// `sessionScope` (id 63).
         pub session_scope: Option<enums::SessionScopeType>,
+        /// `sgCredentialApplicability` (id 71).
+        pub sg_credential_applicability: Option<enums::SgCredentialApplicabilityType>,
+        /// `sgCredentialInventoryComplete` (id 72).
+        pub sg_credential_inventory_complete: Option<bool>,
+        /// `sgCredentialInventoryConsistent` (id 73).
+        pub sg_credential_inventory_consistent: Option<bool>,
+        /// `sgCredentialSnapshotAgeMs` (id 74).
+        pub sg_credential_snapshot_age_ms: Option<i64>,
+        /// `sgCredentialStorageState` (id 75).
+        pub sg_credential_storage_state: Option<enums::SgCredentialStorageStateType>,
+        /// `sourceExperienceIds` (id 70).
+        pub source_experience_ids: Option<String>,
         /// `stanzaProcessCount` (id 48).
         pub stanza_process_count: Option<i64>,
+        /// `stickerHasSound` (id 69).
+        pub sticker_has_sound: Option<bool>,
         /// `stickerIsAi` (id 29).
         pub sticker_is_ai: Option<bool>,
         /// `stickerIsFromStickerMaker` (id 31).
@@ -46028,6 +53055,7 @@ pub mod events {
             fields.integer(44, self.app_context_bitfield);
             fields.integer(37, self.bot_type.map(|v| v.wire()));
             fields.integer(38, self.chat_origins.map(|v| v.wire()));
+            fields.integer(68, self.dedup_key);
             fields.integer(16, self.device_count);
             fields.integer(10, self.device_size_bucket.map(|v| v.wire()));
             fields.integer(14, self.disappearing_chat_initiator.map(|v| v.wire()));
@@ -46037,6 +53065,7 @@ pub mod events {
             fields.integer(13, self.ephemerality_duration);
             fields.integer(26, self.ephemerality_initiator.map(|v| v.wire()));
             fields.integer(27, self.ephemerality_trigger_action.map(|v| v.wire()));
+            fields.string(67, self.experience_ids.as_deref());
             fields.boolean(39, self.has_username);
             fields.boolean(45, self.has_username_pin);
             fields.integer(41, self.invisible_message_category.map(|v| v.wire()));
@@ -46071,6 +53100,7 @@ pub mod events {
             fields.boolean(47, self.processing_deferred);
             fields.string(58, self.received_contact_card_type.as_deref());
             fields.string(59, self.received_contact_metadata_types.as_deref());
+            fields.integer(76, self.received_forwarding_score);
             fields.integer(50, self.received_phone_number_contact_size);
             fields.integer(51, self.received_phone_number_with_username_contact_size);
             fields.integer(52, self.received_username_contact_size);
@@ -46080,7 +53110,14 @@ pub mod events {
             fields.integer(64, self.sender_platform.map(|v| v.wire()));
             fields.integer(35, self.server_addressing_mode.map(|v| v.wire()));
             fields.integer(63, self.session_scope.map(|v| v.wire()));
+            fields.integer(71, self.sg_credential_applicability.map(|v| v.wire()));
+            fields.boolean(72, self.sg_credential_inventory_complete);
+            fields.boolean(73, self.sg_credential_inventory_consistent);
+            fields.integer(74, self.sg_credential_snapshot_age_ms);
+            fields.integer(75, self.sg_credential_storage_state.map(|v| v.wire()));
+            fields.string(70, self.source_experience_ids.as_deref());
             fields.integer(48, self.stanza_process_count);
+            fields.boolean(69, self.sticker_has_sound);
             fields.boolean(29, self.sticker_is_ai);
             fields.boolean(31, self.sticker_is_from_sticker_maker);
             fields.boolean(60, self.sticker_is_premium);
@@ -46100,6 +53137,8 @@ pub mod events {
         pub audio_driver_restart_count: Option<i64>,
         /// `audioDriverRestartReason` (id 53).
         pub audio_driver_restart_reason: Option<i64>,
+        /// `dedupKey` (id 66).
+        pub dedup_key: Option<i64>,
         /// `deviceAgcState` (id 54).
         pub device_agc_state: Option<enums::DeviceAgcStateType>,
         /// `deviceNsState` (id 55).
@@ -46192,6 +53231,20 @@ pub mod events {
         pub ptt_stop_tap_cnt: Option<i64>,
         /// `pttWaveformResult` (id 51).
         pub ptt_waveform_result: Option<enums::PttWaveformResult>,
+        /// `pttWorkerClearedPartialTailSamples` (id 59).
+        pub ptt_worker_cleared_partial_tail_samples: Option<i64>,
+        /// `pttWorkerClockTickDrainedFrameCount` (id 60).
+        pub ptt_worker_clock_tick_drained_frame_count: Option<i64>,
+        /// `pttWorkerEnqueueFailureSamples` (id 61).
+        pub ptt_worker_enqueue_failure_samples: Option<i64>,
+        /// `pttWorkerEnqueuedSamples` (id 62).
+        pub ptt_worker_enqueued_samples: Option<i64>,
+        /// `pttWorkerModeStatus` (id 63).
+        pub ptt_worker_mode_status: Option<i64>,
+        /// `pttWorkerPostClockStopDrainedFrameCount` (id 64).
+        pub ptt_worker_post_clock_stop_drained_frame_count: Option<i64>,
+        /// `pttWorkerQueueHighWaterSamples` (id 65).
+        pub ptt_worker_queue_high_water_samples: Option<i64>,
     }
 
     impl WamEvent for Ptt {
@@ -46204,6 +53257,7 @@ pub mod events {
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(52, self.audio_driver_restart_count);
             fields.integer(53, self.audio_driver_restart_reason);
+            fields.integer(66, self.dedup_key);
             fields.integer(54, self.device_agc_state.map(|v| v.wire()));
             fields.integer(55, self.device_ns_state.map(|v| v.wire()));
             fields.boolean(15, self.is_meta_ai_thread);
@@ -46250,6 +53304,13 @@ pub mod events {
             fields.boolean(6, self.ptt_stop);
             fields.integer(10, self.ptt_stop_tap_cnt);
             fields.integer(51, self.ptt_waveform_result.map(|v| v.wire()));
+            fields.integer(59, self.ptt_worker_cleared_partial_tail_samples);
+            fields.integer(60, self.ptt_worker_clock_tick_drained_frame_count);
+            fields.integer(61, self.ptt_worker_enqueue_failure_samples);
+            fields.integer(62, self.ptt_worker_enqueued_samples);
+            fields.integer(63, self.ptt_worker_mode_status);
+            fields.integer(64, self.ptt_worker_post_clock_stop_drained_frame_count);
+            fields.integer(65, self.ptt_worker_queue_high_water_samples);
         }
     }
 
@@ -46271,6 +53332,8 @@ pub mod events {
         pub connection_sequence_step: Option<enums::ConnectionSequenceStepType>,
         /// `connectionT` (id 5). A duration in milliseconds.
         pub connection_t: Option<i64>,
+        /// `dedupKey` (id 30).
+        pub dedup_key: Option<i64>,
         /// `dnsResolutionMethod` (id 12).
         pub dns_resolution_method: Option<enums::DnsResolutionMethodType>,
         /// `loginDnsResolver` (id 13).
@@ -46333,6 +53396,7 @@ pub mod events {
             fields.integer(6, self.connection_origin.map(|v| v.wire()));
             fields.integer(11, self.connection_sequence_step.map(|v| v.wire()));
             fields.integer(5, self.connection_t);
+            fields.integer(30, self.dedup_key);
             fields.integer(12, self.dns_resolution_method.map(|v| v.wire()));
             fields.integer(13, self.login_dns_resolver.map(|v| v.wire()));
             fields.boolean(27, self.login_history_step_result);
@@ -46359,6 +53423,8 @@ pub mod events {
         }
     }
 
+    /// Includes historical optional fields retained for SDK compatibility;
+    /// their provenance is recorded in `wam-retained-fields.json`, not the current capture.
     /// `Call`: WAM event 462 on the `regular` channel.
     ///
     /// Declared in `WAWebCallWamEvent`. Sampling weights `[1, 1, 1]` as the catalog lists them;
@@ -46529,6 +53595,8 @@ pub mod events {
         pub aud_share_stop_success_count: Option<i64>,
         /// `audStreamMixPct` (id 1119).
         pub aud_stream_mix_pct: Option<f64>,
+        /// `audioBelowSwbDurationMs` (id 3214). A duration in milliseconds.
+        pub audio_below_swb_duration_ms: Option<i64>,
         /// `audioCalleeAcceptToDecodeT` (id 1565).
         pub audio_callee_accept_to_decode_t: Option<i64>,
         /// `audioCallerAcceptReceivedToDecodeT` (id 2727). A duration in milliseconds.
@@ -46575,6 +53643,12 @@ pub mod events {
         pub audio_codec_received_fec_frames: Option<i64>,
         /// `audioDecodeErrors` (id 1521).
         pub audio_decode_errors: Option<i64>,
+        /// `audioDecodedMlowSwbBwenetDurationMs` (id 3271). A duration in milliseconds.
+        pub audio_decoded_mlow_swb_bwenet_duration_ms: Option<i64>,
+        /// `audioDecodedMlowSwbNativeDurationMs` (id 3272). A duration in milliseconds.
+        pub audio_decoded_mlow_swb_native_duration_ms: Option<i64>,
+        /// `audioDecodedMlowWbDurationMs` (id 3273). A duration in milliseconds.
+        pub audio_decoded_mlow_wb_duration_ms: Option<i64>,
         /// `audioDevIsStalled` (id 2122).
         pub audio_dev_is_stalled: Option<bool>,
         /// `audioDeviceIssues` (id 860).
@@ -46681,6 +53755,22 @@ pub mod events {
         pub audio_rtx_pkt_sent: Option<i64>,
         /// `audioRxAvgFpp` (id 728).
         pub audio_rx_avg_fpp: Option<f64>,
+        /// `audioRxParseErrPtMlow` (id 3187).
+        pub audio_rx_parse_err_pt_mlow: Option<i64>,
+        /// `audioRxParseErrPtMlowRed` (id 3188).
+        pub audio_rx_parse_err_pt_mlow_red: Option<i64>,
+        /// `audioRxParseErrPtOpus` (id 3189).
+        pub audio_rx_parse_err_pt_opus: Option<i64>,
+        /// `audioRxParseErrPtOther` (id 3190).
+        pub audio_rx_parse_err_pt_other: Option<i64>,
+        /// `audioRxPktPtMlow` (id 3191).
+        pub audio_rx_pkt_pt_mlow: Option<i64>,
+        /// `audioRxPktPtMlowRed` (id 3192).
+        pub audio_rx_pkt_pt_mlow_red: Option<i64>,
+        /// `audioRxPktPtOpus` (id 3193).
+        pub audio_rx_pkt_pt_opus: Option<i64>,
+        /// `audioRxPktPtOther` (id 3194).
+        pub audio_rx_pkt_pt_other: Option<i64>,
         /// `audioStreamRecreations` (id 1561).
         pub audio_stream_recreations: Option<i64>,
         /// `audioSwbDurationMs` (id 1322). A duration in milliseconds.
@@ -46711,12 +53801,20 @@ pub mod events {
         pub audio_tx_crest_factor_p50: Option<f64>,
         /// `audioTxCrestFactorP95` (id 2979).
         pub audio_tx_crest_factor_p95: Option<f64>,
+        /// `audioTxHardClippedFrameCount` (id 3151).
+        pub audio_tx_hard_clipped_frame_count: Option<i64>,
+        /// `audioTxHardClippingRate` (id 3152).
+        pub audio_tx_hard_clipping_rate: Option<f64>,
         /// `audioTxInbandFecBitrate` (id 1749).
         pub audio_tx_inband_fec_bitrate: Option<f64>,
+        /// `audioTxLongestHardClippedRun` (id 3153).
+        pub audio_tx_longest_hard_clipped_run: Option<i64>,
         /// `audioTxNonactiveBitrate` (id 1750).
         pub audio_tx_nonactive_bitrate: Option<f64>,
         /// `audioTxPktCount` (id 1751).
         pub audio_tx_pkt_count: Option<f64>,
+        /// `audioTxSii` (id 3154).
+        pub audio_tx_sii: Option<f64>,
         /// `audioTxSiiSnrAvg` (id 2980).
         pub audio_tx_sii_snr_avg: Option<f64>,
         /// `audioTxSiiSnrP5` (id 2981).
@@ -46749,6 +53847,8 @@ pub mod events {
         pub audio_tx_spectral_rolloff_p50: Option<f64>,
         /// `audioTxSpectralRolloffP95` (id 2995).
         pub audio_tx_spectral_rolloff_p95: Option<f64>,
+        /// `audioTxTotalFrameCount` (id 3155).
+        pub audio_tx_total_frame_count: Option<i64>,
         /// `audioTxUlpFecPkts` (id 1359).
         pub audio_tx_ulp_fec_pkts: Option<i64>,
         /// `audioUlpFecRecovered` (id 1360).
@@ -46977,6 +54077,10 @@ pub mod events {
         pub bwe_slr_output_bps: Option<i64>,
         /// `c50Linked` (id 3001).
         pub c50_linked: Option<bool>,
+        /// `ca2dAbandonedCount` (id 3211).
+        pub ca2d_abandoned_count: Option<i64>,
+        /// `ca2dActiveDurationT` (id 3212). A duration in milliseconds.
+        pub ca2d_active_duration_t: Option<i64>,
         /// `ca2dAttemptCount` (id 3093).
         pub ca2d_attempt_count: Option<i64>,
         /// `ca2dAvsyncAbsDeltaMsAvg` (id 3141).
@@ -46987,6 +54091,10 @@ pub mod events {
         pub ca2d_avsync_abs_delta_ms_p95: Option<f64>,
         /// `ca2dAvsyncIn100msWindowPct` (id 3144).
         pub ca2d_avsync_in100ms_window_pct: Option<f64>,
+        /// `ca2dAvsyncIn300msWindowPct` (id 3159).
+        pub ca2d_avsync_in300ms_window_pct: Option<f64>,
+        /// `ca2dAvsyncIn600msWindowPct` (id 3160).
+        pub ca2d_avsync_in600ms_window_pct: Option<f64>,
         /// `ca2dE2eNetworkDelayMs` (id 3080).
         pub ca2d_e2e_network_delay_ms: Option<f64>,
         /// `ca2dEverConnected` (id 3077).
@@ -47013,12 +54121,16 @@ pub mod events {
         pub ca2d_receiver_first_frame_t: Option<i64>,
         /// `ca2dSuccCount` (id 3092).
         pub ca2d_succ_count: Option<i64>,
+        /// `ca2dT1FaultFramesPct` (id 3259).
+        pub ca2d_t1_fault_frames_pct: Option<f64>,
         /// `ca2dVideoLagMsAvg` (id 3145).
         pub ca2d_video_lag_ms_avg: Option<f64>,
         /// `ca2dVideoLagMsP50` (id 3146).
         pub ca2d_video_lag_ms_p50: Option<f64>,
         /// `ca2dVideoLagMsP95` (id 3147).
         pub ca2d_video_lag_ms_p95: Option<f64>,
+        /// `ca2dVideoLagNegativePct` (id 3260).
+        pub ca2d_video_lag_negative_pct: Option<f64>,
         /// `caCathodeEmitToWireAvg` (id 3118).
         pub ca_cathode_emit_to_wire_avg: Option<f64>,
         /// `caCathodeEmitToWireMax` (id 3119).
@@ -47161,6 +54273,8 @@ pub mod events {
         pub call_from_reminder: Option<bool>,
         /// `callFromUi` (id 2).
         pub call_from_ui: Option<enums::CallFromUi>,
+        /// `callHasGuest` (id 3156).
+        pub call_has_guest: Option<bool>,
         /// `callHasNoAudio` (id 2124).
         pub call_has_no_audio: Option<bool>,
         /// `callHeld` (id 2428).
@@ -47209,6 +54323,8 @@ pub mod events {
         pub call_nc_test_id: Option<String>,
         /// `callNcTestName` (id 1569).
         pub call_nc_test_name: Option<String>,
+        /// `callNcWamReason` (id 3252).
+        pub call_nc_wam_reason: Option<String>,
         /// `callNetwork` (id 76).
         pub call_network: Option<enums::CallNetworkMedium>,
         /// `callNetworkSubtype` (id 77).
@@ -47233,6 +54349,8 @@ pub mod events {
         pub call_p2p_disabled: Option<bool>,
         /// `callPeakThermalState` (id 2539).
         pub call_peak_thermal_state: Option<i64>,
+        /// `callPeerAbpropBucketIdList` (id 3162).
+        pub call_peer_abprop_bucket_id_list: Option<String>,
         /// `callPeerAppVersion` (id 15).
         pub call_peer_app_version: Option<String>,
         /// `callPeerHasBadge` (id 2464).
@@ -47369,6 +54487,8 @@ pub mod events {
         pub call_sampled_for_probing: Option<bool>,
         /// `callSamplingRate` (id 30).
         pub call_sampling_rate: Option<i64>,
+        /// `callSelfAbpropBucketIdList` (id 3163).
+        pub call_self_abprop_bucket_id_list: Option<String>,
         /// `callSelfIpStr` (id 9).
         pub call_self_ip_str: Option<String>,
         /// `callSelfIpv4` (id 7).
@@ -47429,6 +54549,18 @@ pub mod events {
         pub call_test_long: Option<i64>,
         /// `callTestString` (id 1328).
         pub call_test_string: Option<String>,
+        /// `callTransferAckT` (id 3246). A duration in milliseconds.
+        pub call_transfer_ack_t: Option<i64>,
+        /// `callTransferDeliverDroppedCount` (id 3247).
+        pub call_transfer_deliver_dropped_count: Option<i64>,
+        /// `callTransferHandoverT` (id 3248). A duration in milliseconds.
+        pub call_transfer_handover_t: Option<i64>,
+        /// `callTransferResult` (id 3249).
+        pub call_transfer_result: Option<enums::CallTransferResult>,
+        /// `callTransferRole` (id 3250).
+        pub call_transfer_role: Option<enums::CallTransferRole>,
+        /// `callTransferSwitchable` (id 3251).
+        pub call_transfer_switchable: Option<bool>,
         /// `callTransitionCount` (id 78).
         pub call_transition_count: Option<i64>,
         /// `callTransport` (id 72).
@@ -47513,10 +54645,16 @@ pub mod events {
         pub callee_offer_to_ring_t: Option<i64>,
         /// `calleePushLatencyMs` (id 1596). A duration in milliseconds.
         pub callee_push_latency_ms: Option<i64>,
+        /// `callerDisplayNameType` (id 3215).
+        pub caller_display_name_type: Option<enums::CallerDisplayNameType>,
         /// `callerInContact` (id 476).
         pub caller_in_contact: Option<bool>,
         /// `callerOfferToDecodeT` (id 445). A duration in milliseconds.
         pub caller_offer_to_decode_t: Option<i64>,
+        /// `callerPnPresent` (id 3216).
+        pub caller_pn_present: Option<bool>,
+        /// `callerUsernamePresent` (id 3217).
+        pub caller_username_present: Option<bool>,
         /// `callerVidRtpToDecodeT` (id 446). A duration in milliseconds.
         pub caller_vid_rtp_to_decode_t: Option<i64>,
         /// `callingHistoryQuickhdUsedBitrate` (id 2488).
@@ -47611,6 +54749,20 @@ pub mod events {
         pub clamped_bwe: Option<bool>,
         /// `closeTcpSocketT` (id 1582). A duration in milliseconds.
         pub close_tcp_socket_t: Option<i64>,
+        /// `cmModelInferenceFailureCount` (id 3261).
+        pub cm_model_inference_failure_count: Option<i64>,
+        /// `cmModelInferenceTimeUsec` (id 3262).
+        pub cm_model_inference_time_usec: Option<i64>,
+        /// `cmModelPathFailureCount` (id 3263).
+        pub cm_model_path_failure_count: Option<i64>,
+        /// `cmModelPathTimeUsec` (id 3264).
+        pub cm_model_path_time_usec: Option<i64>,
+        /// `cmModelPredictionIntervalTimeMsec` (id 3265). A duration in milliseconds.
+        pub cm_model_prediction_interval_time_msec: Option<i64>,
+        /// `cmModelShimAvgCreationTimeUsec` (id 3266).
+        pub cm_model_shim_avg_creation_time_usec: Option<i64>,
+        /// `cmModelShimCreationFailureCount` (id 3267).
+        pub cm_model_shim_creation_failure_count: Option<i64>,
         /// `combinedE2eAvgRtt` (id 760).
         pub combined_e2e_avg_rtt: Option<f64>,
         /// `combinedE2eMaxRtt` (id 761).
@@ -47639,12 +54791,22 @@ pub mod events {
         pub count_in_mcp: Option<i64>,
         /// `countInSru` (id 2189).
         pub count_in_sru: Option<i64>,
+        /// `cpuArch` (id 3195).
+        pub cpu_arch: Option<String>,
+        /// `cpuClockMhz` (id 3196).
+        pub cpu_clock_mhz: Option<i64>,
+        /// `cpuLogicalCores` (id 3197).
+        pub cpu_logical_cores: Option<i64>,
+        /// `cpuName` (id 3198).
+        pub cpu_name: Option<String>,
         /// `cpuOverUtilizationPct` (id 1223).
         pub cpu_over_utilization_pct: Option<f64>,
         /// `cpuUtilizationAvg` (id 1820).
         pub cpu_utilization_avg: Option<f64>,
         /// `cpuUtilizationPeak` (id 1821).
         pub cpu_utilization_peak: Option<f64>,
+        /// `cpuVendor` (id 3199).
+        pub cpu_vendor: Option<String>,
         /// `createdFromGroupCallDowngrade` (id 519).
         pub created_from_group_call_downgrade: Option<bool>,
         /// `criticalGroupUpdateProcessT` (id 1556). A duration in milliseconds.
@@ -47745,6 +54907,8 @@ pub mod events {
         pub dec_ss960p_pause_t: Option<i64>,
         /// `decVidStreamActiveTime` (id 1858). A duration in milliseconds.
         pub dec_vid_stream_active_time: Option<i64>,
+        /// `dedupKey` (id 3161).
+        pub dedup_key: Option<i64>,
         /// `defaultMicMode` (id 2647).
         pub default_mic_mode: Option<i64>,
         /// `delayResetCount` (id 2171).
@@ -47781,6 +54945,8 @@ pub mod events {
         pub driver_init_time: Option<i64>,
         /// `droppedNetEventCount` (id 2005).
         pub dropped_net_event_count: Option<i64>,
+        /// `dsmDurationT` (id 3170). A duration in milliseconds.
+        pub dsm_duration_t: Option<i64>,
         /// `dtlsConnectionSetupT` (id 2114). A duration in milliseconds.
         pub dtls_connection_setup_t: Option<i64>,
         /// `dtlsRxBytes` (id 2115).
@@ -47823,6 +54989,38 @@ pub mod events {
         pub dtx_tx_total_count: Option<i64>,
         /// `dtxTxTotalFrameCount` (id 1082).
         pub dtx_tx_total_frame_count: Option<i64>,
+        /// `dualCameraCaptureFpsAvg` (id 3294).
+        pub dual_camera_capture_fps_avg: Option<f64>,
+        /// `dualCameraDurationT` (id 3295). A duration in milliseconds.
+        pub dual_camera_duration_t: Option<i64>,
+        /// `dualCameraEncBitrateAvg` (id 3296).
+        pub dual_camera_enc_bitrate_avg: Option<f64>,
+        /// `dualCameraEncFpsAvg` (id 3297).
+        pub dual_camera_enc_fps_avg: Option<f64>,
+        /// `dualCameraEncHeightAvg` (id 3298).
+        pub dual_camera_enc_height_avg: Option<f64>,
+        /// `dualCameraEncWidthAvg` (id 3299).
+        pub dual_camera_enc_width_avg: Option<f64>,
+        /// `dualCameraFirstFrameEncodedCount` (id 3300).
+        pub dual_camera_first_frame_encoded_count: Option<i64>,
+        /// `dualCameraFrontEncBitrateAvg` (id 3301).
+        pub dual_camera_front_enc_bitrate_avg: Option<f64>,
+        /// `dualCameraOnAckLatencyT` (id 3302). A duration in milliseconds.
+        pub dual_camera_on_ack_latency_t: Option<i64>,
+        /// `dualCameraOnAckTimeoutCount` (id 3303).
+        pub dual_camera_on_ack_timeout_count: Option<i64>,
+        /// `dualCameraOnNackCount` (id 3304).
+        pub dual_camera_on_nack_count: Option<i64>,
+        /// `dualCameraSessionCount` (id 3305).
+        pub dual_camera_session_count: Option<i64>,
+        /// `dualCameraStartFailureReasons` (id 3306).
+        pub dual_camera_start_failure_reasons: Option<i64>,
+        /// `dualCameraStartRequestCount` (id 3307).
+        pub dual_camera_start_request_count: Option<i64>,
+        /// `dualCameraStartToFirstFrameEncodedT` (id 3308). A duration in milliseconds.
+        pub dual_camera_start_to_first_frame_encoded_t: Option<i64>,
+        /// `dualCameraStopReasons` (id 3309).
+        pub dual_camera_stop_reasons: Option<i64>,
         /// `dualStackTransportEnabled` (id 1882).
         pub dual_stack_transport_enabled: Option<bool>,
         /// `dualStreamCameraAutoOffReason` (id 3103).
@@ -48091,10 +55289,18 @@ pub mod events {
         pub goodput_peer_downlink: Option<i64>,
         /// `googlePlayServicesStatus` (id 1967).
         pub google_play_services_status: Option<enums::GooglePlayServicesStatus>,
+        /// `gpuCount` (id 3200).
+        pub gpu_count: Option<i64>,
+        /// `gpuDriverVersion` (id 3201).
+        pub gpu_driver_version: Option<String>,
+        /// `gpuName` (id 3202).
+        pub gpu_name: Option<String>,
         /// `gpuUtilizationAvg` (id 1822).
         pub gpu_utilization_avg: Option<f64>,
         /// `gpuUtilizationPeak` (id 1823).
         pub gpu_utilization_peak: Option<f64>,
+        /// `gpuVendor` (id 3203).
+        pub gpu_vendor: Option<String>,
         /// `greaterThanLowPlrIsRandomCount` (id 1529).
         pub greater_than_low_plr_is_random_count: Option<i64>,
         /// `groupAcceptNoCriticalGroupUpdate` (id 1013).
@@ -48341,6 +55547,20 @@ pub mod events {
         pub iglu_effect_loading_t: Option<i64>,
         /// `imbalancedDlPlrTPct` (id 1350).
         pub imbalanced_dl_plr_t_pct: Option<f64>,
+        /// `imuHmcRxDroppedCount` (id 3204).
+        pub imu_hmc_rx_dropped_count: Option<i64>,
+        /// `imuHmcRxFrameCount` (id 3205).
+        pub imu_hmc_rx_frame_count: Option<i64>,
+        /// `imuHmcRxHandoffCount` (id 3206).
+        pub imu_hmc_rx_handoff_count: Option<i64>,
+        /// `imuHmcRxLostCount` (id 3207).
+        pub imu_hmc_rx_lost_count: Option<i64>,
+        /// `imuHmcTxBufferDropCount` (id 3208).
+        pub imu_hmc_tx_buffer_drop_count: Option<i64>,
+        /// `imuHmcTxEnqueuedCount` (id 3209).
+        pub imu_hmc_tx_enqueued_count: Option<i64>,
+        /// `imuHmcTxSentCount` (id 3210).
+        pub imu_hmc_tx_sent_count: Option<i64>,
         /// `imuTxBitrate` (id 3041).
         pub imu_tx_bitrate: Option<i64>,
         /// `imuTxDroppedCount` (id 3042).
@@ -48397,6 +55617,8 @@ pub mod events {
         pub is_from_call_link: Option<bool>,
         /// `isGcRekeyMaster` (id 2075).
         pub is_gc_rekey_master: Option<bool>,
+        /// `isGuestParticipant` (id 3157).
+        pub is_guest_participant: Option<bool>,
         /// `isInSymNat` (id 1921).
         pub is_in_sym_nat: Option<bool>,
         /// `isIpv6BehindNat` (id 2072).
@@ -48629,6 +55851,10 @@ pub mod events {
         pub last_voip_ui_activity: Option<String>,
         /// `lastVoipUiActivityTimestampSec` (id 2706).
         pub last_voip_ui_activity_timestamp_sec: Option<i64>,
+        /// `lgcCallkitCallerNameLength` (id 3291).
+        pub lgc_callkit_caller_name_length: Option<i64>,
+        /// `lgcCallkitGroupNameLength` (id 3292).
+        pub lgc_callkit_group_name_length: Option<i64>,
         /// `lobbyEntryPoint` (id 2144).
         pub lobby_entry_point: Option<enums::LobbyEntryPointType>,
         /// `lobbyVisibleT` (id 1127). A duration in milliseconds.
@@ -48741,6 +55967,8 @@ pub mod events {
         pub mic_stop_duration: Option<i64>,
         /// `minP2pSessionMs` (id 2304). A duration in milliseconds.
         pub min_p2p_session_ms: Option<i64>,
+        /// `miniPlayerWebWindowMsT` (id 3283). A duration in milliseconds.
+        pub mini_player_web_window_ms_t: Option<i64>,
         /// `mlBweUsedFallbackModel` (id 2429).
         pub ml_bwe_used_fallback_model: Option<bool>,
         /// `mlCongModelAvgInferenceTime` (id 2127). A duration in milliseconds.
@@ -48927,6 +56155,16 @@ pub mod events {
         pub ml_tr_shim_avg_creation_time: Option<i64>,
         /// `mlTrShimCreationFailureCount` (id 2044).
         pub ml_tr_shim_creation_failure_count: Option<i64>,
+        /// `mlUaqcRlModelAvgInferenceTimeMs` (id 3221).
+        pub ml_uaqc_rl_model_avg_inference_time_ms: Option<f64>,
+        /// `mlUaqcRlModelDownloadFailureCount` (id 3222).
+        pub ml_uaqc_rl_model_download_failure_count: Option<i64>,
+        /// `mlUaqcRlModelInferenceFailureCount` (id 3223).
+        pub ml_uaqc_rl_model_inference_failure_count: Option<i64>,
+        /// `mlUaqcRlShimAvgCreationTime` (id 3224). A duration in milliseconds.
+        pub ml_uaqc_rl_shim_avg_creation_time: Option<i64>,
+        /// `mlUaqcRlShimCreationFailureCount` (id 3225).
+        pub ml_uaqc_rl_shim_creation_failure_count: Option<i64>,
         /// `mlUndershootModelAvailableInCall` (id 1633).
         pub ml_undershoot_model_available_in_call: Option<bool>,
         /// `mlUndershootModelAvgDownloadTime` (id 1634). A duration in milliseconds.
@@ -49027,6 +56265,10 @@ pub mod events {
         pub new_end_call_survey_version: Option<i64>,
         /// `niCallId` (id 2412).
         pub ni_call_id: Option<String>,
+        /// `niPassingTileQuadkey` (id 3253).
+        pub ni_passing_tile_quadkey: Option<String>,
+        /// `niTileStatus` (id 3254).
+        pub ni_tile_status: Option<enums::NiTileStatus>,
         /// `noAudioDuration` (id 2125).
         pub no_audio_duration: Option<i64>,
         /// `noiseSuppressionUiStatus` (id 2693).
@@ -49053,6 +56295,8 @@ pub mod events {
         pub num_aud_rc_dyn_cond_true: Option<i64>,
         /// `numConnectedExtensions` (id 3045).
         pub num_connected_extensions: Option<i64>,
+        /// `numConnectedGuestParticipants` (id 3158).
+        pub num_connected_guest_participants: Option<i64>,
         /// `numConnectedParticipants` (id 330).
         pub num_connected_participants: Option<i64>,
         /// `numConnectedPeers` (id 1052).
@@ -49213,6 +56457,32 @@ pub mod events {
         pub peer_camera_off_call_start: Option<bool>,
         /// `peerDeviceName` (id 1494).
         pub peer_device_name: Option<String>,
+        /// `peerDualCameraDecHeightAvg` (id 3310).
+        pub peer_dual_camera_dec_height_avg: Option<f64>,
+        /// `peerDualCameraDecWidthAvg` (id 3311).
+        pub peer_dual_camera_dec_width_avg: Option<f64>,
+        /// `peerDualCameraDurationT` (id 3312). A duration in milliseconds.
+        pub peer_dual_camera_duration_t: Option<i64>,
+        /// `peerDualCameraEndReasons` (id 3313).
+        pub peer_dual_camera_end_reasons: Option<i64>,
+        /// `peerDualCameraFirstFrameCount` (id 3314).
+        pub peer_dual_camera_first_frame_count: Option<i64>,
+        /// `peerDualCameraOnIgnoredCount` (id 3315).
+        pub peer_dual_camera_on_ignored_count: Option<i64>,
+        /// `peerDualCameraOnReceivedCount` (id 3316).
+        pub peer_dual_camera_on_received_count: Option<i64>,
+        /// `peerDualCameraOnToFirstFrameDecodedT` (id 3317). A duration in milliseconds.
+        pub peer_dual_camera_on_to_first_frame_decoded_t: Option<i64>,
+        /// `peerDualCameraRenderFpsAvg` (id 3318).
+        pub peer_dual_camera_render_fps_avg: Option<f64>,
+        /// `peerDualCameraRenderFreezeT` (id 3319). A duration in milliseconds.
+        pub peer_dual_camera_render_freeze_t: Option<i64>,
+        /// `peerDualCameraRxBitrateAvg` (id 3320).
+        pub peer_dual_camera_rx_bitrate_avg: Option<f64>,
+        /// `peerDualCameraSessionCount` (id 3321).
+        pub peer_dual_camera_session_count: Option<i64>,
+        /// `peerDualCameraStallDropCount` (id 3322).
+        pub peer_dual_camera_stall_drop_count: Option<i64>,
         /// `peerHistoryDownlinkSignal` (id 2325).
         pub peer_history_downlink_signal: Option<i64>,
         /// `peerIsMultiDevice` (id 1922).
@@ -49233,6 +56503,8 @@ pub mod events {
         pub peer_rx_for_tx_relay_bytes: Option<f64>,
         /// `peerSpeakerViewDurationMs` (id 2030). A duration in milliseconds.
         pub peer_speaker_view_duration_ms: Option<i64>,
+        /// `peerSupportsDualCamera` (id 3323).
+        pub peer_supports_dual_camera: Option<bool>,
         /// `peerTransport` (id 591).
         pub peer_transport: Option<enums::CallTransportType>,
         /// `peerVideoHeight` (id 191).
@@ -49541,6 +56813,8 @@ pub mod events {
         pub red_audio_bytes_decoded: Option<f64>,
         /// `redAudioBytesSent` (id 2394).
         pub red_audio_bytes_sent: Option<f64>,
+        /// `redPacketsDecoded` (id 3213).
+        pub red_packets_decoded: Option<i64>,
         /// `redPacketsDiscarded` (id 2395).
         pub red_packets_discarded: Option<i64>,
         /// `redPacketsInserted` (id 2396).
@@ -49617,6 +56891,8 @@ pub mod events {
         pub renderer_type: Option<String>,
         /// `ringerMode` (id 1968).
         pub ringer_mode: Option<enums::RingerMode>,
+        /// `rtcRelayRerankStatus` (id 3293).
+        pub rtc_relay_rerank_status: Option<String>,
         /// `rtcpRembInVideoCnt` (id 1362).
         pub rtcp_remb_in_video_cnt: Option<i64>,
         /// `rxAllocRespNoMatchingTid` (id 1168).
@@ -49733,6 +57009,20 @@ pub mod events {
         pub sbwe_rtt_slope_on_hold_count: Option<i64>,
         /// `scheduledCallJoinTimeDiffMs` (id 1594).
         pub scheduled_call_join_time_diff_ms: Option<i64>,
+        /// `screenActionShown` (id 3256).
+        pub screen_action_shown: Option<bool>,
+        /// `screeningRecordingOnlyMs` (id 3284). A duration in milliseconds.
+        pub screening_recording_only_ms: Option<i64>,
+        /// `screeningResult` (id 3257).
+        pub screening_result: Option<enums::ScreeningResult>,
+        /// `screeningSpeechDurationMs` (id 3327). A duration in milliseconds.
+        pub screening_speech_duration_ms: Option<i64>,
+        /// `screeningStreamingMs` (id 3285). A duration in milliseconds.
+        pub screening_streaming_ms: Option<i64>,
+        /// `screeningTimeToFirstSpeechMs` (id 3328). A duration in milliseconds.
+        pub screening_time_to_first_speech_ms: Option<i64>,
+        /// `screeningTriggerMode` (id 3258).
+        pub screening_trigger_mode: Option<enums::ScreeningTriggerMode>,
         /// `sctpConnectionSetupT` (id 2121). A duration in milliseconds.
         pub sctp_connection_setup_t: Option<i64>,
         /// `secondBestRelayIp` (id 1965).
@@ -49741,14 +57031,32 @@ pub mod events {
         pub segment_start_to_decode_t: Option<i64>,
         /// `selectedMicMode` (id 2648).
         pub selected_mic_mode: Option<i64>,
+        /// `selfBgTotalT` (id 3230). A duration in milliseconds.
+        pub self_bg_total_t: Option<i64>,
+        /// `selfBgVideoRxBytes` (id 3231).
+        pub self_bg_video_rx_bytes: Option<f64>,
+        /// `selfBgWindowCount` (id 3232).
+        pub self_bg_window_count: Option<i64>,
         /// `selfBusyHours` (id 2368).
         pub self_busy_hours: Option<i64>,
+        /// `selfDualCameraCapable` (id 3324).
+        pub self_dual_camera_capable: Option<bool>,
+        /// `selfFgToFirstVideoRenderT` (id 3233). A duration in milliseconds.
+        pub self_fg_to_first_video_render_t: Option<i64>,
+        /// `selfFgToFirstVideoRxT` (id 3234). A duration in milliseconds.
+        pub self_fg_to_first_video_rx_t: Option<i64>,
+        /// `selfFgVideoRenderResumeCount` (id 3235).
+        pub self_fg_video_render_resume_count: Option<i64>,
+        /// `selfFgVideoRxResumeCount` (id 3236).
+        pub self_fg_video_rx_resume_count: Option<i64>,
         /// `selfMuteSuccessCount` (id 1175).
         pub self_mute_success_count: Option<i64>,
         /// `selfPreviewResized` (id 3139).
         pub self_preview_resized: Option<bool>,
         /// `selfPreviewSize` (id 3140).
         pub self_preview_size: Option<String>,
+        /// `selfSupportsDualCameraReceive` (id 3325).
+        pub self_supports_dual_camera_receive: Option<bool>,
         /// `selfUnmuteAfterMuteReqCount` (id 1176).
         pub self_unmute_after_mute_req_count: Option<i64>,
         /// `sendSelfStateVideoEnabledVideoCaptureStreamNotRunning` (id 2386).
@@ -50071,6 +57379,16 @@ pub mod events {
         pub sfu_uplink_udst_mcp_avg_stop_bitrate: Option<i64>,
         /// `sfuUplinkUndershootTriggerMcpCount` (id 2168).
         pub sfu_uplink_undershoot_trigger_mcp_count: Option<i64>,
+        /// `sgCredentialApplicability` (id 3286).
+        pub sg_credential_applicability: Option<enums::SgCredentialApplicabilityType>,
+        /// `sgCredentialInventoryComplete` (id 3287).
+        pub sg_credential_inventory_complete: Option<bool>,
+        /// `sgCredentialInventoryConsistent` (id 3288).
+        pub sg_credential_inventory_consistent: Option<bool>,
+        /// `sgCredentialSnapshotAgeMs` (id 3289).
+        pub sg_credential_snapshot_age_ms: Option<i64>,
+        /// `sgCredentialStorageState` (id 3290).
+        pub sg_credential_storage_state: Option<enums::SgCredentialStorageStateType>,
         /// `shortDec1280wDuration` (id 2493). A duration in milliseconds.
         pub short_dec1280w_duration: Option<i64>,
         /// `shortDec1280wNum` (id 2494).
@@ -50199,6 +57517,8 @@ pub mod events {
         pub ss_time_in_static_content_type: Option<i64>,
         /// `ssTimeInVideoContentType` (id 1460). A duration in milliseconds.
         pub ss_time_in_video_content_type: Option<i64>,
+        /// `stanzaRandomId` (id 3329).
+        pub stanza_random_id: Option<String>,
         /// `startCallDurationMs` (id 1918).
         pub start_call_duration_ms: Option<i64>,
         /// `startedInitBweProbing` (id 900).
@@ -50469,6 +57789,8 @@ pub mod events {
         pub transport_cur_time_in_msec_async_write_waiting_in_queue: Option<i64>,
         /// `transportDebugBitmap` (id 1867).
         pub transport_debug_bitmap: Option<i64>,
+        /// `transportDrainTimeout` (id 3237).
+        pub transport_drain_timeout: Option<bool>,
         /// `transportLastSendOsError` (id 555).
         pub transport_last_send_os_error: Option<i64>,
         /// `transportMaxDnsResolveDelayMs` (id 1924). A duration in milliseconds.
@@ -50603,6 +57925,14 @@ pub mod events {
         pub tx_tp_fb_bitrate: Option<f64>,
         /// `uaqcNumStateTransitions` (id 2471).
         pub uaqc_num_state_transitions: Option<i64>,
+        /// `uaqcRlAgreements` (id 3226).
+        pub uaqc_rl_agreements: Option<i64>,
+        /// `uaqcRlDecisions` (id 3227).
+        pub uaqc_rl_decisions: Option<i64>,
+        /// `uaqcRlDefers` (id 3228).
+        pub uaqc_rl_defers: Option<i64>,
+        /// `uaqcRlUnavailable` (id 3229).
+        pub uaqc_rl_unavailable: Option<i64>,
         /// `uaqcTimeInBwManagedStateMs` (id 2472). A duration in milliseconds.
         pub uaqc_time_in_bw_managed_state_ms: Option<i64>,
         /// `uaqcTimeInDrainStateMs` (id 2473). A duration in milliseconds.
@@ -50661,6 +57991,8 @@ pub mod events {
         pub user_redial_count: Option<i64>,
         /// `uvmCellId` (id 2415).
         pub uvm_cell_id: Option<String>,
+        /// `uvmTileId` (id 3255).
+        pub uvm_tile_id: Option<String>,
         /// `uvqAvgInferenceLatencyMs` (id 2745).
         pub uvq_avg_inference_latency_ms: Option<f64>,
         /// `uvqAvgNormalizationLatencyMs` (id 2815).
@@ -50797,6 +58129,8 @@ pub mod events {
         pub video_ahead_num_av_sync_discard_frames: Option<i64>,
         /// `videoAv1Time` (id 1687).
         pub video_av1_time: Option<i64>,
+        /// `videoAv1TimePerSegment` (id 3218).
+        pub video_av1_time_per_segment: Option<i64>,
         /// `videoAveDelayLtrp` (id 484). A duration in milliseconds.
         pub video_ave_delay_ltrp: Option<i64>,
         /// `videoAverageBitrateDiffSbwaToClientBwa` (id 1816).
@@ -51141,8 +58475,12 @@ pub mod events {
         pub video_fec_recovered: Option<i64>,
         /// `videoH264Time` (id 334).
         pub video_h264_time: Option<i64>,
+        /// `videoH264TimePerSegment` (id 3219).
+        pub video_h264_time_per_segment: Option<i64>,
         /// `videoH265Time` (id 335).
         pub video_h265_time: Option<i64>,
+        /// `videoH265TimePerSegment` (id 3220).
+        pub video_h265_time_per_segment: Option<i64>,
         /// `videoHeight` (id 189).
         pub video_height: Option<i64>,
         /// `videoInitRxBitrate16s` (id 904).
@@ -51477,6 +58815,10 @@ pub mod events {
         pub video_upgrade_reject_count: Option<i64>,
         /// `videoUpgradeRequestCount` (id 271).
         pub video_upgrade_request_count: Option<i64>,
+        /// `videoVsrAppleTime` (id 3171).
+        pub video_vsr_apple_time: Option<i64>,
+        /// `videoVsrTime` (id 3172).
+        pub video_vsr_time: Option<i64>,
         /// `videoWebcodecsDecFatalErrorNum` (id 2874).
         pub video_webcodecs_dec_fatal_error_num: Option<i64>,
         /// `videoWidth` (id 188).
@@ -51533,6 +58875,20 @@ pub mod events {
         pub voip_window_incoming_offer_to_layout_time: Option<i64>,
         /// `voipWindowOutgoingLaunchTime` (id 2281). A duration in milliseconds.
         pub voip_window_outgoing_launch_time: Option<i64>,
+        /// `vsrAsyncFramesRendered` (id 3238).
+        pub vsr_async_frames_rendered: Option<i64>,
+        /// `vsrAsyncFramesSubmitted` (id 3239).
+        pub vsr_async_frames_submitted: Option<i64>,
+        /// `vsrAsyncRendersDuplicate` (id 3240).
+        pub vsr_async_renders_duplicate: Option<i64>,
+        /// `vsrAsyncRendersFallback` (id 3241).
+        pub vsr_async_renders_fallback: Option<i64>,
+        /// `vsrAsyncRendersSkipped` (id 3242).
+        pub vsr_async_renders_skipped: Option<i64>,
+        /// `vsrAsyncResultsDiscardedResChange` (id 3243).
+        pub vsr_async_results_discarded_res_change: Option<i64>,
+        /// `vsrAsyncSubmitsSkippedBusy` (id 3244).
+        pub vsr_async_submits_skipped_busy: Option<i64>,
         /// `vsrAvgInferenceLatencyMs` (id 2637).
         pub vsr_avg_inference_latency_ms: Option<f64>,
         /// `vsrAvgLatencyInMs` (id 2403).
@@ -51713,6 +59069,8 @@ pub mod events {
         pub weak_net_condition_by_jitter: Option<i64>,
         /// `weakNetConditionByLossPeriod` (id 2062).
         pub weak_net_condition_by_loss_period: Option<i64>,
+        /// `weakNetConditionByMlModel` (id 3245).
+        pub weak_net_condition_by_ml_model: Option<i64>,
         /// `weakNetConditionByPlr` (id 2063).
         pub weak_net_condition_by_plr: Option<i64>,
         /// `weakNoneNetConditionDetected` (id 2064).
@@ -51737,6 +59095,20 @@ pub mod events {
         pub wearable_call_have_used_pov: Option<bool>,
         /// `wearableDeviceTypes` (id 3004).
         pub wearable_device_types: Option<String>,
+        /// `wearableOsBuildFlavor` (id 3326).
+        pub wearable_os_build_flavor: Option<String>,
+        /// `webAtCallPermissionCamera` (id 3276).
+        pub web_at_call_permission_camera: Option<enums::WebPermissionState>,
+        /// `webAtCallPermissionMic` (id 3277).
+        pub web_at_call_permission_mic: Option<enums::WebPermissionState>,
+        /// `webAtCallPermissionNotification` (id 3278).
+        pub web_at_call_permission_notification: Option<enums::WebPermissionState>,
+        /// `webAtCallSettingBackgroundSync` (id 3279).
+        pub web_at_call_setting_background_sync: Option<enums::WebSettingState>,
+        /// `webAtCallSettingCallNotifications` (id 3280).
+        pub web_at_call_setting_call_notifications: Option<enums::WebSettingState>,
+        /// `webAtCallSettingCallSound` (id 3281).
+        pub web_at_call_setting_call_sound: Option<enums::WebSettingState>,
         /// `webAudioCaptureOverrunCount` (id 2903).
         pub web_audio_capture_overrun_count: Option<i64>,
         /// `webAudioCaptureSabFillAvgMs` (id 2904). A duration in milliseconds.
@@ -51789,6 +59161,8 @@ pub mod events {
         pub web_av_sync_p95_delta_ms: Option<f64>,
         /// `webAvSyncRecalibrationCount` (id 2851).
         pub web_av_sync_recalibration_count: Option<i64>,
+        /// `webAvSyncReorderCount` (id 3180).
+        pub web_av_sync_reorder_count: Option<i64>,
         /// `webAvSyncTimeOutOfSyncMs` (id 2852).
         pub web_av_sync_time_out_of_sync_ms: Option<i64>,
         /// `webSctpBaPeakAvgBytes` (id 2895).
@@ -51799,14 +59173,54 @@ pub mod events {
         pub web_sctp_ba_tail_avg_bytes: Option<f64>,
         /// `webSctpBaTailMaxBytes` (id 2898).
         pub web_sctp_ba_tail_max_bytes: Option<f64>,
+        /// `webTabStateAtOffer` (id 3282).
+        pub web_tab_state_at_offer: Option<enums::WebTabState>,
+        /// `webTransportConfigEnabled` (id 3164).
+        pub web_transport_config_enabled: Option<bool>,
+        /// `webTransportConnectAttempted` (id 3165).
+        pub web_transport_connect_attempted: Option<bool>,
+        /// `webTransportConnectOpened` (id 3166).
+        pub web_transport_connect_opened: Option<bool>,
+        /// `webTransportFallbackPhase` (id 3173).
+        pub web_transport_fallback_phase: Option<i64>,
+        /// `webTransportFallbackReason` (id 3174).
+        pub web_transport_fallback_reason: Option<i64>,
+        /// `webTransportFallbackSctpConnectedMs` (id 3175). A duration in milliseconds.
+        pub web_transport_fallback_sctp_connected_ms: Option<i64>,
+        /// `webTransportFallbackSctpStartMs` (id 3176). A duration in milliseconds.
+        pub web_transport_fallback_sctp_start_ms: Option<i64>,
+        /// `webTransportFallbackSinceAcceptMs` (id 3177). A duration in milliseconds.
+        pub web_transport_fallback_since_accept_ms: Option<i64>,
+        /// `webTransportFallbackSinceCallStartMs` (id 3178). A duration in milliseconds.
+        pub web_transport_fallback_since_call_start_ms: Option<i64>,
+        /// `webTransportFallbackToFirstActiveMs` (id 3179). A duration in milliseconds.
+        pub web_transport_fallback_to_first_active_ms: Option<i64>,
+        /// `webTransportFallbackTriggered` (id 3167).
+        pub web_transport_fallback_triggered: Option<bool>,
+        /// `webTransportRelayTrafficSent` (id 3168).
+        pub web_transport_relay_traffic_sent: Option<bool>,
+        /// `webTransportRuntimeEligible` (id 3169).
+        pub web_transport_runtime_eligible: Option<bool>,
         /// `webTransportUsed` (id 2900).
         pub web_transport_used: Option<bool>,
         /// `webVideoCaptureCaptureToEncodedAvgMs` (id 2907). A duration in milliseconds.
         pub web_video_capture_capture_to_encoded_avg_ms: Option<i64>,
         /// `webVideoCapturePresentToConstructAvgMs` (id 2908). A duration in milliseconds.
         pub web_video_capture_present_to_construct_avg_ms: Option<i64>,
+        /// `webVideoDecOrderingMode` (id 3181).
+        pub web_video_dec_ordering_mode: Option<i64>,
+        /// `webVideoDecOutOfOrderFrames` (id 3182).
+        pub web_video_dec_out_of_order_frames: Option<i64>,
+        /// `webVideoDecRefChainBreakCount` (id 3183).
+        pub web_video_dec_ref_chain_break_count: Option<i64>,
+        /// `webVideoDecRefChainBrokenT` (id 3184). A duration in milliseconds.
+        pub web_video_dec_ref_chain_broken_t: Option<i64>,
         /// `webVideoEncoderType` (id 3032).
         pub web_video_encoder_type: Option<String>,
+        /// `webVideoRenderFreezeT` (id 3185). A duration in milliseconds.
+        pub web_video_render_freeze_t: Option<i64>,
+        /// `webVideoRenderNumFreezes` (id 3186).
+        pub web_video_render_num_freezes: Option<i64>,
         /// `webrtcCompatible` (id 1984).
         pub webrtc_compatible: Option<bool>,
         /// `wifiInfoAtEnd` (id 2416).
@@ -51819,6 +59233,8 @@ pub mod events {
         pub win_npu_name: Option<String>,
         /// `winNpuPresent` (id 3130).
         pub win_npu_present: Option<bool>,
+        /// `winVsrAvgFrameTimeMs` (id 3148).
+        pub win_vsr_avg_frame_time_ms: Option<f64>,
         /// `winVsrButtonClicks` (id 3131).
         pub win_vsr_button_clicks: Option<i64>,
         /// `winVsrEnabled` (id 3132).
@@ -51829,6 +59245,10 @@ pub mod events {
         pub win_vsr_frames_with: Option<i64>,
         /// `winVsrFramesWithout` (id 3135).
         pub win_vsr_frames_without: Option<i64>,
+        /// `winVsrMaxFrameTimeMs` (id 3149).
+        pub win_vsr_max_frame_time_ms: Option<f64>,
+        /// `winVsrMinFrameTimeMs` (id 3150).
+        pub win_vsr_min_frame_time_ms: Option<f64>,
         /// `winVsrOnTimeSec` (id 3136).
         pub win_vsr_on_time_sec: Option<i64>,
         /// `winVsrSupported` (id 3137).
@@ -51953,6 +59373,7 @@ pub mod events {
             fields.integer(1811, self.aud_share_stop_request_count);
             fields.integer(1812, self.aud_share_stop_success_count);
             fields.number(1119, self.aud_stream_mix_pct);
+            fields.integer(3214, self.audio_below_swb_duration_ms);
             fields.integer(1565, self.audio_callee_accept_to_decode_t);
             fields.integer(2727, self.audio_caller_accept_received_to_decode_t);
             fields.integer(1566, self.audio_caller_offer_to_decode_t);
@@ -51979,6 +59400,9 @@ pub mod events {
             fields.integer(3072, self.audio_codec_num_bw_switches);
             fields.integer(754, self.audio_codec_received_fec_frames);
             fields.integer(1521, self.audio_decode_errors);
+            fields.integer(3271, self.audio_decoded_mlow_swb_bwenet_duration_ms);
+            fields.integer(3272, self.audio_decoded_mlow_swb_native_duration_ms);
+            fields.integer(3273, self.audio_decoded_mlow_wb_duration_ms);
             fields.boolean(2122, self.audio_dev_is_stalled);
             fields.integer(860, self.audio_device_issues);
             fields.integer(861, self.audio_device_last_issue);
@@ -52032,6 +59456,14 @@ pub mod events {
             fields.integer(676, self.audio_rtx_pkt_processed);
             fields.integer(675, self.audio_rtx_pkt_sent);
             fields.number(728, self.audio_rx_avg_fpp);
+            fields.integer(3187, self.audio_rx_parse_err_pt_mlow);
+            fields.integer(3188, self.audio_rx_parse_err_pt_mlow_red);
+            fields.integer(3189, self.audio_rx_parse_err_pt_opus);
+            fields.integer(3190, self.audio_rx_parse_err_pt_other);
+            fields.integer(3191, self.audio_rx_pkt_pt_mlow);
+            fields.integer(3192, self.audio_rx_pkt_pt_mlow_red);
+            fields.integer(3193, self.audio_rx_pkt_pt_opus);
+            fields.integer(3194, self.audio_rx_pkt_pt_other);
             fields.integer(1561, self.audio_stream_recreations);
             fields.integer(1322, self.audio_swb_duration_ms);
             fields.integer(1351, self.audio_target06_ms);
@@ -52047,9 +59479,13 @@ pub mod events {
             fields.number(2977, self.audio_tx_crest_factor_p5);
             fields.number(2978, self.audio_tx_crest_factor_p50);
             fields.number(2979, self.audio_tx_crest_factor_p95);
+            fields.integer(3151, self.audio_tx_hard_clipped_frame_count);
+            fields.number(3152, self.audio_tx_hard_clipping_rate);
             fields.number(1749, self.audio_tx_inband_fec_bitrate);
+            fields.integer(3153, self.audio_tx_longest_hard_clipped_run);
             fields.number(1750, self.audio_tx_nonactive_bitrate);
             fields.number(1751, self.audio_tx_pkt_count);
+            fields.number(3154, self.audio_tx_sii);
             fields.number(2980, self.audio_tx_sii_snr_avg);
             fields.number(2981, self.audio_tx_sii_snr_p5);
             fields.number(2982, self.audio_tx_sii_snr_p50);
@@ -52066,6 +59502,7 @@ pub mod events {
             fields.number(2993, self.audio_tx_spectral_rolloff_p5);
             fields.number(2994, self.audio_tx_spectral_rolloff_p50);
             fields.number(2995, self.audio_tx_spectral_rolloff_p95);
+            fields.integer(3155, self.audio_tx_total_frame_count);
             fields.integer(1359, self.audio_tx_ulp_fec_pkts);
             fields.integer(1360, self.audio_ulp_fec_recovered);
             fields.integer(2268, self.audio_unit_setup_time);
@@ -52180,11 +59617,15 @@ pub mod events {
             fields.integer(1115, self.bwa_vid_disabling_tx_candidate_duration);
             fields.integer(2461, self.bwe_slr_output_bps);
             fields.boolean(3001, self.c50_linked);
+            fields.integer(3211, self.ca2d_abandoned_count);
+            fields.integer(3212, self.ca2d_active_duration_t);
             fields.integer(3093, self.ca2d_attempt_count);
             fields.number(3141, self.ca2d_avsync_abs_delta_ms_avg);
             fields.number(3142, self.ca2d_avsync_abs_delta_ms_p50);
             fields.number(3143, self.ca2d_avsync_abs_delta_ms_p95);
             fields.number(3144, self.ca2d_avsync_in100ms_window_pct);
+            fields.number(3159, self.ca2d_avsync_in300ms_window_pct);
+            fields.number(3160, self.ca2d_avsync_in600ms_window_pct);
             fields.number(3080, self.ca2d_e2e_network_delay_ms);
             fields.boolean(3077, self.ca2d_ever_connected);
             fields.integer(
@@ -52201,9 +59642,11 @@ pub mod events {
             fields.integer(3074, self.ca2d_receiver_ext_connect_t);
             fields.integer(3075, self.ca2d_receiver_first_frame_t);
             fields.integer(3092, self.ca2d_succ_count);
+            fields.number(3259, self.ca2d_t1_fault_frames_pct);
             fields.number(3145, self.ca2d_video_lag_ms_avg);
             fields.number(3146, self.ca2d_video_lag_ms_p50);
             fields.number(3147, self.ca2d_video_lag_ms_p95);
+            fields.number(3260, self.ca2d_video_lag_negative_pct);
             fields.number(3118, self.ca_cathode_emit_to_wire_avg);
             fields.number(3119, self.ca_cathode_emit_to_wire_max);
             fields.number(3120, self.ca_cathode_emit_to_wire_min);
@@ -52275,6 +59718,7 @@ pub mod events {
             fields.integer(626, self.call_enter_pip_mode_count);
             fields.boolean(2458, self.call_from_reminder);
             fields.integer(2, self.call_from_ui.map(|v| v.wire()));
+            fields.boolean(3156, self.call_has_guest);
             fields.boolean(2124, self.call_has_no_audio);
             fields.boolean(2428, self.call_held);
             fields.number(45, self.call_hist_echo_likelihood);
@@ -52299,6 +59743,7 @@ pub mod events {
             fields.integer(1913, self.call_minimized_duration_t);
             fields.string(1568, self.call_nc_test_id.as_deref());
             fields.string(1569, self.call_nc_test_name.as_deref());
+            fields.string(3252, self.call_nc_wam_reason.as_deref());
             fields.integer(76, self.call_network.map(|v| v.wire()));
             fields.integer(77, self.call_network_subtype);
             fields.integer(1632, self.call_notification_state);
@@ -52311,6 +59756,7 @@ pub mod events {
             fields.integer(1903, self.call_on_nonoptimal_relay_ms);
             fields.boolean(18, self.call_p2p_disabled);
             fields.integer(2539, self.call_peak_thermal_state);
+            fields.string(3162, self.call_peer_abprop_bucket_id_list.as_deref());
             fields.string(15, self.call_peer_app_version.as_deref());
             fields.boolean(2464, self.call_peer_has_badge);
             fields.string(10, self.call_peer_ip_str.as_deref());
@@ -52382,6 +59828,7 @@ pub mod events {
             fields.integer(100, self.call_rx_stopped_t);
             fields.boolean(1964, self.call_sampled_for_probing);
             fields.integer(30, self.call_sampling_rate);
+            fields.string(3163, self.call_self_abprop_bucket_id_list.as_deref());
             fields.string(9, self.call_self_ip_str.as_deref());
             fields.integer(7, self.call_self_ipv4);
             fields.string(2069, self.call_self_v4_ip.as_deref());
@@ -52412,6 +59859,12 @@ pub mod events {
             fields.integer(1326, self.call_test_integer.map(|v| v.wire()));
             fields.integer(1327, self.call_test_long);
             fields.string(1328, self.call_test_string.as_deref());
+            fields.integer(3246, self.call_transfer_ack_t);
+            fields.integer(3247, self.call_transfer_deliver_dropped_count);
+            fields.integer(3248, self.call_transfer_handover_t);
+            fields.integer(3249, self.call_transfer_result.map(|v| v.wire()));
+            fields.integer(3250, self.call_transfer_role.map(|v| v.wire()));
+            fields.boolean(3251, self.call_transfer_switchable);
             fields.integer(78, self.call_transition_count);
             fields.integer(72, self.call_transport.map(|v| v.wire()));
             fields.integer(1268, self.call_transport_max_alloc_retries);
@@ -52454,8 +59907,11 @@ pub mod events {
             fields.integer(447, self.callee_accept_to_decode_t);
             fields.integer(1384, self.callee_offer_to_ring_t);
             fields.integer(1596, self.callee_push_latency_ms);
+            fields.integer(3215, self.caller_display_name_type.map(|v| v.wire()));
             fields.boolean(476, self.caller_in_contact);
             fields.integer(445, self.caller_offer_to_decode_t);
+            fields.boolean(3216, self.caller_pn_present);
+            fields.boolean(3217, self.caller_username_present);
             fields.integer(446, self.caller_vid_rtp_to_decode_t);
             fields.integer(2488, self.calling_history_quickhd_used_bitrate);
             fields.integer(2489, self.calling_history_tp_record_both_match_count);
@@ -52503,6 +59959,13 @@ pub mod events {
             fields.string(2409, self.cell_info_at_start.as_deref());
             fields.boolean(527, self.clamped_bwe);
             fields.integer(1582, self.close_tcp_socket_t);
+            fields.integer(3261, self.cm_model_inference_failure_count);
+            fields.integer(3262, self.cm_model_inference_time_usec);
+            fields.integer(3263, self.cm_model_path_failure_count);
+            fields.integer(3264, self.cm_model_path_time_usec);
+            fields.integer(3265, self.cm_model_prediction_interval_time_msec);
+            fields.integer(3266, self.cm_model_shim_avg_creation_time_usec);
+            fields.integer(3267, self.cm_model_shim_creation_failure_count);
             fields.number(760, self.combined_e2e_avg_rtt);
             fields.number(761, self.combined_e2e_max_rtt);
             fields.number(759, self.combined_e2e_min_rtt);
@@ -52517,9 +59980,14 @@ pub mod events {
             fields.integer(742, self.conservative_ramp_up_ramping_up_t);
             fields.integer(2188, self.count_in_mcp);
             fields.integer(2189, self.count_in_sru);
+            fields.string(3195, self.cpu_arch.as_deref());
+            fields.integer(3196, self.cpu_clock_mhz);
+            fields.integer(3197, self.cpu_logical_cores);
+            fields.string(3198, self.cpu_name.as_deref());
             fields.number(1223, self.cpu_over_utilization_pct);
             fields.number(1820, self.cpu_utilization_avg);
             fields.number(1821, self.cpu_utilization_peak);
+            fields.string(3199, self.cpu_vendor.as_deref());
             fields.boolean(519, self.created_from_group_call_downgrade);
             fields.integer(1556, self.critical_group_update_process_t);
             fields.integer(1438, self.cropped_columns_ss);
@@ -52570,6 +60038,7 @@ pub mod events {
             fields.integer(2771, self.dec_ss960p_freeze_t);
             fields.integer(2772, self.dec_ss960p_pause_t);
             fields.integer(1858, self.dec_vid_stream_active_time);
+            fields.integer(3161, self.dedup_key);
             fields.integer(2647, self.default_mic_mode);
             fields.integer(2171, self.delay_reset_count);
             fields.integer(2031, self.device_ar_class);
@@ -52588,6 +60057,7 @@ pub mod events {
             fields.integer(1969, self.downlink_sbwe_rtt_slope_congestion_count);
             fields.integer(2270, self.driver_init_time);
             fields.integer(2005, self.dropped_net_event_count);
+            fields.integer(3170, self.dsm_duration_t);
             fields.integer(2114, self.dtls_connection_setup_t);
             fields.integer(2115, self.dtls_rx_bytes);
             fields.integer(2116, self.dtls_rx_packets);
@@ -52609,6 +60079,22 @@ pub mod events {
             fields.integer(618, self.dtx_tx_duration_t);
             fields.integer(909, self.dtx_tx_total_count);
             fields.integer(1082, self.dtx_tx_total_frame_count);
+            fields.number(3294, self.dual_camera_capture_fps_avg);
+            fields.integer(3295, self.dual_camera_duration_t);
+            fields.number(3296, self.dual_camera_enc_bitrate_avg);
+            fields.number(3297, self.dual_camera_enc_fps_avg);
+            fields.number(3298, self.dual_camera_enc_height_avg);
+            fields.number(3299, self.dual_camera_enc_width_avg);
+            fields.integer(3300, self.dual_camera_first_frame_encoded_count);
+            fields.number(3301, self.dual_camera_front_enc_bitrate_avg);
+            fields.integer(3302, self.dual_camera_on_ack_latency_t);
+            fields.integer(3303, self.dual_camera_on_ack_timeout_count);
+            fields.integer(3304, self.dual_camera_on_nack_count);
+            fields.integer(3305, self.dual_camera_session_count);
+            fields.integer(3306, self.dual_camera_start_failure_reasons);
+            fields.integer(3307, self.dual_camera_start_request_count);
+            fields.integer(3308, self.dual_camera_start_to_first_frame_encoded_t);
+            fields.integer(3309, self.dual_camera_stop_reasons);
             fields.boolean(1882, self.dual_stack_transport_enabled);
             fields.integer(3103, self.dual_stream_camera_auto_off_reason);
             fields.integer(2190, self.duration_in_mcp);
@@ -52761,8 +60247,12 @@ pub mod events {
             fields.integer(2835, self.genai_voip_to_ui_listening_ms);
             fields.integer(2322, self.goodput_peer_downlink);
             fields.integer(1967, self.google_play_services_status.map(|v| v.wire()));
+            fields.integer(3200, self.gpu_count);
+            fields.string(3201, self.gpu_driver_version.as_deref());
+            fields.string(3202, self.gpu_name.as_deref());
             fields.number(1822, self.gpu_utilization_avg);
             fields.number(1823, self.gpu_utilization_peak);
+            fields.string(3203, self.gpu_vendor.as_deref());
             fields.integer(1529, self.greater_than_low_plr_is_random_count);
             fields.boolean(1013, self.group_accept_no_critical_group_update);
             fields.integer(1014, self.group_accept_to_critical_group_update_ms);
@@ -52886,6 +60376,13 @@ pub mod events {
             fields.integer(1948, self.iglu_effect_failed_count);
             fields.integer(1949, self.iglu_effect_loading_t);
             fields.number(1350, self.imbalanced_dl_plr_t_pct);
+            fields.integer(3204, self.imu_hmc_rx_dropped_count);
+            fields.integer(3205, self.imu_hmc_rx_frame_count);
+            fields.integer(3206, self.imu_hmc_rx_handoff_count);
+            fields.integer(3207, self.imu_hmc_rx_lost_count);
+            fields.integer(3208, self.imu_hmc_tx_buffer_drop_count);
+            fields.integer(3209, self.imu_hmc_tx_enqueued_count);
+            fields.integer(3210, self.imu_hmc_tx_sent_count);
             fields.integer(3041, self.imu_tx_bitrate);
             fields.integer(3042, self.imu_tx_dropped_count);
             fields.integer(3043, self.imu_tx_frame_count);
@@ -52917,6 +60414,7 @@ pub mod events {
             fields.boolean(3066, self.is_extension_creator);
             fields.boolean(1316, self.is_from_call_link);
             fields.boolean(2075, self.is_gc_rekey_master);
+            fields.boolean(3157, self.is_guest_participant);
             fields.boolean(1921, self.is_in_sym_nat);
             fields.boolean(2072, self.is_ipv6_behind_nat);
             fields.boolean(91, self.is_ipv6_capable);
@@ -53039,6 +60537,8 @@ pub mod events {
             fields.integer(2705, self.last_voip_activity_timestamp_sec);
             fields.string(2675, self.last_voip_ui_activity.as_deref());
             fields.integer(2706, self.last_voip_ui_activity_timestamp_sec);
+            fields.integer(3291, self.lgc_callkit_caller_name_length);
+            fields.integer(3292, self.lgc_callkit_group_name_length);
             fields.integer(2144, self.lobby_entry_point.map(|v| v.wire()));
             fields.integer(1127, self.lobby_visible_t);
             fields.string(2477, self.local_ip_prefix.as_deref());
@@ -53095,6 +60595,7 @@ pub mod events {
             fields.integer(931, self.mic_start_to_first_callback_t);
             fields.integer(863, self.mic_stop_duration);
             fields.integer(2304, self.min_p2p_session_ms);
+            fields.integer(3283, self.mini_player_web_window_ms_t);
             fields.boolean(2429, self.ml_bwe_used_fallback_model);
             fields.integer(2127, self.ml_cong_model_avg_inference_time);
             fields.number(2128, self.ml_cong_model_avg_pred_len);
@@ -53188,6 +60689,11 @@ pub mod events {
             fields.integer(2028, self.ml_tr_model_start_bitrate);
             fields.integer(2043, self.ml_tr_shim_avg_creation_time);
             fields.integer(2044, self.ml_tr_shim_creation_failure_count);
+            fields.number(3221, self.ml_uaqc_rl_model_avg_inference_time_ms);
+            fields.integer(3222, self.ml_uaqc_rl_model_download_failure_count);
+            fields.integer(3223, self.ml_uaqc_rl_model_inference_failure_count);
+            fields.integer(3224, self.ml_uaqc_rl_shim_avg_creation_time);
+            fields.integer(3225, self.ml_uaqc_rl_shim_creation_failure_count);
             fields.boolean(1633, self.ml_undershoot_model_available_in_call);
             fields.integer(1634, self.ml_undershoot_model_avg_download_time);
             fields.integer(1635, self.ml_undershoot_model_avg_extraction_time);
@@ -53248,6 +60754,8 @@ pub mod events {
             fields.string(2159, self.network_reachability_result.as_deref());
             fields.integer(1361, self.new_end_call_survey_version);
             fields.string(2412, self.ni_call_id.as_deref());
+            fields.string(3253, self.ni_passing_tile_quadkey.as_deref());
+            fields.integer(3254, self.ni_tile_status.map(|v| v.wire()));
             fields.integer(2125, self.no_audio_duration);
             fields.boolean(2693, self.noise_suppression_ui_status);
             fields.integer(1796, self.non_udst_num_predictions);
@@ -53261,6 +60769,7 @@ pub mod events {
             fields.integer(933, self.num_asserts);
             fields.integer(1800, self.num_aud_rc_dyn_cond_true);
             fields.integer(3045, self.num_connected_extensions);
+            fields.integer(3158, self.num_connected_guest_participants);
             fields.integer(330, self.num_connected_participants);
             fields.integer(1052, self.num_connected_peers);
             fields.integer(2010, self.num_cpu_cores);
@@ -53341,6 +60850,19 @@ pub mod events {
             fields.integer(66, self.peer_call_result.map(|v| v.wire()));
             fields.boolean(2423, self.peer_camera_off_call_start);
             fields.string(1494, self.peer_device_name.as_deref());
+            fields.number(3310, self.peer_dual_camera_dec_height_avg);
+            fields.number(3311, self.peer_dual_camera_dec_width_avg);
+            fields.integer(3312, self.peer_dual_camera_duration_t);
+            fields.integer(3313, self.peer_dual_camera_end_reasons);
+            fields.integer(3314, self.peer_dual_camera_first_frame_count);
+            fields.integer(3315, self.peer_dual_camera_on_ignored_count);
+            fields.integer(3316, self.peer_dual_camera_on_received_count);
+            fields.integer(3317, self.peer_dual_camera_on_to_first_frame_decoded_t);
+            fields.number(3318, self.peer_dual_camera_render_fps_avg);
+            fields.integer(3319, self.peer_dual_camera_render_freeze_t);
+            fields.number(3320, self.peer_dual_camera_rx_bitrate_avg);
+            fields.integer(3321, self.peer_dual_camera_session_count);
+            fields.integer(3322, self.peer_dual_camera_stall_drop_count);
             fields.integer(2325, self.peer_history_downlink_signal);
             fields.boolean(1922, self.peer_is_multi_device);
             fields.string(2597, self.peer_local_ip_prefix.as_deref());
@@ -53351,6 +60873,7 @@ pub mod events {
             fields.number(1341, self.peer_rx_for_other_relay_bytes);
             fields.number(1342, self.peer_rx_for_tx_relay_bytes);
             fields.integer(2030, self.peer_speaker_view_duration_ms);
+            fields.boolean(3323, self.peer_supports_dual_camera);
             fields.integer(591, self.peer_transport.map(|v| v.wire()));
             fields.integer(191, self.peer_video_height);
             fields.integer(190, self.peer_video_width);
@@ -53517,6 +61040,7 @@ pub mod events {
             fields.integer(1580, self.record_non_silence_frame_count_during_mute);
             fields.number(2393, self.red_audio_bytes_decoded);
             fields.number(2394, self.red_audio_bytes_sent);
+            fields.integer(3213, self.red_packets_decoded);
             fields.integer(2395, self.red_packets_discarded);
             fields.integer(2396, self.red_packets_inserted);
             fields.integer(2397, self.red_packets_received);
@@ -53558,6 +61082,7 @@ pub mod events {
             fields.integer(779, self.render_freeze_low_to_high_peer_bwe_t);
             fields.string(2687, self.renderer_type.as_deref());
             fields.integer(1968, self.ringer_mode.map(|v| v.wire()));
+            fields.string(3293, self.rtc_relay_rerank_status.as_deref());
             fields.integer(1362, self.rtcp_remb_in_video_cnt);
             fields.integer(1168, self.rx_alloc_resp_no_matching_tid);
             fields.integer(1528, self.rx_bytes_for_p2p);
@@ -53616,14 +61141,30 @@ pub mod events {
             fields.integer(1496, self.sbwe_rtt_slope_congestion_count);
             fields.integer(1497, self.sbwe_rtt_slope_on_hold_count);
             fields.integer(1594, self.scheduled_call_join_time_diff_ms);
+            fields.boolean(3256, self.screen_action_shown);
+            fields.integer(3284, self.screening_recording_only_ms);
+            fields.integer(3257, self.screening_result.map(|v| v.wire()));
+            fields.integer(3327, self.screening_speech_duration_ms);
+            fields.integer(3285, self.screening_streaming_ms);
+            fields.integer(3328, self.screening_time_to_first_speech_ms);
+            fields.integer(3258, self.screening_trigger_mode.map(|v| v.wire()));
             fields.integer(2121, self.sctp_connection_setup_t);
             fields.string(1965, self.second_best_relay_ip.as_deref());
             fields.integer(1906, self.segment_start_to_decode_t);
             fields.integer(2648, self.selected_mic_mode);
+            fields.integer(3230, self.self_bg_total_t);
+            fields.number(3231, self.self_bg_video_rx_bytes);
+            fields.integer(3232, self.self_bg_window_count);
             fields.integer(2368, self.self_busy_hours);
+            fields.boolean(3324, self.self_dual_camera_capable);
+            fields.integer(3233, self.self_fg_to_first_video_render_t);
+            fields.integer(3234, self.self_fg_to_first_video_rx_t);
+            fields.integer(3235, self.self_fg_video_render_resume_count);
+            fields.integer(3236, self.self_fg_video_rx_resume_count);
             fields.integer(1175, self.self_mute_success_count);
             fields.boolean(3139, self.self_preview_resized);
             fields.string(3140, self.self_preview_size.as_deref());
+            fields.boolean(3325, self.self_supports_dual_camera_receive);
             fields.integer(1176, self.self_unmute_after_mute_req_count);
             fields.integer(
                 2386,
@@ -53837,6 +61378,11 @@ pub mod events {
             fields.integer(2166, self.sfu_uplink_udst_mcp_avg_start_bitrate);
             fields.integer(2167, self.sfu_uplink_udst_mcp_avg_stop_bitrate);
             fields.integer(2168, self.sfu_uplink_undershoot_trigger_mcp_count);
+            fields.integer(3286, self.sg_credential_applicability.map(|v| v.wire()));
+            fields.boolean(3287, self.sg_credential_inventory_complete);
+            fields.boolean(3288, self.sg_credential_inventory_consistent);
+            fields.integer(3289, self.sg_credential_snapshot_age_ms);
+            fields.integer(3290, self.sg_credential_storage_state.map(|v| v.wire()));
             fields.integer(2493, self.short_dec1280w_duration);
             fields.integer(2494, self.short_dec1280w_num);
             fields.integer(2495, self.short_dec640w_duration);
@@ -53901,6 +61447,7 @@ pub mod events {
             fields.integer(1717, self.ss_sharer_video_content_qp);
             fields.integer(1459, self.ss_time_in_static_content_type);
             fields.integer(1460, self.ss_time_in_video_content_type);
+            fields.string(3329, self.stanza_random_id.as_deref());
             fields.integer(1918, self.start_call_duration_ms);
             fields.boolean(900, self.started_init_bwe_probing);
             fields.integer(1287, self.stream_dropped_pkts);
@@ -54039,6 +61586,7 @@ pub mod events {
                 self.transport_cur_time_in_msec_async_write_waiting_in_queue,
             );
             fields.integer(1867, self.transport_debug_bitmap);
+            fields.boolean(3237, self.transport_drain_timeout);
             fields.integer(555, self.transport_last_send_os_error);
             fields.integer(1924, self.transport_max_dns_resolve_delay_ms);
             fields.integer(1925, self.transport_max_neg_rtt_ms);
@@ -54112,6 +61660,10 @@ pub mod events {
             fields.number(142, self.tx_total_bytes);
             fields.number(293, self.tx_tp_fb_bitrate);
             fields.integer(2471, self.uaqc_num_state_transitions);
+            fields.integer(3226, self.uaqc_rl_agreements);
+            fields.integer(3227, self.uaqc_rl_decisions);
+            fields.integer(3228, self.uaqc_rl_defers);
+            fields.integer(3229, self.uaqc_rl_unavailable);
             fields.integer(2472, self.uaqc_time_in_bw_managed_state_ms);
             fields.integer(2473, self.uaqc_time_in_drain_state_ms);
             fields.integer(2474, self.uaqc_time_in_high_quality_state_ms);
@@ -54141,6 +61693,7 @@ pub mod events {
             fields.integer(86, self.user_rating);
             fields.integer(1877, self.user_redial_count);
             fields.string(2415, self.uvm_cell_id.as_deref());
+            fields.string(3255, self.uvm_tile_id.as_deref());
             fields.number(2745, self.uvq_avg_inference_latency_ms);
             fields.number(2815, self.uvq_avg_normalization_latency_ms);
             fields.number(2816, self.uvq_avg_patch_extraction_latency_ms);
@@ -54218,6 +61771,7 @@ pub mod events {
             fields.integer(276, self.video_active_time);
             fields.integer(1039, self.video_ahead_num_av_sync_discard_frames);
             fields.integer(1687, self.video_av1_time);
+            fields.integer(3218, self.video_av1_time_per_segment);
             fields.integer(484, self.video_ave_delay_ltrp);
             fields.integer(1816, self.video_average_bitrate_diff_sbwa_to_client_bwa);
             fields.integer(1817, self.video_average_lq_bitrate_from_sbwa);
@@ -54393,7 +61947,9 @@ pub mod events {
             fields.integer(1482, self.video_encoder_width_ss);
             fields.integer(183, self.video_fec_recovered);
             fields.integer(334, self.video_h264_time);
+            fields.integer(3219, self.video_h264_time_per_segment);
             fields.integer(335, self.video_h265_time);
+            fields.integer(3220, self.video_h265_time_per_segment);
             fields.integer(189, self.video_height);
             fields.number(904, self.video_init_rx_bitrate16s);
             fields.number(901, self.video_init_rx_bitrate2s);
@@ -54567,6 +62123,8 @@ pub mod events {
             fields.integer(326, self.video_upgrade_reject_by_timeout_count);
             fields.integer(324, self.video_upgrade_reject_count);
             fields.integer(271, self.video_upgrade_request_count);
+            fields.integer(3171, self.video_vsr_apple_time);
+            fields.integer(3172, self.video_vsr_time);
             fields.integer(2874, self.video_webcodecs_dec_fatal_error_num);
             fields.integer(188, self.video_width);
             fields.integer(2351, self.view_unknown_peer_video_count);
@@ -54595,6 +62153,13 @@ pub mod events {
             fields.integer(2279, self.voip_window_incoming_accept_to_call_layout_time);
             fields.integer(2280, self.voip_window_incoming_offer_to_layout_time);
             fields.integer(2281, self.voip_window_outgoing_launch_time);
+            fields.integer(3238, self.vsr_async_frames_rendered);
+            fields.integer(3239, self.vsr_async_frames_submitted);
+            fields.integer(3240, self.vsr_async_renders_duplicate);
+            fields.integer(3241, self.vsr_async_renders_fallback);
+            fields.integer(3242, self.vsr_async_renders_skipped);
+            fields.integer(3243, self.vsr_async_results_discarded_res_change);
+            fields.integer(3244, self.vsr_async_submits_skipped_busy);
             fields.number(2637, self.vsr_avg_inference_latency_ms);
             fields.number(2403, self.vsr_avg_latency_in_ms);
             fields.number(2638, self.vsr_avg_load_time_in_ms);
@@ -54731,6 +62296,7 @@ pub mod events {
             fields.integer(2321, self.weak_net_condition_by_bad_call_ml);
             fields.integer(2061, self.weak_net_condition_by_jitter);
             fields.integer(2062, self.weak_net_condition_by_loss_period);
+            fields.integer(3245, self.weak_net_condition_by_ml_model);
             fields.integer(2063, self.weak_net_condition_by_plr);
             fields.integer(2064, self.weak_none_net_condition_detected);
             fields.integer(430, self.weak_wifi_net_condition_detected);
@@ -54749,6 +62315,23 @@ pub mod events {
             fields.integer(398, self.weak_wifi_switch_to_non_def_net_triggered);
             fields.boolean(3008, self.wearable_call_have_used_pov);
             fields.string(3004, self.wearable_device_types.as_deref());
+            fields.string(3326, self.wearable_os_build_flavor.as_deref());
+            fields.integer(3276, self.web_at_call_permission_camera.map(|v| v.wire()));
+            fields.integer(3277, self.web_at_call_permission_mic.map(|v| v.wire()));
+            fields.integer(
+                3278,
+                self.web_at_call_permission_notification.map(|v| v.wire()),
+            );
+            fields.integer(
+                3279,
+                self.web_at_call_setting_background_sync.map(|v| v.wire()),
+            );
+            fields.integer(
+                3280,
+                self.web_at_call_setting_call_notifications
+                    .map(|v| v.wire()),
+            );
+            fields.integer(3281, self.web_at_call_setting_call_sound.map(|v| v.wire()));
             fields.integer(2903, self.web_audio_capture_overrun_count);
             fields.integer(2904, self.web_audio_capture_sab_fill_avg_ms);
             fields.integer(2905, self.web_audio_capture_sab_fill_max_ms);
@@ -54775,26 +62358,50 @@ pub mod events {
             fields.number(2849, self.web_av_sync_p50_delta_ms);
             fields.number(2850, self.web_av_sync_p95_delta_ms);
             fields.integer(2851, self.web_av_sync_recalibration_count);
+            fields.integer(3180, self.web_av_sync_reorder_count);
             fields.integer(2852, self.web_av_sync_time_out_of_sync_ms);
             fields.number(2895, self.web_sctp_ba_peak_avg_bytes);
             fields.number(2896, self.web_sctp_ba_peak_max_bytes);
             fields.number(2897, self.web_sctp_ba_tail_avg_bytes);
             fields.number(2898, self.web_sctp_ba_tail_max_bytes);
+            fields.integer(3282, self.web_tab_state_at_offer.map(|v| v.wire()));
+            fields.boolean(3164, self.web_transport_config_enabled);
+            fields.boolean(3165, self.web_transport_connect_attempted);
+            fields.boolean(3166, self.web_transport_connect_opened);
+            fields.integer(3173, self.web_transport_fallback_phase);
+            fields.integer(3174, self.web_transport_fallback_reason);
+            fields.integer(3175, self.web_transport_fallback_sctp_connected_ms);
+            fields.integer(3176, self.web_transport_fallback_sctp_start_ms);
+            fields.integer(3177, self.web_transport_fallback_since_accept_ms);
+            fields.integer(3178, self.web_transport_fallback_since_call_start_ms);
+            fields.integer(3179, self.web_transport_fallback_to_first_active_ms);
+            fields.boolean(3167, self.web_transport_fallback_triggered);
+            fields.boolean(3168, self.web_transport_relay_traffic_sent);
+            fields.boolean(3169, self.web_transport_runtime_eligible);
             fields.boolean(2900, self.web_transport_used);
             fields.integer(2907, self.web_video_capture_capture_to_encoded_avg_ms);
             fields.integer(2908, self.web_video_capture_present_to_construct_avg_ms);
+            fields.integer(3181, self.web_video_dec_ordering_mode);
+            fields.integer(3182, self.web_video_dec_out_of_order_frames);
+            fields.integer(3183, self.web_video_dec_ref_chain_break_count);
+            fields.integer(3184, self.web_video_dec_ref_chain_broken_t);
             fields.string(3032, self.web_video_encoder_type.as_deref());
+            fields.integer(3185, self.web_video_render_freeze_t);
+            fields.integer(3186, self.web_video_render_num_freezes);
             fields.boolean(1984, self.webrtc_compatible);
             fields.string(2416, self.wifi_info_at_end.as_deref());
             fields.string(2417, self.wifi_info_at_start.as_deref());
             fields.integer(263, self.wifi_rssi_at_call_start);
             fields.string(3129, self.win_npu_name.as_deref());
             fields.boolean(3130, self.win_npu_present);
+            fields.number(3148, self.win_vsr_avg_frame_time_ms);
             fields.integer(3131, self.win_vsr_button_clicks);
             fields.boolean(3132, self.win_vsr_enabled);
             fields.integer(3133, self.win_vsr_ep_init_ms);
             fields.integer(3134, self.win_vsr_frames_with);
             fields.integer(3135, self.win_vsr_frames_without);
+            fields.number(3149, self.win_vsr_max_frame_time_ms);
+            fields.number(3150, self.win_vsr_min_frame_time_ms);
             fields.integer(3136, self.win_vsr_on_time_sec);
             fields.boolean(3137, self.win_vsr_supported);
             fields.integer(3138, self.win_vsr_video_scaler_init_ms);
@@ -54836,6 +62443,8 @@ pub mod events {
         pub contact_us_screenshot_c: Option<f64>,
         /// `contactUsT` (id 11). A duration in milliseconds.
         pub contact_us_t: Option<i64>,
+        /// `dedupKey` (id 23).
+        pub dedup_key: Option<i64>,
         /// `languageCode` (id 21).
         pub language_code: Option<String>,
     }
@@ -54857,6 +62466,7 @@ pub mod events {
             fields.boolean(6, self.contact_us_outage_email);
             fields.number(19, self.contact_us_screenshot_c);
             fields.integer(11, self.contact_us_t);
+            fields.integer(23, self.dedup_key);
             fields.string(21, self.language_code.as_deref());
         }
     }
@@ -54891,6 +62501,8 @@ pub mod events {
         pub db_reads_count: Option<i64>,
         /// `dbWritesCount` (id 15).
         pub db_writes_count: Option<i64>,
+        /// `dedupKey` (id 31).
+        pub dedup_key: Option<i64>,
         /// `deviceCount` (id 5).
         pub device_count: Option<i64>,
         /// `hasOpenAiParticipant` (id 29).
@@ -54947,6 +62559,7 @@ pub mod events {
             fields.integer(20, self.db_main_thread_writes_duration_t);
             fields.integer(14, self.db_reads_count);
             fields.integer(15, self.db_writes_count);
+            fields.integer(31, self.dedup_key);
             fields.integer(5, self.device_count);
             fields.boolean(29, self.has_open_ai_participant);
             fields.boolean(30, self.has_tee_ai_participant);
@@ -54977,6 +62590,8 @@ pub mod events {
         pub agent_engagement_type: Option<enums::AgentEngagementEnumType>,
         /// `botType` (id 17).
         pub bot_type: Option<enums::BotType>,
+        /// `dedupKey` (id 29).
+        pub dedup_key: Option<i64>,
         /// `e2eBackfill` (id 18).
         pub e2e_backfill: Option<bool>,
         /// `e2eCiphertextType` (id 5).
@@ -55021,6 +62636,8 @@ pub mod events {
         pub message_media_type: Option<enums::MediaType>,
         /// `messageTypeStr` (id 28).
         pub message_type_str: Option<String>,
+        /// `privateAiFeatureName` (id 30).
+        pub private_ai_feature_name: Option<enums::PrivateAiFeatureName>,
         /// `retryCount` (id 3).
         pub retry_count: Option<i64>,
         /// `revokeType` (id 11).
@@ -55041,6 +62658,7 @@ pub mod events {
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(15, self.agent_engagement_type.map(|v| v.wire()));
             fields.integer(17, self.bot_type.map(|v| v.wire()));
+            fields.integer(29, self.dedup_key);
             fields.boolean(18, self.e2e_backfill);
             fields.integer(5, self.e2e_ciphertext_type.map(|v| v.wire()));
             fields.integer(6, self.e2e_ciphertext_version);
@@ -55067,6 +62685,7 @@ pub mod events {
             fields.boolean(10, self.message_is_invisible);
             fields.integer(7, self.message_media_type.map(|v| v.wire()));
             fields.string(28, self.message_type_str.as_deref());
+            fields.integer(30, self.private_ai_feature_name.map(|v| v.wire()));
             fields.integer(3, self.retry_count);
             fields.integer(11, self.revoke_type.map(|v| v.wire()));
             fields.integer(27, self.session_scope.map(|v| v.wire()));
@@ -55084,6 +62703,8 @@ pub mod events {
         pub agent_engagement_type: Option<enums::AgentEngagementEnumType>,
         /// `botType` (id 19).
         pub bot_type: Option<enums::BotType>,
+        /// `dedupKey` (id 33).
+        pub dedup_key: Option<i64>,
         /// `e2eCiphertextType` (id 5).
         pub e2e_ciphertext_type: Option<enums::E2eCiphertextType>,
         /// `e2eCiphertextVersion` (id 6).
@@ -55092,6 +62713,8 @@ pub mod events {
         pub e2e_destination: Option<enums::E2eDestination>,
         /// `e2eFailureReason` (id 2).
         pub e2e_failure_reason: Option<enums::E2eFailureReason>,
+        /// `e2eIdentityChanged` (id 36).
+        pub e2e_identity_changed: Option<bool>,
         /// `e2eSenderType` (id 8).
         pub e2e_sender_type: Option<enums::E2eDeviceType>,
         /// `e2eSuccessful` (id 1).
@@ -55122,6 +62745,10 @@ pub mod events {
         pub message_media_type: Option<enums::MediaType>,
         /// `offline` (id 9).
         pub offline: Option<bool>,
+        /// `pqReceiveGateState` (id 34).
+        pub pq_receive_gate_state: Option<enums::PqReceiveGateState>,
+        /// `privateAiFeatureName` (id 35).
+        pub private_ai_feature_name: Option<enums::PrivateAiFeatureName>,
         /// `processingDeferred` (id 29).
         pub processing_deferred: Option<bool>,
         /// `retryCount` (id 3).
@@ -55136,6 +62763,9 @@ pub mod events {
         pub session_scope: Option<enums::SessionScopeType>,
         /// `stanzaType` (id 14).
         pub stanza_type: Option<enums::StanzaType>,
+        /// `statusRevokeDecryptionFailureAction` (id 32).
+        pub status_revoke_decryption_failure_action:
+            Option<enums::StatusRevokeDecryptionFailureAction>,
         /// `traceIdInt` (id 31).
         pub trace_id_int: Option<i64>,
         /// `typeOfGroup` (id 12).
@@ -55152,10 +62782,12 @@ pub mod events {
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(15, self.agent_engagement_type.map(|v| v.wire()));
             fields.integer(19, self.bot_type.map(|v| v.wire()));
+            fields.integer(33, self.dedup_key);
             fields.integer(5, self.e2e_ciphertext_type.map(|v| v.wire()));
             fields.integer(6, self.e2e_ciphertext_version);
             fields.integer(4, self.e2e_destination.map(|v| v.wire()));
             fields.integer(2, self.e2e_failure_reason.map(|v| v.wire()));
+            fields.boolean(36, self.e2e_identity_changed);
             fields.integer(8, self.e2e_sender_type.map(|v| v.wire()));
             fields.boolean(1, self.e2e_successful);
             fields.integer(13, self.edit_type.map(|v| v.wire()));
@@ -55171,6 +62803,8 @@ pub mod events {
             fields.integer(21, self.message_distribution_type.map(|v| v.wire()));
             fields.integer(7, self.message_media_type.map(|v| v.wire()));
             fields.boolean(9, self.offline);
+            fields.integer(34, self.pq_receive_gate_state.map(|v| v.wire()));
+            fields.integer(35, self.private_ai_feature_name.map(|v| v.wire()));
             fields.boolean(29, self.processing_deferred);
             fields.integer(3, self.retry_count);
             fields.integer(10, self.revoke_type.map(|v| v.wire()));
@@ -55178,6 +62812,11 @@ pub mod events {
             fields.integer(18, self.server_addressing_mode.map(|v| v.wire()));
             fields.integer(28, self.session_scope.map(|v| v.wire()));
             fields.integer(14, self.stanza_type.map(|v| v.wire()));
+            fields.integer(
+                32,
+                self.status_revoke_decryption_failure_action
+                    .map(|v| v.wire()),
+            );
             fields.integer(31, self.trace_id_int);
             fields.integer(12, self.type_of_group.map(|v| v.wire()));
         }
@@ -55219,6 +62858,8 @@ pub mod events {
         pub crash_timeout: Option<i64>,
         /// `crashType` (id 6).
         pub crash_type: Option<enums::CrashType>,
+        /// `dedupKey` (id 37).
+        pub dedup_key: Option<i64>,
         /// `iphoneProcessNonGlobal` (id 30).
         pub iphone_process_non_global: Option<enums::IphoneProcessNonGlobal>,
         /// `iphoneTimeSpentSurfaceId` (id 26).
@@ -55262,6 +62903,7 @@ pub mod events {
             fields.string(2, self.crash_reason.as_deref());
             fields.integer(24, self.crash_timeout);
             fields.integer(6, self.crash_type.map(|v| v.wire()));
+            fields.integer(37, self.dedup_key);
             fields.integer(30, self.iphone_process_non_global.map(|v| v.wire()));
             fields.integer(26, self.iphone_time_spent_surface_id.map(|v| v.wire()));
             fields.boolean(31, self.low_power_mode_enabled);
@@ -55280,6 +62922,10 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GroupCreate {
+        /// `callbackDomain` (id 5).
+        pub callback_domain: Option<String>,
+        /// `dedupKey` (id 4).
+        pub dedup_key: Option<i64>,
         /// `ephemeralityDuration` (id 2).
         pub ephemerality_duration: Option<i64>,
         /// `groupCreateEntryPoint` (id 1).
@@ -55296,6 +62942,8 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.string(5, self.callback_domain.as_deref());
+            fields.integer(4, self.dedup_key);
             fields.integer(2, self.ephemerality_duration);
             fields.integer(1, self.group_create_entry_point.map(|v| v.wire()));
             fields.boolean(3, self.has_group_name);
@@ -55308,6 +62956,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct WebcPageLoad {
+        /// `dedupKey` (id 55).
+        pub dedup_key: Option<i64>,
         /// `webcAppcacheStatus` (id 29).
         pub webc_appcache_status: Option<enums::WebcAppcacheStatusCode>,
         /// `webcCached` (id 30).
@@ -55410,6 +63060,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(55, self.dedup_key);
             fields.integer(29, self.webc_appcache_status.map(|v| v.wire()));
             fields.boolean(30, self.webc_cached);
             fields.integer(10, self.webc_connect_end);
@@ -55465,6 +63116,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct WebcResourceLoad {
+        /// `dedupKey` (id 4).
+        pub dedup_key: Option<i64>,
         /// `webcResourceCached` (id 3).
         pub webc_resource_cached: Option<bool>,
         /// `webcResourceDuration` (id 2). A duration in milliseconds.
@@ -55481,6 +63134,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(4, self.dedup_key);
             fields.boolean(3, self.webc_resource_cached);
             fields.integer(2, self.webc_resource_duration);
             fields.string(1, self.webc_resource_name.as_deref());
@@ -55493,6 +63147,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct WebcStreamModeChange {
+        /// `dedupKey` (id 2).
+        pub dedup_key: Option<i64>,
         /// `webcStreamMode` (id 1).
         pub webc_stream_mode: Option<enums::WebcStreamModeCode>,
     }
@@ -55505,6 +63161,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(2, self.dedup_key);
             fields.integer(1, self.webc_stream_mode.map(|v| v.wire()));
         }
     }
@@ -55523,12 +63180,16 @@ pub mod events {
         pub app_context: Option<String>,
         /// `appContextBitfield` (id 73).
         pub app_context_bitfield: Option<i64>,
+        /// `botSessionType` (id 97).
+        pub bot_session_type: Option<enums::BotSessionType>,
         /// `botType` (id 55).
         pub bot_type: Option<enums::BotType>,
         /// `chatOrigins` (id 58).
         pub chat_origins: Option<enums::ChatOriginsType>,
         /// `chatSessionId` (id 67).
         pub chat_session_id: Option<String>,
+        /// `dedupKey` (id 98).
+        pub dedup_key: Option<i64>,
         /// `deviceCount` (id 31).
         pub device_count: Option<i64>,
         /// `deviceSizeBucket` (id 25).
@@ -55673,6 +63334,16 @@ pub mod events {
         pub server_error_code: Option<i64>,
         /// `sessionScope` (id 91).
         pub session_scope: Option<enums::SessionScopeType>,
+        /// `sgCredentialApplicability` (id 100).
+        pub sg_credential_applicability: Option<enums::SgCredentialApplicabilityType>,
+        /// `sgCredentialInventoryComplete` (id 101).
+        pub sg_credential_inventory_complete: Option<bool>,
+        /// `sgCredentialInventoryConsistent` (id 102).
+        pub sg_credential_inventory_consistent: Option<bool>,
+        /// `sgCredentialSnapshotAgeMs` (id 103).
+        pub sg_credential_snapshot_age_ms: Option<i64>,
+        /// `sgCredentialStorageState` (id 104).
+        pub sg_credential_storage_state: Option<enums::SgCredentialStorageStateType>,
         /// `sharedContactCardType` (id 84).
         pub shared_contact_card_type: Option<String>,
         /// `sharedContactMetadataTypes` (id 85).
@@ -55683,6 +63354,8 @@ pub mod events {
         pub shared_phone_number_with_username_contact_size: Option<i64>,
         /// `sharedUsernameContactSize` (id 79).
         pub shared_username_contact_size: Option<i64>,
+        /// `stickerHasSound` (id 99).
+        pub sticker_has_sound: Option<bool>,
         /// `stickerIsAi` (id 50).
         pub sticker_is_ai: Option<bool>,
         /// `stickerIsAvatar` (id 38).
@@ -55719,9 +63392,11 @@ pub mod events {
             fields.integer(49, self.agent_engagement_type.map(|v| v.wire()));
             fields.string(72, self.app_context.as_deref());
             fields.integer(73, self.app_context_bitfield);
+            fields.integer(97, self.bot_session_type.map(|v| v.wire()));
             fields.integer(55, self.bot_type.map(|v| v.wire()));
             fields.integer(58, self.chat_origins.map(|v| v.wire()));
             fields.string(67, self.chat_session_id.as_deref());
+            fields.integer(98, self.dedup_key);
             fields.integer(31, self.device_count);
             fields.integer(25, self.device_size_bucket.map(|v| v.wire()));
             fields.integer(30, self.disappearing_chat_initiator.map(|v| v.wire()));
@@ -55798,11 +63473,17 @@ pub mod events {
             fields.integer(27, self.sender_default_disappearing_duration);
             fields.integer(56, self.server_error_code);
             fields.integer(91, self.session_scope.map(|v| v.wire()));
+            fields.integer(100, self.sg_credential_applicability.map(|v| v.wire()));
+            fields.boolean(101, self.sg_credential_inventory_complete);
+            fields.boolean(102, self.sg_credential_inventory_consistent);
+            fields.integer(103, self.sg_credential_snapshot_age_ms);
+            fields.integer(104, self.sg_credential_storage_state.map(|v| v.wire()));
             fields.string(84, self.shared_contact_card_type.as_deref());
             fields.string(85, self.shared_contact_metadata_types.as_deref());
             fields.integer(77, self.shared_phone_number_contact_size);
             fields.integer(78, self.shared_phone_number_with_username_contact_size);
             fields.integer(79, self.shared_username_contact_size);
+            fields.boolean(99, self.sticker_has_sound);
             fields.boolean(50, self.sticker_is_ai);
             fields.boolean(38, self.sticker_is_avatar);
             fields.boolean(18, self.sticker_is_first_party);
@@ -55823,6 +63504,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct WebcChatOpen {
+        /// `dedupKey` (id 9).
+        pub dedup_key: Option<i64>,
         /// `webcChatOpenBeforePaintT` (id 7). A duration in milliseconds.
         pub webc_chat_open_before_paint_t: Option<i64>,
         /// `webcChatOpenPaintedT` (id 6). A duration in milliseconds.
@@ -55847,6 +63530,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(9, self.dedup_key);
             fields.integer(7, self.webc_chat_open_before_paint_t);
             fields.integer(6, self.webc_chat_open_painted_t);
             fields.integer(2, self.webc_chat_open_t);
@@ -55863,6 +63547,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct WebcPageResume {
+        /// `dedupKey` (id 2).
+        pub dedup_key: Option<i64>,
         /// `webcResumeCount` (id 1).
         pub webc_resume_count: Option<i64>,
     }
@@ -55875,6 +63561,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(2, self.dedup_key);
             fields.integer(1, self.webc_resume_count);
         }
     }
@@ -55885,6 +63572,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct WebcMediaAnalyzed {
+        /// `dedupKey` (id 4).
+        pub dedup_key: Option<i64>,
         /// `webcMediaAnalyzeT` (id 3). A duration in milliseconds.
         pub webc_media_analyze_t: Option<i64>,
         /// `webcMediaExtensions` (id 2).
@@ -55901,6 +63590,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(4, self.dedup_key);
             fields.integer(3, self.webc_media_analyze_t);
             fields.string(2, self.webc_media_extensions.as_deref());
             fields.boolean(1, self.webc_media_supported);
@@ -55917,8 +63607,12 @@ pub mod events {
         pub contact_sync_business_response_new: Option<i64>,
         /// `contactSyncChangedVersionRowCount` (id 10).
         pub contact_sync_changed_version_row_count: Option<i64>,
+        /// `contactSyncCompleteTimestamp` (id 49). A duration in milliseconds.
+        pub contact_sync_complete_timestamp: Option<i64>,
         /// `contactSyncConsecutiveCount` (id 26).
         pub contact_sync_consecutive_count: Option<i64>,
+        /// `contactSyncCreationTimestamp` (id 42). A duration in milliseconds.
+        pub contact_sync_creation_timestamp: Option<i64>,
         /// `contactSyncDeviceResponseNew` (id 19).
         pub contact_sync_device_response_new: Option<i64>,
         /// `contactSyncDisappearingModeResponseNew` (id 22).
@@ -55993,6 +63687,20 @@ pub mod events {
         pub contact_sync_type_is_metadata: Option<bool>,
         /// `contactSyncTypeIsSnapshot` (id 32).
         pub contact_sync_type_is_snapshot: Option<bool>,
+        /// `dedupKey` (id 41).
+        pub dedup_key: Option<i64>,
+        /// `followupType` (id 43).
+        pub followup_type: Option<i64>,
+        /// `sgCredentialApplicability` (id 44).
+        pub sg_credential_applicability: Option<enums::SgCredentialApplicabilityType>,
+        /// `sgCredentialInventoryComplete` (id 45).
+        pub sg_credential_inventory_complete: Option<bool>,
+        /// `sgCredentialInventoryConsistent` (id 46).
+        pub sg_credential_inventory_consistent: Option<bool>,
+        /// `sgCredentialSnapshotAgeMs` (id 47).
+        pub sg_credential_snapshot_age_ms: Option<i64>,
+        /// `sgCredentialStorageState` (id 48).
+        pub sg_credential_storage_state: Option<enums::SgCredentialStorageStateType>,
     }
 
     impl WamEvent for ContactSyncEvent {
@@ -56005,7 +63713,9 @@ pub mod events {
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(20, self.contact_sync_business_response_new);
             fields.integer(10, self.contact_sync_changed_version_row_count);
+            fields.integer(49, self.contact_sync_complete_timestamp);
             fields.integer(26, self.contact_sync_consecutive_count);
+            fields.integer(42, self.contact_sync_creation_timestamp);
             fields.integer(19, self.contact_sync_device_response_new);
             fields.integer(22, self.contact_sync_disappearing_mode_response_new);
             fields.integer(23, self.contact_sync_end_timestamp);
@@ -56043,6 +63753,13 @@ pub mod events {
             fields.boolean(2, self.contact_sync_type_is_full);
             fields.boolean(29, self.contact_sync_type_is_metadata);
             fields.boolean(32, self.contact_sync_type_is_snapshot);
+            fields.integer(41, self.dedup_key);
+            fields.integer(43, self.followup_type);
+            fields.integer(44, self.sg_credential_applicability.map(|v| v.wire()));
+            fields.boolean(45, self.sg_credential_inventory_complete);
+            fields.boolean(46, self.sg_credential_inventory_consistent);
+            fields.integer(47, self.sg_credential_snapshot_age_ms);
+            fields.integer(48, self.sg_credential_storage_state.map(|v| v.wire()));
         }
     }
 
@@ -56062,6 +63779,8 @@ pub mod events {
         pub caption_positions: Option<String>,
         /// `chatRecipients` (id 16).
         pub chat_recipients: Option<i64>,
+        /// `dedupKey` (id 56).
+        pub dedup_key: Option<i64>,
         /// `hasCollectionCaption` (id 38).
         pub has_collection_caption: Option<bool>,
         /// `hdToggleChange` (id 34).
@@ -56136,6 +63855,8 @@ pub mod events {
         pub number_of_ar_post_capture: Option<i64>,
         /// `numberOfArPreCapture` (id 46).
         pub number_of_ar_pre_capture: Option<i64>,
+        /// `numberOfDualCapture` (id 57).
+        pub number_of_dual_capture: Option<i64>,
         /// `numberOfIgluPostCapture` (id 49).
         pub number_of_iglu_post_capture: Option<i64>,
         /// `numberOfIgluPreCapture` (id 50).
@@ -56167,6 +63888,7 @@ pub mod events {
             fields.integer(51, self.auto_scale_count);
             fields.string(37, self.caption_positions.as_deref());
             fields.integer(16, self.chat_recipients);
+            fields.integer(56, self.dedup_key);
             fields.boolean(38, self.has_collection_caption);
             fields.integer(34, self.hd_toggle_change);
             fields.boolean(35, self.hd_toggle_eligible);
@@ -56204,6 +63926,7 @@ pub mod events {
             fields.integer(32, self.motion_photo_sent_count);
             fields.integer(45, self.number_of_ar_post_capture);
             fields.integer(46, self.number_of_ar_pre_capture);
+            fields.integer(57, self.number_of_dual_capture);
             fields.integer(49, self.number_of_iglu_post_capture);
             fields.integer(50, self.number_of_iglu_pre_capture);
             fields.integer(23, self.photo_gallery_duration_t);
@@ -56251,6 +63974,8 @@ pub mod events {
         pub db_reads_count: Option<i64>,
         /// `dbWritesCount` (id 9).
         pub db_writes_count: Option<i64>,
+        /// `dedupKey` (id 27).
+        pub dedup_key: Option<i64>,
         /// `lowPowerModeEnabled` (id 12).
         pub low_power_mode_enabled: Option<bool>,
         /// `peripheralConnected` (id 16).
@@ -56284,6 +64009,7 @@ pub mod events {
             fields.integer(20, self.db_main_thread_writes_duration_t);
             fields.integer(8, self.db_reads_count);
             fields.integer(9, self.db_writes_count);
+            fields.integer(27, self.dedup_key);
             fields.boolean(12, self.low_power_mode_enabled);
             fields.string(16, self.peripheral_connected.as_deref());
             fields.integer(15, self.process_identifier);
@@ -56297,6 +64023,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GifSearchResultTapped {
+        /// `dedupKey` (id 3).
+        pub dedup_key: Option<i64>,
         /// `gifSearchProvider` (id 1).
         pub gif_search_provider: Option<enums::GifSearchProvider>,
         /// `rank` (id 2).
@@ -56311,6 +64039,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(3, self.dedup_key);
             fields.integer(1, self.gif_search_provider.map(|v| v.wire()));
             fields.integer(2, self.rank);
         }
@@ -56322,6 +64051,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GifFromProviderSent {
+        /// `dedupKey` (id 2).
+        pub dedup_key: Option<i64>,
         /// `gifSearchProvider` (id 1).
         pub gif_search_provider: Option<enums::GifSearchProvider>,
     }
@@ -56334,6 +64065,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(2, self.dedup_key);
             fields.integer(1, self.gif_search_provider.map(|v| v.wire()));
         }
     }
@@ -56344,6 +64076,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GifSearchCancelled {
+        /// `dedupKey` (id 2).
+        pub dedup_key: Option<i64>,
         /// `gifSearchProvider` (id 1).
         pub gif_search_provider: Option<enums::GifSearchProvider>,
     }
@@ -56356,6 +64090,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(2, self.dedup_key);
             fields.integer(1, self.gif_search_provider.map(|v| v.wire()));
         }
     }
@@ -56366,6 +64101,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GifSearchNoResults {
+        /// `dedupKey` (id 4).
+        pub dedup_key: Option<i64>,
         /// `gifSearchProvider` (id 1).
         pub gif_search_provider: Option<enums::GifSearchProvider>,
         /// `inputLanguageCode` (id 3).
@@ -56382,6 +64119,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(4, self.dedup_key);
             fields.integer(1, self.gif_search_provider.map(|v| v.wire()));
             fields.string(3, self.input_language_code.as_deref());
             fields.string(2, self.language_code.as_deref());
@@ -56394,6 +64132,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GifSearchSessionStarted {
+        /// `dedupKey` (id 2).
+        pub dedup_key: Option<i64>,
         /// `gifSearchProvider` (id 1).
         pub gif_search_provider: Option<enums::GifSearchProvider>,
     }
@@ -56406,6 +64146,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(2, self.dedup_key);
             fields.integer(1, self.gif_search_provider.map(|v| v.wire()));
         }
     }
@@ -56561,6 +64302,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct DeepLinkClick {
+        /// `dedupKey` (id 7).
+        pub dedup_key: Option<i64>,
         /// `deepLinkHasPhoneNumber` (id 2).
         pub deep_link_has_phone_number: Option<bool>,
         /// `deepLinkHasText` (id 1).
@@ -56583,6 +64326,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(7, self.dedup_key);
             fields.boolean(2, self.deep_link_has_phone_number);
             fields.boolean(1, self.deep_link_has_text);
             fields.boolean(4, self.deep_link_has_username);
@@ -56592,6 +64336,8 @@ pub mod events {
         }
     }
 
+    /// Includes historical optional fields retained for SDK compatibility;
+    /// their provenance is recorded in `wam-retained-fields.json`, not the current capture.
     /// `Daily`: WAM event 1158 on the `regular` channel.
     ///
     /// Declared in `WAWebDailyWamEvent`. Sampling weights `[1, 1, 1]` as the catalog lists them;
@@ -56681,6 +64427,8 @@ pub mod events {
         pub daily_passkey_count: Option<i64>,
         /// `dbAddressbookTableSize` (id 206).
         pub db_addressbook_table_size: Option<i64>,
+        /// `dedupKey` (id 263).
+        pub dedup_key: Option<i64>,
         /// `defaultAfterReadDuration` (id 248).
         pub default_after_read_duration: Option<i64>,
         /// `defaultAfterReadEnabled` (id 249).
@@ -56719,6 +64467,8 @@ pub mod events {
         pub has_username_pin: Option<bool>,
         /// `inNetworkContactsSize` (id 190).
         pub in_network_contacts_size: Option<i64>,
+        /// `inNetworkUniqueLidContactsSize` (id 264).
+        pub in_network_unique_lid_contacts_size: Option<i64>,
         /// `installedAnimatedStickerPackCount` (id 116).
         pub installed_animated_sticker_pack_count: Option<i64>,
         /// `installedAnimatedThirdPartyStickerPackCount` (id 137).
@@ -56873,8 +64623,202 @@ pub mod events {
         pub profile_links_count: Option<i64>,
         /// `receiptsEnabled` (id 8).
         pub receipts_enabled: Option<bool>,
+        /// `receivedExperienceIds` (id 262).
+        pub received_experience_ids: Option<String>,
         /// `secretCodeActive` (id 172).
         pub secret_code_active: Option<bool>,
+        /// `sgAuthTokenDurabilityUncertainCount` (id 269).
+        pub sg_auth_token_durability_uncertain_count: Option<i64>,
+        /// `sgAuthTokenLegacyCount` (id 270).
+        pub sg_auth_token_legacy_count: Option<i64>,
+        /// `sgAuthTokenMigratedSecureOnlyCount` (id 271).
+        pub sg_auth_token_migrated_secure_only_count: Option<i64>,
+        /// `sgAuthTokenMigratedWithBackupCount` (id 272).
+        pub sg_auth_token_migrated_with_backup_count: Option<i64>,
+        /// `sgAuthTokenMigrationUnknownCount` (id 273).
+        pub sg_auth_token_migration_unknown_count: Option<i64>,
+        /// `sgAuthTokenPreparedUnverifiedCount` (id 274).
+        pub sg_auth_token_prepared_unverified_count: Option<i64>,
+        /// `sgAuthTokenPresentCount` (id 275).
+        pub sg_auth_token_present_count: Option<i64>,
+        /// `sgAuthTokenUnknownPresenceCount` (id 276).
+        pub sg_auth_token_unknown_presence_count: Option<i64>,
+        /// `sgCredentialApplicability` (id 277).
+        pub sg_credential_applicability: Option<enums::SgCredentialApplicabilityType>,
+        /// `sgCredentialDaysSinceProgress` (id 278).
+        pub sg_credential_days_since_progress: Option<i64>,
+        /// `sgCredentialIntervalDurationMs` (id 279).
+        pub sg_credential_interval_duration_ms: Option<i64>,
+        /// `sgCredentialIntervalQuality` (id 280).
+        pub sg_credential_interval_quality: Option<enums::SgCredentialIntervalQualityType>,
+        /// `sgCredentialInventoryComplete` (id 281).
+        pub sg_credential_inventory_complete: Option<bool>,
+        /// `sgCredentialInventoryConsistent` (id 282).
+        pub sg_credential_inventory_consistent: Option<bool>,
+        /// `sgCredentialLastSweepAgeMs` (id 283).
+        pub sg_credential_last_sweep_age_ms: Option<i64>,
+        /// `sgCredentialLastSweepComplete` (id 284).
+        pub sg_credential_last_sweep_complete: Option<bool>,
+        /// `sgCredentialLastSweepStatus` (id 285).
+        pub sg_credential_last_sweep_status: Option<enums::SgCredentialSweepStatusType>,
+        /// `sgCredentialMigrationStalled` (id 286).
+        pub sg_credential_migration_stalled: Option<bool>,
+        /// `sgCredentialProgressAnchor` (id 287).
+        pub sg_credential_progress_anchor: Option<enums::SgCredentialProgressAnchorType>,
+        /// `sgCredentialSnapshotAgeMs` (id 288).
+        pub sg_credential_snapshot_age_ms: Option<i64>,
+        /// `sgCredentialStorageState` (id 289).
+        pub sg_credential_storage_state: Option<enums::SgCredentialStorageStateType>,
+        /// `sgIntervalAuthTokenCacheReadCount` (id 290).
+        pub sg_interval_auth_token_cache_read_count: Option<i64>,
+        /// `sgIntervalAuthTokenFallbackUsedCount` (id 291).
+        pub sg_interval_auth_token_fallback_used_count: Option<i64>,
+        /// `sgIntervalAuthTokenSecureReadAttemptCount` (id 292).
+        pub sg_interval_auth_token_secure_read_attempt_count: Option<i64>,
+        /// `sgIntervalAuthTokenSecureReadFailureCount` (id 293).
+        pub sg_interval_auth_token_secure_read_failure_count: Option<i64>,
+        /// `sgIntervalAuthTokenSecureReadSuccessCount` (id 294).
+        pub sg_interval_auth_token_secure_read_success_count: Option<i64>,
+        /// `sgIntervalDeferredBlocklistedCount` (id 295).
+        pub sg_interval_deferred_blocklisted_count: Option<i64>,
+        /// `sgIntervalDeferredCount` (id 296).
+        pub sg_interval_deferred_count: Option<i64>,
+        /// `sgIntervalDeferredDegradedCount` (id 297).
+        pub sg_interval_deferred_degraded_count: Option<i64>,
+        /// `sgIntervalDeferredDispatchRejectedCount` (id 298).
+        pub sg_interval_deferred_dispatch_rejected_count: Option<i64>,
+        /// `sgIntervalDeferredIneligibleCount` (id 299).
+        pub sg_interval_deferred_ineligible_count: Option<i64>,
+        /// `sgIntervalDeferredMigrationDisabledCount` (id 300).
+        pub sg_interval_deferred_migration_disabled_count: Option<i64>,
+        /// `sgIntervalDeferredOwnershipSupersededCount` (id 301).
+        pub sg_interval_deferred_ownership_superseded_count: Option<i64>,
+        /// `sgIntervalFailureAuthenticationFailedCount` (id 302).
+        pub sg_interval_failure_authentication_failed_count: Option<i64>,
+        /// `sgIntervalFailureCacheNotReadyCount` (id 303).
+        pub sg_interval_failure_cache_not_ready_count: Option<i64>,
+        /// `sgIntervalFailureCommitFailedCount` (id 304).
+        pub sg_interval_failure_commit_failed_count: Option<i64>,
+        /// `sgIntervalFailureKeystoreFailureCount` (id 305).
+        pub sg_interval_failure_keystore_failure_count: Option<i64>,
+        /// `sgIntervalFailureMalformedEnvelopeCount` (id 306).
+        pub sg_interval_failure_malformed_envelope_count: Option<i64>,
+        /// `sgIntervalFailureMissingAliasCount` (id 307).
+        pub sg_interval_failure_missing_alias_count: Option<i64>,
+        /// `sgIntervalFailureUnsupportedVersionCount` (id 308).
+        pub sg_interval_failure_unsupported_version_count: Option<i64>,
+        /// `sgIntervalFallbackAttemptCount` (id 309).
+        pub sg_interval_fallback_attempt_count: Option<i64>,
+        /// `sgIntervalFallbackUnavailableCount` (id 310).
+        pub sg_interval_fallback_unavailable_count: Option<i64>,
+        /// `sgIntervalFallbackUsedCount` (id 311).
+        pub sg_interval_fallback_used_count: Option<i64>,
+        /// `sgIntervalKeystoreAttemptCount` (id 312).
+        pub sg_interval_keystore_attempt_count: Option<i64>,
+        /// `sgIntervalKeystoreIllegalProviderStateCount` (id 313).
+        pub sg_interval_keystore_illegal_provider_state_count: Option<i64>,
+        /// `sgIntervalKeystoreInvalidKeyOrParametersCount` (id 314).
+        pub sg_interval_keystore_invalid_key_or_parameters_count: Option<i64>,
+        /// `sgIntervalKeystoreIoOrLoadFailureCount` (id 315).
+        pub sg_interval_keystore_io_or_load_failure_count: Option<i64>,
+        /// `sgIntervalKeystoreOtherEnvironmentalCount` (id 316).
+        pub sg_interval_keystore_other_environmental_count: Option<i64>,
+        /// `sgIntervalKeystoreProviderUnavailableCount` (id 317).
+        pub sg_interval_keystore_provider_unavailable_count: Option<i64>,
+        /// `sgIntervalKeystoreUnrecoverableKeyCount` (id 318).
+        pub sg_interval_keystore_unrecoverable_key_count: Option<i64>,
+        /// `sgIntervalLastDurableReadCount` (id 319).
+        pub sg_interval_last_durable_read_count: Option<i64>,
+        /// `sgIntervalPackageKeyCacheReadCount` (id 320).
+        pub sg_interval_package_key_cache_read_count: Option<i64>,
+        /// `sgIntervalPackageKeyFallbackUsedCount` (id 321).
+        pub sg_interval_package_key_fallback_used_count: Option<i64>,
+        /// `sgIntervalPackageKeySecureReadAttemptCount` (id 322).
+        pub sg_interval_package_key_secure_read_attempt_count: Option<i64>,
+        /// `sgIntervalPackageKeySecureReadFailureCount` (id 323).
+        pub sg_interval_package_key_secure_read_failure_count: Option<i64>,
+        /// `sgIntervalPackageKeySecureReadSuccessCount` (id 324).
+        pub sg_interval_package_key_secure_read_success_count: Option<i64>,
+        /// `sgIntervalReadbackMismatchCount` (id 325).
+        pub sg_interval_readback_mismatch_count: Option<i64>,
+        /// `sgIntervalRequestTokenCacheReadCount` (id 326).
+        pub sg_interval_request_token_cache_read_count: Option<i64>,
+        /// `sgIntervalRequestTokenFallbackUsedCount` (id 327).
+        pub sg_interval_request_token_fallback_used_count: Option<i64>,
+        /// `sgIntervalRequestTokenSecureReadAttemptCount` (id 328).
+        pub sg_interval_request_token_secure_read_attempt_count: Option<i64>,
+        /// `sgIntervalRequestTokenSecureReadFailureCount` (id 329).
+        pub sg_interval_request_token_secure_read_failure_count: Option<i64>,
+        /// `sgIntervalRequestTokenSecureReadSuccessCount` (id 330).
+        pub sg_interval_request_token_secure_read_success_count: Option<i64>,
+        /// `sgIntervalSciekCacheReadCount` (id 331).
+        pub sg_interval_sciek_cache_read_count: Option<i64>,
+        /// `sgIntervalSciekFallbackUsedCount` (id 332).
+        pub sg_interval_sciek_fallback_used_count: Option<i64>,
+        /// `sgIntervalSciekSecureReadAttemptCount` (id 333).
+        pub sg_interval_sciek_secure_read_attempt_count: Option<i64>,
+        /// `sgIntervalSciekSecureReadFailureCount` (id 334).
+        pub sg_interval_sciek_secure_read_failure_count: Option<i64>,
+        /// `sgIntervalSciekSecureReadSuccessCount` (id 335).
+        pub sg_interval_sciek_secure_read_success_count: Option<i64>,
+        /// `sgIntervalTransitionSuppressedCount` (id 336).
+        pub sg_interval_transition_suppressed_count: Option<i64>,
+        /// `sgIntervalVerificationAttemptCount` (id 337).
+        pub sg_interval_verification_attempt_count: Option<i64>,
+        /// `sgIntervalVerificationFailureCount` (id 338).
+        pub sg_interval_verification_failure_count: Option<i64>,
+        /// `sgIntervalVerificationSuccessCount` (id 339).
+        pub sg_interval_verification_success_count: Option<i64>,
+        /// `sgIntervalWriteFailureCount` (id 340).
+        pub sg_interval_write_failure_count: Option<i64>,
+        /// `sgPackageKeyDurabilityUncertainCount` (id 341).
+        pub sg_package_key_durability_uncertain_count: Option<i64>,
+        /// `sgPackageKeyLegacyCount` (id 342).
+        pub sg_package_key_legacy_count: Option<i64>,
+        /// `sgPackageKeyMigratedSecureOnlyCount` (id 343).
+        pub sg_package_key_migrated_secure_only_count: Option<i64>,
+        /// `sgPackageKeyMigratedWithBackupCount` (id 344).
+        pub sg_package_key_migrated_with_backup_count: Option<i64>,
+        /// `sgPackageKeyMigrationUnknownCount` (id 345).
+        pub sg_package_key_migration_unknown_count: Option<i64>,
+        /// `sgPackageKeyPreparedUnverifiedCount` (id 346).
+        pub sg_package_key_prepared_unverified_count: Option<i64>,
+        /// `sgPackageKeyPresentCount` (id 347).
+        pub sg_package_key_present_count: Option<i64>,
+        /// `sgPackageKeyUnknownPresenceCount` (id 348).
+        pub sg_package_key_unknown_presence_count: Option<i64>,
+        /// `sgRequestTokenDurabilityUncertainCount` (id 349).
+        pub sg_request_token_durability_uncertain_count: Option<i64>,
+        /// `sgRequestTokenLegacyCount` (id 350).
+        pub sg_request_token_legacy_count: Option<i64>,
+        /// `sgRequestTokenMigratedSecureOnlyCount` (id 351).
+        pub sg_request_token_migrated_secure_only_count: Option<i64>,
+        /// `sgRequestTokenMigratedWithBackupCount` (id 352).
+        pub sg_request_token_migrated_with_backup_count: Option<i64>,
+        /// `sgRequestTokenMigrationUnknownCount` (id 353).
+        pub sg_request_token_migration_unknown_count: Option<i64>,
+        /// `sgRequestTokenPreparedUnverifiedCount` (id 354).
+        pub sg_request_token_prepared_unverified_count: Option<i64>,
+        /// `sgRequestTokenPresentCount` (id 355).
+        pub sg_request_token_present_count: Option<i64>,
+        /// `sgRequestTokenUnknownPresenceCount` (id 356).
+        pub sg_request_token_unknown_presence_count: Option<i64>,
+        /// `sgSciekDurabilityUncertainCount` (id 357).
+        pub sg_sciek_durability_uncertain_count: Option<i64>,
+        /// `sgSciekLegacyCount` (id 358).
+        pub sg_sciek_legacy_count: Option<i64>,
+        /// `sgSciekMigratedSecureOnlyCount` (id 359).
+        pub sg_sciek_migrated_secure_only_count: Option<i64>,
+        /// `sgSciekMigratedWithBackupCount` (id 360).
+        pub sg_sciek_migrated_with_backup_count: Option<i64>,
+        /// `sgSciekMigrationUnknownCount` (id 361).
+        pub sg_sciek_migration_unknown_count: Option<i64>,
+        /// `sgSciekPreparedUnverifiedCount` (id 362).
+        pub sg_sciek_prepared_unverified_count: Option<i64>,
+        /// `sgSciekPresentCount` (id 363).
+        pub sg_sciek_present_count: Option<i64>,
+        /// `sgSciekUnknownPresenceCount` (id 364).
+        pub sg_sciek_unknown_presence_count: Option<i64>,
         /// `showMetaAiButtonSetting` (id 173).
         pub show_meta_ai_button_setting: Option<bool>,
         /// `simMcc` (id 2).
@@ -56929,6 +64873,10 @@ pub mod events {
         pub video_folder_file_count: Option<i64>,
         /// `videoFolderSize` (id 22).
         pub video_folder_size: Option<i64>,
+        /// `webPermissionCamera` (id 267).
+        pub web_permission_camera: Option<enums::WebPermissionState>,
+        /// `webPermissionMic` (id 268).
+        pub web_permission_mic: Option<enums::WebPermissionState>,
         /// `webcContactsTableSize` (id 207).
         pub webc_contacts_table_size: Option<i64>,
         /// `webcFilteredContactsSize` (id 208).
@@ -56988,6 +64936,7 @@ pub mod events {
             fields.integer(219, self.count_limit_sharing_group_threads);
             fields.integer(247, self.daily_passkey_count);
             fields.integer(206, self.db_addressbook_table_size);
+            fields.integer(263, self.dedup_key);
             fields.integer(248, self.default_after_read_duration);
             fields.boolean(249, self.default_after_read_enabled);
             fields.integer(140, self.default_disappearing_duration);
@@ -57007,6 +64956,7 @@ pub mod events {
             fields.boolean(187, self.has_username);
             fields.boolean(222, self.has_username_pin);
             fields.integer(190, self.in_network_contacts_size);
+            fields.integer(264, self.in_network_unique_lid_contacts_size);
             fields.integer(116, self.installed_animated_sticker_pack_count);
             fields.integer(137, self.installed_animated_third_party_sticker_pack_count);
             fields.integer(115, self.installed_first_party_sticker_pack_count);
@@ -57112,7 +65062,116 @@ pub mod events {
             );
             fields.integer(211, self.profile_links_count);
             fields.boolean(8, self.receipts_enabled);
+            fields.string(262, self.received_experience_ids.as_deref());
             fields.boolean(172, self.secret_code_active);
+            fields.integer(269, self.sg_auth_token_durability_uncertain_count);
+            fields.integer(270, self.sg_auth_token_legacy_count);
+            fields.integer(271, self.sg_auth_token_migrated_secure_only_count);
+            fields.integer(272, self.sg_auth_token_migrated_with_backup_count);
+            fields.integer(273, self.sg_auth_token_migration_unknown_count);
+            fields.integer(274, self.sg_auth_token_prepared_unverified_count);
+            fields.integer(275, self.sg_auth_token_present_count);
+            fields.integer(276, self.sg_auth_token_unknown_presence_count);
+            fields.integer(277, self.sg_credential_applicability.map(|v| v.wire()));
+            fields.integer(278, self.sg_credential_days_since_progress);
+            fields.integer(279, self.sg_credential_interval_duration_ms);
+            fields.integer(280, self.sg_credential_interval_quality.map(|v| v.wire()));
+            fields.boolean(281, self.sg_credential_inventory_complete);
+            fields.boolean(282, self.sg_credential_inventory_consistent);
+            fields.integer(283, self.sg_credential_last_sweep_age_ms);
+            fields.boolean(284, self.sg_credential_last_sweep_complete);
+            fields.integer(285, self.sg_credential_last_sweep_status.map(|v| v.wire()));
+            fields.boolean(286, self.sg_credential_migration_stalled);
+            fields.integer(287, self.sg_credential_progress_anchor.map(|v| v.wire()));
+            fields.integer(288, self.sg_credential_snapshot_age_ms);
+            fields.integer(289, self.sg_credential_storage_state.map(|v| v.wire()));
+            fields.integer(290, self.sg_interval_auth_token_cache_read_count);
+            fields.integer(291, self.sg_interval_auth_token_fallback_used_count);
+            fields.integer(292, self.sg_interval_auth_token_secure_read_attempt_count);
+            fields.integer(293, self.sg_interval_auth_token_secure_read_failure_count);
+            fields.integer(294, self.sg_interval_auth_token_secure_read_success_count);
+            fields.integer(295, self.sg_interval_deferred_blocklisted_count);
+            fields.integer(296, self.sg_interval_deferred_count);
+            fields.integer(297, self.sg_interval_deferred_degraded_count);
+            fields.integer(298, self.sg_interval_deferred_dispatch_rejected_count);
+            fields.integer(299, self.sg_interval_deferred_ineligible_count);
+            fields.integer(300, self.sg_interval_deferred_migration_disabled_count);
+            fields.integer(301, self.sg_interval_deferred_ownership_superseded_count);
+            fields.integer(302, self.sg_interval_failure_authentication_failed_count);
+            fields.integer(303, self.sg_interval_failure_cache_not_ready_count);
+            fields.integer(304, self.sg_interval_failure_commit_failed_count);
+            fields.integer(305, self.sg_interval_failure_keystore_failure_count);
+            fields.integer(306, self.sg_interval_failure_malformed_envelope_count);
+            fields.integer(307, self.sg_interval_failure_missing_alias_count);
+            fields.integer(308, self.sg_interval_failure_unsupported_version_count);
+            fields.integer(309, self.sg_interval_fallback_attempt_count);
+            fields.integer(310, self.sg_interval_fallback_unavailable_count);
+            fields.integer(311, self.sg_interval_fallback_used_count);
+            fields.integer(312, self.sg_interval_keystore_attempt_count);
+            fields.integer(313, self.sg_interval_keystore_illegal_provider_state_count);
+            fields.integer(
+                314,
+                self.sg_interval_keystore_invalid_key_or_parameters_count,
+            );
+            fields.integer(315, self.sg_interval_keystore_io_or_load_failure_count);
+            fields.integer(316, self.sg_interval_keystore_other_environmental_count);
+            fields.integer(317, self.sg_interval_keystore_provider_unavailable_count);
+            fields.integer(318, self.sg_interval_keystore_unrecoverable_key_count);
+            fields.integer(319, self.sg_interval_last_durable_read_count);
+            fields.integer(320, self.sg_interval_package_key_cache_read_count);
+            fields.integer(321, self.sg_interval_package_key_fallback_used_count);
+            fields.integer(322, self.sg_interval_package_key_secure_read_attempt_count);
+            fields.integer(323, self.sg_interval_package_key_secure_read_failure_count);
+            fields.integer(324, self.sg_interval_package_key_secure_read_success_count);
+            fields.integer(325, self.sg_interval_readback_mismatch_count);
+            fields.integer(326, self.sg_interval_request_token_cache_read_count);
+            fields.integer(327, self.sg_interval_request_token_fallback_used_count);
+            fields.integer(
+                328,
+                self.sg_interval_request_token_secure_read_attempt_count,
+            );
+            fields.integer(
+                329,
+                self.sg_interval_request_token_secure_read_failure_count,
+            );
+            fields.integer(
+                330,
+                self.sg_interval_request_token_secure_read_success_count,
+            );
+            fields.integer(331, self.sg_interval_sciek_cache_read_count);
+            fields.integer(332, self.sg_interval_sciek_fallback_used_count);
+            fields.integer(333, self.sg_interval_sciek_secure_read_attempt_count);
+            fields.integer(334, self.sg_interval_sciek_secure_read_failure_count);
+            fields.integer(335, self.sg_interval_sciek_secure_read_success_count);
+            fields.integer(336, self.sg_interval_transition_suppressed_count);
+            fields.integer(337, self.sg_interval_verification_attempt_count);
+            fields.integer(338, self.sg_interval_verification_failure_count);
+            fields.integer(339, self.sg_interval_verification_success_count);
+            fields.integer(340, self.sg_interval_write_failure_count);
+            fields.integer(341, self.sg_package_key_durability_uncertain_count);
+            fields.integer(342, self.sg_package_key_legacy_count);
+            fields.integer(343, self.sg_package_key_migrated_secure_only_count);
+            fields.integer(344, self.sg_package_key_migrated_with_backup_count);
+            fields.integer(345, self.sg_package_key_migration_unknown_count);
+            fields.integer(346, self.sg_package_key_prepared_unverified_count);
+            fields.integer(347, self.sg_package_key_present_count);
+            fields.integer(348, self.sg_package_key_unknown_presence_count);
+            fields.integer(349, self.sg_request_token_durability_uncertain_count);
+            fields.integer(350, self.sg_request_token_legacy_count);
+            fields.integer(351, self.sg_request_token_migrated_secure_only_count);
+            fields.integer(352, self.sg_request_token_migrated_with_backup_count);
+            fields.integer(353, self.sg_request_token_migration_unknown_count);
+            fields.integer(354, self.sg_request_token_prepared_unverified_count);
+            fields.integer(355, self.sg_request_token_present_count);
+            fields.integer(356, self.sg_request_token_unknown_presence_count);
+            fields.integer(357, self.sg_sciek_durability_uncertain_count);
+            fields.integer(358, self.sg_sciek_legacy_count);
+            fields.integer(359, self.sg_sciek_migrated_secure_only_count);
+            fields.integer(360, self.sg_sciek_migrated_with_backup_count);
+            fields.integer(361, self.sg_sciek_migration_unknown_count);
+            fields.integer(362, self.sg_sciek_prepared_unverified_count);
+            fields.integer(363, self.sg_sciek_present_count);
+            fields.integer(364, self.sg_sciek_unknown_presence_count);
             fields.boolean(173, self.show_meta_ai_button_setting);
             fields.integer(2, self.sim_mcc);
             fields.integer(3, self.sim_mnc);
@@ -57140,6 +65199,8 @@ pub mod events {
             fields.integer(246, self.verified_profile_links_count);
             fields.integer(23, self.video_folder_file_count);
             fields.integer(22, self.video_folder_size);
+            fields.integer(267, self.web_permission_camera.map(|v| v.wire()));
+            fields.integer(268, self.web_permission_mic.map(|v| v.wire()));
             fields.integer(207, self.webc_contacts_table_size);
             fields.integer(208, self.webc_filtered_contacts_size);
         }
@@ -57151,6 +65212,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct WebcEmojiOpen {
+        /// `dedupKey` (id 2).
+        pub dedup_key: Option<i64>,
         /// `webcEmojiOpenTab` (id 1).
         pub webc_emoji_open_tab: Option<String>,
     }
@@ -57163,6 +65226,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(2, self.dedup_key);
             fields.string(1, self.webc_emoji_open_tab.as_deref());
         }
     }
@@ -57179,6 +65243,8 @@ pub mod events {
         pub cid: Option<String>,
         /// `containsPrompt` (id 19).
         pub contains_prompt: Option<bool>,
+        /// `dedupKey` (id 63).
+        pub dedup_key: Option<i64>,
         /// `defaultStatusPrivacySetting` (id 6).
         pub default_status_privacy_setting: Option<enums::PrivacySettingsValueType>,
         /// `dualUploadPairedMediaId` (id 44).
@@ -57308,6 +65374,7 @@ pub mod events {
             fields.integer(57, self.channel_status_id);
             fields.string(58, self.cid.as_deref());
             fields.boolean(19, self.contains_prompt);
+            fields.integer(63, self.dedup_key);
             fields.integer(6, self.default_status_privacy_setting.map(|v| v.wire()));
             fields.string(44, self.dual_upload_paired_media_id.as_deref());
             fields.boolean(15, self.editable);
@@ -57375,6 +65442,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct StatusReply {
+        /// `dedupKey` (id 27).
+        pub dedup_key: Option<i64>,
         /// `isMentioned` (id 7).
         pub is_mentioned: Option<bool>,
         /// `isPosterBiz` (id 4).
@@ -57433,6 +65502,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(27, self.dedup_key);
             fields.boolean(7, self.is_mentioned);
             fields.boolean(4, self.is_poster_biz);
             fields.boolean(6, self.is_poster_in_address_book);
@@ -57478,6 +65548,8 @@ pub mod events {
         pub contact_collection_size: Option<i64>,
         /// `contactDbSize` (id 20).
         pub contact_db_size: Option<i64>,
+        /// `dedupKey` (id 28).
+        pub dedup_key: Option<i64>,
         /// `isForeground` (id 13).
         pub is_foreground: Option<bool>,
         /// `jsHeapSizeLimit` (id 9).
@@ -57516,6 +65588,7 @@ pub mod events {
             fields.integer(18, self.chat_db_size);
             fields.integer(19, self.contact_collection_size);
             fields.integer(20, self.contact_db_size);
+            fields.integer(28, self.dedup_key);
             fields.boolean(13, self.is_foreground);
             fields.integer(9, self.js_heap_size_limit);
             fields.integer(24, self.message_collection_size);
@@ -57536,6 +65609,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct WebcMediaLoad {
+        /// `dedupKey` (id 3).
+        pub dedup_key: Option<i64>,
         /// `webcMediaLoadResult` (id 2).
         pub webc_media_load_result: Option<enums::WebcMediaLoadResultCode>,
         /// `webcMediaLoadT` (id 1). A duration in milliseconds.
@@ -57550,6 +65625,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(3, self.dedup_key);
             fields.integer(2, self.webc_media_load_result.map(|v| v.wire()));
             fields.integer(1, self.webc_media_load_t);
         }
@@ -57561,6 +65637,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct StatusRevoke {
+        /// `dedupKey` (id 7).
+        pub dedup_key: Option<i64>,
         /// `mediaType` (id 2).
         pub media_type: Option<enums::MediaType>,
         /// `statusId` (id 4).
@@ -57583,6 +65661,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(7, self.dedup_key);
             fields.integer(2, self.media_type.map(|v| v.wire()));
             fields.string(4, self.status_id.as_deref());
             fields.integer(3, self.status_life_t);
@@ -57602,6 +65681,8 @@ pub mod events {
         pub app_context: Option<String>,
         /// `appContextBitfield` (id 15).
         pub app_context_bitfield: Option<i64>,
+        /// `dedupKey` (id 17).
+        pub dedup_key: Option<i64>,
         /// `hasVerifiedNumber` (id 7).
         pub has_verified_number: Option<bool>,
         /// `numMessages` (id 8).
@@ -57630,6 +65711,7 @@ pub mod events {
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.string(14, self.app_context.as_deref());
             fields.integer(15, self.app_context_bitfield);
+            fields.integer(17, self.dedup_key);
             fields.boolean(7, self.has_verified_number);
             fields.number(8, self.num_messages);
             fields.number(3, self.private_bytes);
@@ -57647,6 +65729,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SendRevokeMessage {
+        /// `dedupKey` (id 4).
+        pub dedup_key: Option<i64>,
         /// `messageMediaType` (id 2).
         pub message_media_type: Option<enums::MediaType>,
         /// `messageType` (id 1).
@@ -57663,6 +65747,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(4, self.dedup_key);
             fields.integer(2, self.message_media_type.map(|v| v.wire()));
             fields.integer(1, self.message_type.map(|v| v.wire()));
             fields.integer(3, self.revoke_send_delay);
@@ -57675,6 +65760,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct WebcAssetLoad {
+        /// `dedupKey` (id 6).
+        pub dedup_key: Option<i64>,
         /// `webcAssetCacheType` (id 4).
         pub webc_asset_cache_type: Option<enums::WebcAssetCacheTypeCode>,
         /// `webcAssetFromCache` (id 2).
@@ -57695,6 +65782,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(6, self.dedup_key);
             fields.integer(4, self.webc_asset_cache_type.map(|v| v.wire()));
             fields.boolean(2, self.webc_asset_from_cache);
             fields.integer(3, self.webc_asset_load_t);
@@ -57709,6 +65797,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BusinessMute {
+        /// `dedupKey` (id 3).
+        pub dedup_key: Option<i64>,
         /// `muteT` (id 2). A duration in milliseconds.
         pub mute_t: Option<i64>,
         /// `muteeId` (id 1).
@@ -57723,6 +65813,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(3, self.dedup_key);
             fields.integer(2, self.mute_t);
             fields.string(1, self.mutee_id.as_deref());
         }
@@ -57734,6 +65825,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct BusinessUnmute {
+        /// `dedupKey` (id 2).
+        pub dedup_key: Option<i64>,
         /// `muteeId` (id 1).
         pub mutee_id: Option<String>,
     }
@@ -57746,6 +65839,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(2, self.dedup_key);
             fields.string(1, self.mutee_id.as_deref());
         }
     }
@@ -57756,6 +65850,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct UserActivity {
+        /// `dedupKey` (id 8).
+        pub dedup_key: Option<i64>,
         /// `userActivityBitmapHigh` (id 4).
         pub user_activity_bitmap_high: Option<i64>,
         /// `userActivityBitmapLen` (id 5).
@@ -57780,6 +65876,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(8, self.dedup_key);
             fields.integer(4, self.user_activity_bitmap_high);
             fields.integer(5, self.user_activity_bitmap_len);
             fields.integer(3, self.user_activity_bitmap_low);
@@ -57800,6 +65897,8 @@ pub mod events {
         pub app_session_id: Option<String>,
         /// `customLabelTitle` (id 9).
         pub custom_label_title: Option<String>,
+        /// `dedupKey` (id 21).
+        pub dedup_key: Option<i64>,
         /// `entryPointConversionSource` (id 10).
         pub entry_point_conversion_source: Option<String>,
         /// `extraAttributes` (id 17).
@@ -57844,6 +65943,7 @@ pub mod events {
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.string(16, self.app_session_id.as_deref());
             fields.string(9, self.custom_label_title.as_deref());
+            fields.integer(21, self.dedup_key);
             fields.string(10, self.entry_point_conversion_source.as_deref());
             fields.string(17, self.extra_attributes.as_deref());
             fields.integer(5, self.items_labeled_count);
@@ -57871,6 +65971,8 @@ pub mod events {
     pub struct EditBusinessProfile {
         /// `businessProfileEntryPoint` (id 10).
         pub business_profile_entry_point: Option<enums::BusinessProfileEntryPoint>,
+        /// `dedupKey` (id 14).
+        pub dedup_key: Option<i64>,
         /// `editBusinessProfileSessionId` (id 2).
         pub edit_business_profile_session_id: Option<String>,
         /// `editProfileAction` (id 1).
@@ -57906,6 +66008,7 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(10, self.business_profile_entry_point.map(|v| v.wire()));
+            fields.integer(14, self.dedup_key);
             fields.string(2, self.edit_business_profile_session_id.as_deref());
             fields.integer(1, self.edit_profile_action.map(|v| v.wire()));
             fields.integer(9, self.edit_profile_action_field.map(|v| v.wire()));
@@ -57933,6 +66036,8 @@ pub mod events {
         pub attachment_image_count: Option<i64>,
         /// `attachmentVideoCount` (id 6).
         pub attachment_video_count: Option<i64>,
+        /// `dedupKey` (id 21).
+        pub dedup_key: Option<i64>,
         /// `isSmartDefault` (id 10).
         pub is_smart_default: Option<bool>,
         /// `labelThreadId` (id 12).
@@ -57978,6 +66083,7 @@ pub mod events {
             fields.integer(7, self.attachment_gif_count);
             fields.integer(5, self.attachment_image_count);
             fields.integer(6, self.attachment_video_count);
+            fields.integer(21, self.dedup_key);
             fields.boolean(10, self.is_smart_default);
             fields.string(12, self.label_thread_id.as_deref());
             fields.integer(16, self.last_message_direction.map(|v| v.wire()));
@@ -58003,6 +66109,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct WebcStorageStat {
+        /// `dedupKey` (id 5).
+        pub dedup_key: Option<i64>,
         /// `webcAgeOfStorage` (id 3).
         pub webc_age_of_storage: Option<i64>,
         /// `webcPackingEnabled` (id 4).
@@ -58021,6 +66129,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(5, self.dedup_key);
             fields.integer(3, self.webc_age_of_storage);
             fields.boolean(4, self.webc_packing_enabled);
             fields.integer(2, self.webc_storage_quota);
@@ -58042,6 +66151,8 @@ pub mod events {
         pub business_profile_jid: Option<String>,
         /// `catalogSessionId` (id 6).
         pub catalog_session_id: Option<String>,
+        /// `dedupKey` (id 13).
+        pub dedup_key: Option<i64>,
         /// `hasCoverPhoto` (id 12).
         pub has_cover_photo: Option<bool>,
         /// `isProfileLinked` (id 11).
@@ -58072,6 +66183,7 @@ pub mod events {
             fields.integer(10, self.biz_ig_size.map(|v| v.wire()));
             fields.string(3, self.business_profile_jid.as_deref());
             fields.string(6, self.catalog_session_id.as_deref());
+            fields.integer(13, self.dedup_key);
             fields.boolean(12, self.has_cover_photo);
             fields.boolean(11, self.is_profile_linked);
             fields.boolean(7, self.is_self_view);
@@ -58095,6 +66207,8 @@ pub mod events {
         pub banner_operation: Option<enums::BannerOperations>,
         /// `bannerType` (id 1).
         pub banner_type: Option<enums::BannerTypes>,
+        /// `dedupKey` (id 6).
+        pub dedup_key: Option<i64>,
         /// `deviceId` (id 4).
         pub device_id: Option<String>,
         /// `notificationLogId` (id 5).
@@ -58112,81 +66226,9 @@ pub mod events {
             fields.string(3, self.banner_id.as_deref());
             fields.integer(2, self.banner_operation.map(|v| v.wire()));
             fields.integer(1, self.banner_type.map(|v| v.wire()));
+            fields.integer(6, self.dedup_key);
             fields.string(4, self.device_id.as_deref());
             fields.string(5, self.notification_log_id.as_deref());
-        }
-    }
-
-    /// `MediaStreamPlayback`: WAM event 1584 on the `regular` channel.
-    ///
-    /// Declared in `WAWebMediaStreamPlaybackWamEvent`. Sampling weights `[1, 1, 1]` as the catalog lists them;
-    /// the weight a buffer carries can be overridden at runtime.
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct MediaStreamPlayback {
-        /// `bytesDownloadedStart` (id 4).
-        pub bytes_downloaded_start: Option<f64>,
-        /// `bytesTransferred` (id 5).
-        pub bytes_transferred: Option<f64>,
-        /// `didPlay` (id 15).
-        pub did_play: Option<bool>,
-        /// `forcedPlayCount` (id 12).
-        pub forced_play_count: Option<i64>,
-        /// `initialBufferingT` (id 7). A duration in milliseconds.
-        pub initial_buffering_t: Option<i64>,
-        /// `mediaSize` (id 2).
-        pub media_size: Option<f64>,
-        /// `mediaType` (id 3).
-        pub media_type: Option<enums::MediaType>,
-        /// `overallPlayT` (id 10). A duration in milliseconds.
-        pub overall_play_t: Option<i64>,
-        /// `overallT` (id 1). A duration in milliseconds.
-        pub overall_t: Option<i64>,
-        /// `playbackCount` (id 14).
-        pub playback_count: Option<i64>,
-        /// `playbackError` (id 17).
-        pub playback_error: Option<i64>,
-        /// `playbackOrigin` (id 16).
-        pub playback_origin: Option<enums::PlaybackOriginType>,
-        /// `playbackState` (id 11).
-        pub playback_state: Option<enums::PlaybackStateType>,
-        /// `seekCount` (id 13).
-        pub seek_count: Option<i64>,
-        /// `statusId` (id 18).
-        pub status_id: Option<String>,
-        /// `totalRebufferingCount` (id 9).
-        pub total_rebuffering_count: Option<i64>,
-        /// `totalRebufferingT` (id 8). A duration in milliseconds.
-        pub total_rebuffering_t: Option<i64>,
-        /// `videoDuration` (id 6).
-        pub video_duration: Option<i64>,
-    }
-
-    impl WamEvent for MediaStreamPlayback {
-        const NAME: &'static str = "MediaStreamPlayback";
-        const CODE: u32 = 1584;
-        const CHANNEL: Channel = Channel::Regular;
-        const WEIGHTS: [u32; 3] = [1, 1, 1];
-        const PRIVATE_STATS_ID: Option<i64> = None;
-
-        fn encode(&self, fields: &mut EventFields<'_>) {
-            fields.number(4, self.bytes_downloaded_start);
-            fields.number(5, self.bytes_transferred);
-            fields.boolean(15, self.did_play);
-            fields.integer(12, self.forced_play_count);
-            fields.integer(7, self.initial_buffering_t);
-            fields.number(2, self.media_size);
-            fields.integer(3, self.media_type.map(|v| v.wire()));
-            fields.integer(10, self.overall_play_t);
-            fields.integer(1, self.overall_t);
-            fields.integer(14, self.playback_count);
-            fields.integer(17, self.playback_error);
-            fields.integer(16, self.playback_origin.map(|v| v.wire()));
-            fields.integer(11, self.playback_state.map(|v| v.wire()));
-            fields.integer(13, self.seek_count);
-            fields.string(18, self.status_id.as_deref());
-            fields.integer(9, self.total_rebuffering_count);
-            fields.integer(8, self.total_rebuffering_t);
-            fields.integer(6, self.video_duration);
         }
     }
 
@@ -58204,12 +66246,16 @@ pub mod events {
         pub batch_size: Option<i64>,
         /// `connectionType` (id 43).
         pub connection_type: Option<enums::ConnectionType>,
+        /// `containerType` (id 66).
+        pub container_type: Option<enums::MediaContainerType>,
         /// `debugMediaException` (id 34).
         pub debug_media_exception: Option<String>,
         /// `debugMediaIp` (id 32).
         pub debug_media_ip: Option<String>,
         /// `debugUrl` (id 33).
         pub debug_url: Option<String>,
+        /// `dedupKey` (id 65).
+        pub dedup_key: Option<i64>,
         /// `estimatedBandwidth` (id 45).
         pub estimated_bandwidth: Option<f64>,
         /// `estimatedBandwidthV2` (id 61).
@@ -58300,6 +66346,10 @@ pub mod events {
         pub resume_is_reuse: Option<bool>,
         /// `resumeNetworkT` (id 18). A duration in milliseconds.
         pub resume_network_t: Option<i64>,
+        /// `streamingAbandonReason` (id 67).
+        pub streaming_abandon_reason: Option<enums::StreamingAbandonReasonType>,
+        /// `streamingUploadOutcome` (id 68).
+        pub streaming_upload_outcome: Option<enums::StreamingUploadOutcomeType>,
         /// `uploadBytesTransferred` (id 27).
         pub upload_bytes_transferred: Option<f64>,
         /// `uploadConnectT` (id 22). A duration in milliseconds.
@@ -58334,9 +66384,11 @@ pub mod events {
             fields.integer(64, self.app_context_bitfield);
             fields.integer(57, self.batch_size);
             fields.integer(43, self.connection_type.map(|v| v.wire()));
+            fields.integer(66, self.container_type.map(|v| v.wire()));
             fields.string(34, self.debug_media_exception.as_deref());
             fields.string(32, self.debug_media_ip.as_deref());
             fields.string(33, self.debug_url.as_deref());
+            fields.integer(65, self.dedup_key);
             fields.number(45, self.estimated_bandwidth);
             fields.number(61, self.estimated_bandwidth_v2);
             fields.integer(55, self.file_height);
@@ -58382,6 +66434,8 @@ pub mod events {
             fields.integer(20, self.resume_http_code);
             fields.boolean(19, self.resume_is_reuse);
             fields.integer(18, self.resume_network_t);
+            fields.integer(67, self.streaming_abandon_reason.map(|v| v.wire()));
+            fields.integer(68, self.streaming_upload_outcome.map(|v| v.wire()));
             fields.number(27, self.upload_bytes_transferred);
             fields.integer(22, self.upload_connect_t);
             fields.integer(25, self.upload_http_code);
@@ -58413,6 +66467,8 @@ pub mod events {
         pub client_message_id: Option<String>,
         /// `connectionType` (id 31).
         pub connection_type: Option<enums::ConnectionType>,
+        /// `containerType` (id 75).
+        pub container_type: Option<enums::MediaContainerType>,
         /// `daysSinceReceive` (id 46).
         pub days_since_receive: Option<i64>,
         /// `debugMediaException` (id 24).
@@ -58421,6 +66477,8 @@ pub mod events {
         pub debug_media_ip: Option<String>,
         /// `debugUrl` (id 23).
         pub debug_url: Option<String>,
+        /// `dedupKey` (id 73).
+        pub dedup_key: Option<i64>,
         /// `deviceCount` (id 49).
         pub device_count: Option<i64>,
         /// `downloadBytesTransferred` (id 20).
@@ -58447,6 +66505,8 @@ pub mod events {
         pub estimated_bandwidth: Option<f64>,
         /// `estimatedBandwidthV2` (id 59).
         pub estimated_bandwidth_v2: Option<f64>,
+        /// `experienceIds` (id 71).
+        pub experience_ids: Option<String>,
         /// `expressPathBytesSaved` (id 42).
         pub express_path_bytes_saved: Option<f64>,
         /// `expressPathDownloadState` (id 56).
@@ -58475,6 +66535,8 @@ pub mod events {
         pub media_id: Option<i64>,
         /// `networkStack` (id 30).
         pub network_stack: Option<enums::NetworkStackType>,
+        /// `nonStreamingFallbackReason` (id 74).
+        pub non_streaming_fallback_reason: Option<enums::HashVerificationFailureType>,
         /// `overallAttemptCount` (id 4).
         pub overall_attempt_count: Option<i64>,
         /// `overallBackendStore` (id 39).
@@ -58523,6 +66585,8 @@ pub mod events {
         pub paired_media_type: Option<enums::PairedMediaType>,
         /// `prefetchOrder` (id 66).
         pub prefetch_order: Option<i64>,
+        /// `senderPlatform` (id 76).
+        pub sender_platform: Option<enums::PlatformType>,
         /// `sleepModeAffected` (id 51).
         pub sleep_mode_affected: Option<bool>,
         /// `statusId` (id 67).
@@ -58531,6 +66595,8 @@ pub mod events {
         pub streaming_used_non_streaming_fallback: Option<bool>,
         /// `timeDelayed` (id 54). A duration in milliseconds.
         pub time_delayed: Option<i64>,
+        /// `traceIdInt` (id 72).
+        pub trace_id_int: Option<i64>,
         /// `usedFallbackHint` (id 40).
         pub used_fallback_hint: Option<String>,
     }
@@ -58549,10 +66615,12 @@ pub mod events {
             fields.integer(65, self.app_context_bitfield);
             fields.string(50, self.client_message_id.as_deref());
             fields.integer(31, self.connection_type.map(|v| v.wire()));
+            fields.integer(75, self.container_type.map(|v| v.wire()));
             fields.integer(46, self.days_since_receive);
             fields.string(24, self.debug_media_exception.as_deref());
             fields.string(22, self.debug_media_ip.as_deref());
             fields.string(23, self.debug_url.as_deref());
+            fields.integer(73, self.dedup_key);
             fields.integer(49, self.device_count);
             fields.number(20, self.download_bytes_transferred);
             fields.integer(15, self.download_connect_t);
@@ -58566,6 +66634,7 @@ pub mod events {
             fields.integer(21, self.download_time_to_first_byte_t);
             fields.number(36, self.estimated_bandwidth);
             fields.number(59, self.estimated_bandwidth_v2);
+            fields.string(71, self.experience_ids.as_deref());
             fields.number(42, self.express_path_bytes_saved);
             fields.integer(56, self.express_path_download_state.map(|v| v.wire()));
             fields.integer(43, self.express_path_time_saved_ms);
@@ -58580,6 +66649,7 @@ pub mod events {
             fields.integer(57, self.max_thread_count);
             fields.integer(38, self.media_id);
             fields.integer(30, self.network_stack.map(|v| v.wire()));
+            fields.integer(74, self.non_streaming_fallback_reason.map(|v| v.wire()));
             fields.integer(4, self.overall_attempt_count);
             fields.integer(39, self.overall_backend_store.map(|v| v.wire()));
             fields.integer(10, self.overall_conn_block_fetch_t);
@@ -58604,10 +66674,12 @@ pub mod events {
             fields.integer(61, self.overall_user_visible_t);
             fields.integer(63, self.paired_media_type.map(|v| v.wire()));
             fields.integer(66, self.prefetch_order);
+            fields.integer(76, self.sender_platform.map(|v| v.wire()));
             fields.boolean(51, self.sleep_mode_affected);
             fields.string(67, self.status_id.as_deref());
             fields.boolean(70, self.streaming_used_non_streaming_fallback);
             fields.integer(54, self.time_delayed);
+            fields.integer(72, self.trace_id_int);
             fields.string(40, self.used_fallback_hint.as_deref());
         }
     }
@@ -58622,6 +66694,8 @@ pub mod events {
         pub action_type: Option<enums::ChatFilterActionTypes>,
         /// `activitySessionId` (id 6).
         pub activity_session_id: Option<String>,
+        /// `dedupKey` (id 16).
+        pub dedup_key: Option<i64>,
         /// `filterType` (id 2).
         pub filter_type: Option<enums::ChatFilterTypes>,
         /// `labelName` (id 11).
@@ -58660,6 +66734,7 @@ pub mod events {
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(1, self.action_type.map(|v| v.wire()));
             fields.string(6, self.activity_session_id.as_deref());
+            fields.integer(16, self.dedup_key);
             fields.integer(2, self.filter_type.map(|v| v.wire()));
             fields.string(11, self.label_name.as_deref());
             fields.integer(12, self.list_id);
@@ -58772,6 +66847,8 @@ pub mod events {
         pub commerce_msgs_received: Option<i64>,
         /// `commerceMsgsSent` (id 40).
         pub commerce_msgs_sent: Option<i64>,
+        /// `dedupKey` (id 265).
+        pub dedup_key: Option<i64>,
         /// `deviceLanguage` (id 219).
         pub device_language: Option<String>,
         /// `disappearingChatInitiator` (id 59).
@@ -59225,6 +67302,7 @@ pub mod events {
             fields.integer(126, self.comments_received);
             fields.integer(41, self.commerce_msgs_received);
             fields.integer(40, self.commerce_msgs_sent);
+            fields.integer(265, self.dedup_key);
             fields.string(219, self.device_language.as_deref());
             fields.integer(59, self.disappearing_chat_initiator.map(|v| v.wire()));
             fields.integer(151, self.document_messages_received);
@@ -59431,55 +67509,6 @@ pub mod events {
         }
     }
 
-    /// `StatusRowView`: WAM event 1656 on the `regular` channel.
-    ///
-    /// Declared in `WAWebStatusRowViewWamEvent`. Sampling weights `[1, 1, 1]` as the catalog lists them;
-    /// the weight a buffer carries can be overridden at runtime.
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct StatusRowView {
-        /// `psaCampaigns` (id 8).
-        pub psa_campaigns: Option<String>,
-        /// `statusRowEntryMethod` (id 5).
-        pub status_row_entry_method: Option<enums::StatusRowEntryMethod>,
-        /// `statusRowIndex` (id 4).
-        pub status_row_index: Option<i64>,
-        /// `statusRowSection` (id 3).
-        pub status_row_section: Option<enums::StatusRowSection>,
-        /// `statusRowUnreadItemCount` (id 7).
-        pub status_row_unread_item_count: Option<i64>,
-        /// `statusRowViewCount` (id 6).
-        pub status_row_view_count: Option<i64>,
-        /// `statusSessionId` (id 1).
-        pub status_session_id: Option<i64>,
-        /// `statusViewerSessionId` (id 2).
-        pub status_viewer_session_id: Option<i64>,
-        /// `unifiedSessionId` (id 9).
-        pub unified_session_id: Option<String>,
-        /// `updatesTabSessionId` (id 10).
-        pub updates_tab_session_id: Option<i64>,
-    }
-
-    impl WamEvent for StatusRowView {
-        const NAME: &'static str = "StatusRowView";
-        const CODE: u32 = 1656;
-        const CHANNEL: Channel = Channel::Regular;
-        const WEIGHTS: [u32; 3] = [1, 1, 1];
-        const PRIVATE_STATS_ID: Option<i64> = None;
-
-        fn encode(&self, fields: &mut EventFields<'_>) {
-            fields.string(8, self.psa_campaigns.as_deref());
-            fields.integer(5, self.status_row_entry_method.map(|v| v.wire()));
-            fields.integer(4, self.status_row_index);
-            fields.integer(3, self.status_row_section.map(|v| v.wire()));
-            fields.integer(7, self.status_row_unread_item_count);
-            fields.integer(6, self.status_row_view_count);
-            fields.integer(1, self.status_session_id);
-            fields.integer(2, self.status_viewer_session_id);
-            fields.string(9, self.unified_session_id.as_deref());
-            fields.integer(10, self.updates_tab_session_id);
-        }
-    }
-
     /// `StatusItemView`: WAM event 1658 on the `regular` channel.
     ///
     /// Declared in `WAWebStatusItemViewWamEvent`. Sampling weights `[1, 1, 1]` as the catalog lists them;
@@ -59488,6 +67517,8 @@ pub mod events {
     pub struct StatusItemView {
         /// `bytesDownloadedStartView` (id 47).
         pub bytes_downloaded_start_view: Option<f64>,
+        /// `dedupKey` (id 59).
+        pub dedup_key: Option<i64>,
         /// `estimatedBandwidth` (id 48).
         pub estimated_bandwidth: Option<f64>,
         /// `externalSourceDomainType` (id 34).
@@ -59599,6 +67630,7 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.number(47, self.bytes_downloaded_start_view);
+            fields.integer(59, self.dedup_key);
             fields.number(48, self.estimated_bandwidth);
             fields.integer(34, self.external_source_domain_type.map(|v| v.wire()));
             fields.boolean(35, self.is_already_downloaded);
@@ -59658,6 +67690,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct WebcLogin {
+        /// `dedupKey` (id 18).
+        pub dedup_key: Option<i64>,
         /// `webcBrowserNetworkType` (id 14).
         pub webc_browser_network_type: Option<String>,
         /// `webcBrowserStorageQuotaBytes` (id 15).
@@ -59702,6 +67736,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(18, self.dedup_key);
             fields.string(14, self.webc_browser_network_type.as_deref());
             fields.integer(15, self.webc_browser_storage_quota_bytes);
             fields.integer(16, self.webc_browser_storage_quota_used_bytes);
@@ -59736,6 +67771,8 @@ pub mod events {
         pub crashlog_type: Option<enums::CrashlogType>,
         /// `debug` (id 3).
         pub debug: Option<String>,
+        /// `dedupKey` (id 10).
+        pub dedup_key: Option<i64>,
         /// `extraDebug` (id 7).
         pub extra_debug: Option<String>,
         /// `mobileBuildId` (id 5).
@@ -59758,6 +67795,7 @@ pub mod events {
             fields.integer(8, self.crash_application_state.map(|v| v.wire()));
             fields.integer(6, self.crashlog_type.map(|v| v.wire()));
             fields.string(3, self.debug.as_deref());
+            fields.integer(10, self.dedup_key);
             fields.string(7, self.extra_debug.as_deref());
             fields.string(5, self.mobile_build_id.as_deref());
             fields.string(1, self.name.as_deref());
@@ -59771,6 +67809,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct WebcImgError {
+        /// `dedupKey` (id 2).
+        pub dedup_key: Option<i64>,
         /// `webcImgErrorCode` (id 1).
         pub webc_img_error_code: Option<f64>,
     }
@@ -59783,6 +67823,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(2, self.dedup_key);
             fields.number(1, self.webc_img_error_code);
         }
     }
@@ -59807,6 +67848,8 @@ pub mod events {
         pub connection_rtt: Option<i64>,
         /// `cpuMake` (id 38).
         pub cpu_make: Option<String>,
+        /// `dedupKey` (id 55).
+        pub dedup_key: Option<i64>,
         /// `deviceMemory` (id 39).
         pub device_memory: Option<String>,
         /// `extentionIds` (id 27).
@@ -59878,6 +67921,7 @@ pub mod events {
             fields.string(52, self.chrome_structure.as_deref());
             fields.integer(37, self.connection_rtt);
             fields.string(38, self.cpu_make.as_deref());
+            fields.integer(55, self.dedup_key);
             fields.string(39, self.device_memory.as_deref());
             fields.string(27, self.extention_ids.as_deref());
             fields.string(36, self.external_sources.as_deref());
@@ -59932,6 +67976,8 @@ pub mod events {
         pub collection_id: Option<String>,
         /// `collectionIndex` (id 15).
         pub collection_index: Option<String>,
+        /// `dedupKey` (id 25).
+        pub dedup_key: Option<i64>,
         /// `deepLinkOpenFrom` (id 8).
         pub deep_link_open_from: Option<enums::DeepLinkOpenFrom>,
         /// `entryPointConversionSource` (id 20).
@@ -59979,6 +68025,7 @@ pub mod events {
             fields.integer(18, self.collection_count);
             fields.string(14, self.collection_id.as_deref());
             fields.string(15, self.collection_index.as_deref());
+            fields.integer(25, self.dedup_key);
             fields.integer(8, self.deep_link_open_from.map(|v| v.wire()));
             fields.string(20, self.entry_point_conversion_source.as_deref());
             fields.integer(5, self.error_code);
@@ -60002,6 +68049,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ForwardSend {
+        /// `dedupKey` (id 29).
+        pub dedup_key: Option<i64>,
         /// `disappearingChatInitiator` (id 21).
         pub disappearing_chat_initiator: Option<enums::DisappearingChatInitiatorType>,
         /// `e2eCiphertextType` (id 12).
@@ -60016,10 +68065,14 @@ pub mod events {
         pub ephemerality_trigger_action: Option<enums::EphemeralityTriggerActionType>,
         /// `fastForwardEnabled` (id 5).
         pub fast_forward_enabled: Option<bool>,
+        /// `forwardIndividualRecipientCount` (id 30).
+        pub forward_individual_recipient_count: Option<i64>,
         /// `forwardOrigin` (id 28).
         pub forward_origin: Option<enums::ForwardOrigin>,
         /// `forwardPickerOrigin` (id 27).
         pub forward_picker_origin: Option<enums::ForwardPickerOrigin>,
+        /// `forwardRecipientCount` (id 31).
+        pub forward_recipient_count: Option<i64>,
         /// `isForwardedForward` (id 22).
         pub is_forwarded_forward: Option<bool>,
         /// `isFrequentlyForwarded` (id 14).
@@ -60066,6 +68119,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(29, self.dedup_key);
             fields.integer(21, self.disappearing_chat_initiator.map(|v| v.wire()));
             fields.integer(12, self.e2e_ciphertext_type.map(|v| v.wire()));
             fields.integer(11, self.e2e_ciphertext_version);
@@ -60073,8 +68127,10 @@ pub mod events {
             fields.integer(24, self.ephemerality_initiator.map(|v| v.wire()));
             fields.integer(25, self.ephemerality_trigger_action.map(|v| v.wire()));
             fields.boolean(5, self.fast_forward_enabled);
+            fields.integer(30, self.forward_individual_recipient_count);
             fields.integer(28, self.forward_origin.map(|v| v.wire()));
             fields.integer(27, self.forward_picker_origin.map(|v| v.wire()));
+            fields.integer(31, self.forward_recipient_count);
             fields.boolean(22, self.is_forwarded_forward);
             fields.boolean(14, self.is_frequently_forwarded);
             fields.boolean(10, self.media_caption_present);
@@ -60102,6 +68158,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct VideoTranscoder {
+        /// `dedupKey` (id 28).
+        pub dedup_key: Option<i64>,
         /// `sourceAudioBitRate` (id 12).
         pub source_audio_bit_rate: Option<f64>,
         /// `sourceAudioCodec` (id 23).
@@ -60166,6 +68224,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(28, self.dedup_key);
             fields.number(12, self.source_audio_bit_rate);
             fields.string(23, self.source_audio_codec.as_deref());
             fields.string(24, self.source_container_format.as_deref());
@@ -60202,6 +68261,10 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct StickerSend {
+        /// `dedupKey` (id 16).
+        pub dedup_key: Option<i64>,
+        /// `stickerHasSound` (id 17).
+        pub sticker_has_sound: Option<bool>,
         /// `stickerIsAi` (id 7).
         pub sticker_is_ai: Option<bool>,
         /// `stickerIsAnimated` (id 3).
@@ -60242,6 +68305,8 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(16, self.dedup_key);
+            fields.boolean(17, self.sticker_has_sound);
             fields.boolean(7, self.sticker_is_ai);
             fields.boolean(3, self.sticker_is_animated);
             fields.boolean(6, self.sticker_is_avatar);
@@ -60266,6 +68331,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct StickerAddToFavorite {
+        /// `dedupKey` (id 14).
+        pub dedup_key: Option<i64>,
         /// `stickerAddToFavoriteOrigin` (id 1).
         pub sticker_add_to_favorite_origin: Option<enums::StickerAddToFavoriteOriginType>,
         /// `stickerIsAi` (id 5).
@@ -60302,6 +68369,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(14, self.dedup_key);
             fields.integer(1, self.sticker_add_to_favorite_origin.map(|v| v.wire()));
             fields.boolean(5, self.sticker_is_ai);
             fields.boolean(3, self.sticker_is_animated);
@@ -60324,6 +68392,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct StickerPickerOpened {
+        /// `dedupKey` (id 2).
+        pub dedup_key: Option<i64>,
         /// `stickerPickerEntryPoint` (id 1).
         pub sticker_picker_entry_point: Option<enums::StickerPickerEntryPoint>,
     }
@@ -60336,6 +68406,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(2, self.dedup_key);
             fields.integer(1, self.sticker_picker_entry_point.map(|v| v.wire()));
         }
     }
@@ -60346,6 +68417,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct WebcMessageQuery {
+        /// `dedupKey` (id 22).
+        pub dedup_key: Option<i64>,
         /// `webcAudioMessageCount` (id 14).
         pub webc_audio_message_count: Option<i64>,
         /// `webcBrowserNetworkType` (id 1).
@@ -60396,6 +68469,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(22, self.dedup_key);
             fields.integer(14, self.webc_audio_message_count);
             fields.string(1, self.webc_browser_network_type.as_deref());
             fields.integer(20, self.webc_browser_storage_quota_bytes);
@@ -60425,6 +68499,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct WebcStatusSync {
+        /// `dedupKey` (id 8).
+        pub dedup_key: Option<i64>,
         /// `webcStatusMutedItemCount` (id 4).
         pub webc_status_muted_item_count: Option<i64>,
         /// `webcStatusMutedRowCount` (id 7).
@@ -60449,6 +68525,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(8, self.dedup_key);
             fields.integer(4, self.webc_status_muted_item_count);
             fields.integer(7, self.webc_status_muted_row_count);
             fields.integer(2, self.webc_status_recent_item_count);
@@ -60465,6 +68542,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct WebcStatusSession {
+        /// `dedupKey` (id 8).
+        pub dedup_key: Option<i64>,
         /// `webcStatusMutedItemCount` (id 4).
         pub webc_status_muted_item_count: Option<i64>,
         /// `webcStatusMutedRowCount` (id 7).
@@ -60489,6 +68568,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(8, self.dedup_key);
             fields.integer(4, self.webc_status_muted_item_count);
             fields.integer(7, self.webc_status_muted_row_count);
             fields.integer(2, self.webc_status_recent_item_count);
@@ -60505,6 +68585,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct WebcMediaRmr {
+        /// `dedupKey` (id 15).
+        pub dedup_key: Option<i64>,
         /// `messageMediaType` (id 10).
         pub message_media_type: Option<enums::MediaType>,
         /// `webcBrowserNetworkType` (id 2).
@@ -60541,6 +68623,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(15, self.dedup_key);
             fields.integer(10, self.message_media_type.map(|v| v.wire()));
             fields.string(2, self.webc_browser_network_type.as_deref());
             fields.integer(11, self.webc_browser_storage_quota_bytes);
@@ -60563,6 +68646,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct WebcDbOpen {
+        /// `dedupKey` (id 4).
+        pub dedup_key: Option<i64>,
         /// `webcDbName` (id 1).
         pub webc_db_name: Option<String>,
         /// `webcDbOpenNumAttempts` (id 3).
@@ -60579,6 +68664,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(4, self.dedup_key);
             fields.string(1, self.webc_db_name.as_deref());
             fields.integer(3, self.webc_db_open_num_attempts);
             fields.boolean(2, self.webc_db_open_was_success);
@@ -60593,6 +68679,8 @@ pub mod events {
     pub struct PlaceholderActivity {
         /// `botType` (id 24).
         pub bot_type: Option<enums::BotType>,
+        /// `dedupKey` (id 26).
+        pub dedup_key: Option<i64>,
         /// `deviceCount` (id 9).
         pub device_count: Option<i64>,
         /// `deviceSizeBucket` (id 8).
@@ -60633,6 +68721,8 @@ pub mod events {
         pub placeholder_time_period: Option<i64>,
         /// `placeholderTypeInd` (id 1).
         pub placeholder_type_ind: Option<enums::PlaceholderType>,
+        /// `privateAiFeatureName` (id 27).
+        pub private_ai_feature_name: Option<enums::PrivateAiFeatureName>,
         /// `senderPlatform` (id 25).
         pub sender_platform: Option<enums::PlatformType>,
         /// `typeOfGroup` (id 13).
@@ -60648,6 +68738,7 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(24, self.bot_type.map(|v| v.wire()));
+            fields.integer(26, self.dedup_key);
             fields.integer(9, self.device_count);
             fields.integer(8, self.device_size_bucket.map(|v| v.wire()));
             fields.integer(16, self.e2e_sender_type.map(|v| v.wire()));
@@ -60668,6 +68759,7 @@ pub mod events {
             fields.integer(17, self.placeholder_population_type.map(|v| v.wire()));
             fields.integer(4, self.placeholder_time_period);
             fields.integer(1, self.placeholder_type_ind.map(|v| v.wire()));
+            fields.integer(27, self.private_ai_feature_name.map(|v| v.wire()));
             fields.integer(25, self.sender_platform.map(|v| v.wire()));
             fields.integer(13, self.type_of_group.map(|v| v.wire()));
         }
@@ -60689,6 +68781,8 @@ pub mod events {
         pub bucketed_sender_key_distribution_count_percentage: Option<i64>,
         /// `bucketedSenderKeyDistributionHashTime` (id 35).
         pub bucketed_sender_key_distribution_hash_time: Option<i64>,
+        /// `dedupKey` (id 51).
+        pub dedup_key: Option<i64>,
         /// `deviceCount` (id 36).
         pub device_count: Option<i64>,
         /// `deviceSizeBucket` (id 26).
@@ -60745,6 +68839,8 @@ pub mod events {
         pub phone_cores: Option<i64>,
         /// `prekeysEligibleForPrallelProcessing` (id 28).
         pub prekeys_eligible_for_prallel_processing: Option<bool>,
+        /// `privateAiFeatureName` (id 52).
+        pub private_ai_feature_name: Option<enums::PrivateAiFeatureName>,
         /// `receiverDeviceCount` (id 39).
         pub receiver_device_count: Option<i64>,
         /// `runningTasks` (id 44).
@@ -60784,6 +68880,7 @@ pub mod events {
             fields.integer(48, self.bot_type.map(|v| v.wire()));
             fields.integer(32, self.bucketed_sender_key_distribution_count_percentage);
             fields.integer(35, self.bucketed_sender_key_distribution_hash_time);
+            fields.integer(51, self.dedup_key);
             fields.integer(36, self.device_count);
             fields.integer(26, self.device_size_bucket.map(|v| v.wire()));
             fields.integer(11, self.duration_abs);
@@ -60812,6 +68909,7 @@ pub mod events {
             fields.integer(37, self.participant_count);
             fields.integer(34, self.phone_cores);
             fields.boolean(28, self.prekeys_eligible_for_prallel_processing);
+            fields.integer(52, self.private_ai_feature_name.map(|v| v.wire()));
             fields.integer(39, self.receiver_device_count);
             fields.string(44, self.running_tasks.as_deref());
             fields.integer(13, self.send_count);
@@ -60835,6 +68933,8 @@ pub mod events {
     pub struct InlineVideoPlaybackClosed {
         /// `chatSize` (id 14).
         pub chat_size: Option<i64>,
+        /// `dedupKey` (id 17).
+        pub dedup_key: Option<i64>,
         /// `inlineVideoCancelBeforePlayStateT` (id 7). A duration in milliseconds.
         pub inline_video_cancel_before_play_state_t: Option<i64>,
         /// `inlineVideoComplete` (id 8).
@@ -60876,6 +68976,7 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(14, self.chat_size);
+            fields.integer(17, self.dedup_key);
             fields.integer(7, self.inline_video_cancel_before_play_state_t);
             fields.boolean(8, self.inline_video_complete);
             fields.integer(9, self.inline_video_completion_rate);
@@ -60902,6 +69003,10 @@ pub mod events {
     pub struct PttPlayback {
         /// `audioStreamType` (id 19).
         pub audio_stream_type: Option<enums::AudioStreamType>,
+        /// `dedupKey` (id 29).
+        pub dedup_key: Option<i64>,
+        /// `messageKeyHash` (id 28).
+        pub message_key_hash: Option<String>,
         /// `pttAudioRouteBluetoothTime` (id 23). A duration in milliseconds.
         pub ptt_audio_route_bluetooth_time: Option<i64>,
         /// `pttAudioRouteChangeCount` (id 20).
@@ -60965,6 +69070,8 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(19, self.audio_stream_type.map(|v| v.wire()));
+            fields.integer(29, self.dedup_key);
+            fields.string(28, self.message_key_hash.as_deref());
             fields.integer(23, self.ptt_audio_route_bluetooth_time);
             fields.integer(20, self.ptt_audio_route_change_count);
             fields.integer(24, self.ptt_audio_route_earpiece_time);
@@ -61000,6 +69107,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct WebcMessageSend {
+        /// `dedupKey` (id 5).
+        pub dedup_key: Option<i64>,
         /// `messageIsForward` (id 3).
         pub message_is_forward: Option<bool>,
         /// `messageMediaType` (id 2).
@@ -61018,6 +69127,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(5, self.dedup_key);
             fields.boolean(3, self.message_is_forward);
             fields.integer(2, self.message_media_type.map(|v| v.wire()));
             fields.integer(4, self.message_send_t);
@@ -61033,6 +69143,8 @@ pub mod events {
     pub struct DeepLinkOpen {
         /// `campaign` (id 8).
         pub campaign: Option<String>,
+        /// `dedupKey` (id 10).
+        pub dedup_key: Option<i64>,
         /// `deepLinkOpenFrom` (id 2).
         pub deep_link_open_from: Option<enums::DeepLinkOpenFrom>,
         /// `deepLinkSessionId` (id 6).
@@ -61047,6 +69159,8 @@ pub mod events {
         pub link_owner_type: Option<enums::OwnerType>,
         /// `sourceSurface` (id 7).
         pub source_surface: Option<i64>,
+        /// `waWebVisitId` (id 11).
+        pub wa_web_visit_id: Option<i64>,
     }
 
     impl WamEvent for DeepLinkOpen {
@@ -61058,6 +69172,7 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.string(8, self.campaign.as_deref());
+            fields.integer(10, self.dedup_key);
             fields.integer(2, self.deep_link_open_from.map(|v| v.wire()));
             fields.string(6, self.deep_link_session_id.as_deref());
             fields.integer(3, self.deep_link_type.map(|v| v.wire()));
@@ -61065,6 +69180,7 @@ pub mod events {
             fields.boolean(4, self.is_contact);
             fields.integer(5, self.link_owner_type.map(|v| v.wire()));
             fields.integer(7, self.source_surface);
+            fields.integer(11, self.wa_web_visit_id);
         }
     }
 
@@ -61076,8 +69192,14 @@ pub mod events {
     pub struct PaymentsUserAction {
         /// `actionTarget` (id 4).
         pub action_target: Option<enums::PaymentActionTargets>,
+        /// `appSessionId` (id 50).
+        pub app_session_id: Option<String>,
         /// `customPaymentMethodsSyncStatus` (id 48).
         pub custom_payment_methods_sync_status: Option<enums::CustomPaymentMethodsSyncStatus>,
+        /// `dedupKey` (id 53).
+        pub dedup_key: Option<i64>,
+        /// `eventTsMs` (id 51).
+        pub event_ts_ms: Option<i64>,
         /// `graphqlEndpointName` (id 49).
         pub graphql_endpoint_name: Option<String>,
         /// `merchantType` (id 43).
@@ -61171,6 +69293,8 @@ pub mod events {
         pub referral_context: Option<String>,
         /// `screen` (id 5).
         pub screen: Option<String>,
+        /// `unifiedSessionId` (id 52).
+        pub unified_session_id: Option<String>,
         /// `upiPaymentsPspId` (id 8).
         pub upi_payments_psp_id: Option<enums::UpiPaymentsPspIdType>,
     }
@@ -61184,10 +69308,13 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(4, self.action_target.map(|v| v.wire()));
+            fields.string(50, self.app_session_id.as_deref());
             fields.integer(
                 48,
                 self.custom_payment_methods_sync_status.map(|v| v.wire()),
             );
+            fields.integer(53, self.dedup_key);
+            fields.integer(51, self.event_ts_ms);
             fields.string(49, self.graphql_endpoint_name.as_deref());
             fields.integer(43, self.merchant_type.map(|v| v.wire()));
             fields.integer(44, self.p2m_type.map(|v| v.wire()));
@@ -61237,6 +69364,7 @@ pub mod events {
             fields.string(6, self.referral.as_deref());
             fields.string(37, self.referral_context.as_deref());
             fields.string(5, self.screen.as_deref());
+            fields.string(52, self.unified_session_id.as_deref());
             fields.integer(8, self.upi_payments_psp_id.map(|v| v.wire()));
         }
     }
@@ -61247,6 +69375,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SendDocument {
+        /// `dedupKey` (id 5).
+        pub dedup_key: Option<i64>,
         /// `documentExt` (id 3).
         pub document_ext: Option<String>,
         /// `documentPageSize` (id 4).
@@ -61265,6 +69395,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(5, self.dedup_key);
             fields.string(3, self.document_ext.as_deref());
             fields.integer(4, self.document_page_size);
             fields.number(1, self.document_size);
@@ -61278,6 +69409,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct MdBadDeviceSentMessage {
+        /// `dedupKey` (id 11).
+        pub dedup_key: Option<i64>,
         /// `dsmError` (id 2).
         pub dsm_error: Option<enums::DsmError>,
         /// `editType` (id 3).
@@ -61306,6 +69439,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(11, self.dedup_key);
             fields.integer(2, self.dsm_error.map(|v| v.wire()));
             fields.integer(3, self.edit_type.map(|v| v.wire()));
             fields.integer(9, self.encryption_type.map(|v| v.wire()));
@@ -61324,6 +69458,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct MdRetryFromUnknownDevice {
+        /// `dedupKey` (id 3).
+        pub dedup_key: Option<i64>,
         /// `offline` (id 2).
         pub offline: Option<bool>,
         /// `senderType` (id 1).
@@ -61338,6 +69474,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(3, self.dedup_key);
             fields.boolean(2, self.offline);
             fields.integer(1, self.sender_type.map(|v| v.wire()));
         }
@@ -61351,6 +69488,8 @@ pub mod events {
     pub struct MdDeviceSyncAck {
         /// `chatType` (id 1).
         pub chat_type: Option<enums::MessageChatType>,
+        /// `dedupKey` (id 9).
+        pub dedup_key: Option<i64>,
         /// `encryptionType` (id 8).
         pub encryption_type: Option<enums::EncryptionTypeCode>,
         /// `invisibleMessageCategory` (id 7).
@@ -61376,6 +69515,7 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(1, self.chat_type.map(|v| v.wire()));
+            fields.integer(9, self.dedup_key);
             fields.integer(8, self.encryption_type.map(|v| v.wire()));
             fields.integer(7, self.invisible_message_category.map(|v| v.wire()));
             fields.boolean(3, self.is_lid);
@@ -61391,7 +69531,10 @@ pub mod events {
     /// Declared in `WAWebHfmTextSearchCompleteWamEvent`. Sampling weights `[1, 1, 1]` as the catalog lists them;
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct HfmTextSearchComplete {}
+    pub struct HfmTextSearchComplete {
+        /// `dedupKey` (id 1).
+        pub dedup_key: Option<i64>,
+    }
 
     impl WamEvent for HfmTextSearchComplete {
         const NAME: &'static str = "HfmTextSearchComplete";
@@ -61401,7 +69544,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
-            let _ = fields;
+            fields.integer(1, self.dedup_key);
         }
     }
 
@@ -61411,6 +69554,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SettingsClick {
+        /// `dedupKey` (id 5).
+        pub dedup_key: Option<i64>,
         /// `isBookmarkAppInstalled` (id 4).
         pub is_bookmark_app_installed: Option<bool>,
         /// `settingsClickEntryPoint` (id 2).
@@ -61429,6 +69574,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(5, self.dedup_key);
             fields.boolean(4, self.is_bookmark_app_installed);
             fields.integer(2, self.settings_click_entry_point.map(|v| v.wire()));
             fields.integer(1, self.settings_item.map(|v| v.wire()));
@@ -61448,6 +69594,8 @@ pub mod events {
         pub business_tools_sequence_number: Option<i64>,
         /// `businessToolsSessionId` (id 1).
         pub business_tools_session_id: Option<String>,
+        /// `dedupKey` (id 4).
+        pub dedup_key: Option<i64>,
     }
 
     impl WamEvent for BusinessToolsEntry {
@@ -61461,6 +69609,7 @@ pub mod events {
             fields.integer(3, self.business_tools_entry_point.map(|v| v.wire()));
             fields.integer(2, self.business_tools_sequence_number);
             fields.string(1, self.business_tools_session_id.as_deref());
+            fields.integer(4, self.dedup_key);
         }
     }
 
@@ -61480,6 +69629,8 @@ pub mod events {
         pub business_tools_sequence_number: Option<i64>,
         /// `businessToolsSessionId` (id 1).
         pub business_tools_session_id: Option<String>,
+        /// `dedupKey` (id 7).
+        pub dedup_key: Option<i64>,
         /// `linkingTarget` (id 4).
         pub linking_target: Option<enums::BusinessToolsLinkedAccountType>,
     }
@@ -61497,6 +69648,7 @@ pub mod events {
             fields.integer(3, self.business_tools_item.map(|v| v.wire()));
             fields.integer(2, self.business_tools_sequence_number);
             fields.string(1, self.business_tools_session_id.as_deref());
+            fields.integer(7, self.dedup_key);
             fields.integer(4, self.linking_target.map(|v| v.wire()));
         }
     }
@@ -61513,6 +69665,8 @@ pub mod events {
         pub business_tools_sequence_number: Option<i64>,
         /// `businessToolsSessionId` (id 1).
         pub business_tools_session_id: Option<String>,
+        /// `dedupKey` (id 5).
+        pub dedup_key: Option<i64>,
     }
 
     impl WamEvent for BusinessToolsImpression {
@@ -61526,6 +69680,7 @@ pub mod events {
             fields.integer(4, self.business_tools_entry_point.map(|v| v.wire()));
             fields.integer(2, self.business_tools_sequence_number);
             fields.string(1, self.business_tools_session_id.as_deref());
+            fields.integer(5, self.dedup_key);
         }
     }
 
@@ -61535,6 +69690,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct WebcProgressiveImage {
+        /// `dedupKey` (id 5).
+        pub dedup_key: Option<i64>,
         /// `webcFirstRenderScans` (id 1).
         pub webc_first_render_scans: Option<i64>,
         /// `webcFirstRenderT` (id 2). A duration in milliseconds.
@@ -61553,6 +69710,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(5, self.dedup_key);
             fields.integer(1, self.webc_first_render_scans);
             fields.integer(2, self.webc_first_render_t);
             fields.integer(4, self.webc_full_quality_t);
@@ -61568,6 +69726,8 @@ pub mod events {
     pub struct SignCredential {
         /// `applicationState` (id 6).
         pub application_state: Option<enums::ApplicationState>,
+        /// `dedupKey` (id 9).
+        pub dedup_key: Option<i64>,
         /// `isFromWameta` (id 8).
         pub is_from_wameta: Option<bool>,
         /// `overallT` (id 4). A duration in milliseconds.
@@ -61593,6 +69753,7 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(6, self.application_state.map(|v| v.wire()));
+            fields.integer(9, self.dedup_key);
             fields.boolean(8, self.is_from_wameta);
             fields.integer(4, self.overall_t);
             fields.integer(7, self.project_code.map(|v| v.wire()));
@@ -61611,6 +69772,8 @@ pub mod events {
     pub struct PsBufferUpload {
         /// `applicationState` (id 6).
         pub application_state: Option<enums::ApplicationState>,
+        /// `dedupKey` (id 16).
+        pub dedup_key: Option<i64>,
         /// `isFromWamsys` (id 12).
         pub is_from_wamsys: Option<bool>,
         /// `isRealtime` (id 15).
@@ -61646,6 +69809,7 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(6, self.application_state.map(|v| v.wire()));
+            fields.integer(16, self.dedup_key);
             fields.boolean(12, self.is_from_wamsys);
             fields.boolean(15, self.is_realtime);
             fields.boolean(14, self.is_user_sampled);
@@ -61671,6 +69835,10 @@ pub mod events {
         pub action_conducted: Option<enums::ActionConducted>,
         /// `chatMuteNotificationChoice` (id 5).
         pub chat_mute_notification_choice: Option<enums::ChatMuteNotificationChoice>,
+        /// `conversationThreadId` (id 9).
+        pub conversation_thread_id: Option<String>,
+        /// `dedupKey` (id 8).
+        pub dedup_key: Option<i64>,
         /// `muteChatType` (id 4).
         pub mute_chat_type: Option<enums::MuteChatType>,
         /// `muteDuration` (id 1). A duration in milliseconds.
@@ -61679,6 +69847,8 @@ pub mod events {
         pub mute_entry_point: Option<enums::MuteEntryPoint>,
         /// `muteGroupSize` (id 2).
         pub mute_group_size: Option<i64>,
+        /// `threadInboxPosition` (id 10).
+        pub thread_inbox_position: Option<i64>,
         /// `waOfficialAccountName` (id 7).
         pub wa_official_account_name: Option<enums::WaOfficialAccountName>,
     }
@@ -61693,10 +69863,13 @@ pub mod events {
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(3, self.action_conducted.map(|v| v.wire()));
             fields.integer(5, self.chat_mute_notification_choice.map(|v| v.wire()));
+            fields.string(9, self.conversation_thread_id.as_deref());
+            fields.integer(8, self.dedup_key);
             fields.integer(4, self.mute_chat_type.map(|v| v.wire()));
             fields.integer(1, self.mute_duration);
             fields.integer(6, self.mute_entry_point.map(|v| v.wire()));
             fields.integer(2, self.mute_group_size);
+            fields.integer(10, self.thread_inbox_position);
             fields.integer(7, self.wa_official_account_name.map(|v| v.wire()));
         }
     }
@@ -61713,6 +69886,8 @@ pub mod events {
         pub app_context_bitfield: Option<i64>,
         /// `applicationState` (id 13).
         pub application_state: Option<enums::ApplicationState>,
+        /// `dedupKey` (id 18).
+        pub dedup_key: Option<i64>,
         /// `historySyncRetryRequestId` (id 16).
         pub history_sync_retry_request_id: Option<String>,
         /// `mdBootstrapContactsCount` (id 5).
@@ -61729,6 +69904,8 @@ pub mod events {
         pub md_bootstrap_step_result: Option<enums::MdBootstrapStepResult>,
         /// `mdRegAttemptId` (id 10).
         pub md_reg_attempt_id: Option<String>,
+        /// `mdRegAttemptIdPn` (id 19).
+        pub md_reg_attempt_id_pn: Option<String>,
         /// `mdSessionId` (id 1).
         pub md_session_id: Option<String>,
         /// `mdStorageQuotaBytes` (id 8).
@@ -61752,6 +69929,7 @@ pub mod events {
             fields.string(14, self.app_context.as_deref());
             fields.integer(15, self.app_context_bitfield);
             fields.integer(13, self.application_state.map(|v| v.wire()));
+            fields.integer(18, self.dedup_key);
             fields.string(16, self.history_sync_retry_request_id.as_deref());
             fields.integer(5, self.md_bootstrap_contacts_count);
             fields.integer(11, self.md_bootstrap_history_payload_type.map(|v| v.wire()));
@@ -61760,6 +69938,7 @@ pub mod events {
             fields.integer(6, self.md_bootstrap_step_duration);
             fields.integer(7, self.md_bootstrap_step_result.map(|v| v.wire()));
             fields.string(10, self.md_reg_attempt_id.as_deref());
+            fields.string(19, self.md_reg_attempt_id_pn.as_deref());
             fields.string(1, self.md_session_id.as_deref());
             fields.integer(8, self.md_storage_quota_bytes);
             fields.integer(9, self.md_storage_quota_used_bytes);
@@ -61780,6 +69959,8 @@ pub mod events {
         pub app_context_bitfield: Option<i64>,
         /// `applicationState` (id 17).
         pub application_state: Option<enums::ApplicationState>,
+        /// `dedupKey` (id 22).
+        pub dedup_key: Option<i64>,
         /// `historySyncChunkOrder` (id 15).
         pub history_sync_chunk_order: Option<i64>,
         /// `historySyncRetryRequestId` (id 20).
@@ -61806,6 +69987,8 @@ pub mod events {
         pub md_hs_oldest_message_timestamp: Option<i64>,
         /// `mdRegAttemptId` (id 12).
         pub md_reg_attempt_id: Option<String>,
+        /// `mdRegAttemptIdPn` (id 23).
+        pub md_reg_attempt_id_pn: Option<String>,
         /// `mdSessionId` (id 1).
         pub md_session_id: Option<String>,
         /// `mdStorageQuotaBytes` (id 9).
@@ -61829,6 +70012,7 @@ pub mod events {
             fields.string(18, self.app_context.as_deref());
             fields.integer(19, self.app_context_bitfield);
             fields.integer(17, self.application_state.map(|v| v.wire()));
+            fields.integer(22, self.dedup_key);
             fields.integer(15, self.history_sync_chunk_order);
             fields.string(20, self.history_sync_retry_request_id.as_deref());
             fields.integer(14, self.history_sync_stage_progress);
@@ -61842,6 +70026,7 @@ pub mod events {
             fields.integer(8, self.md_bootstrap_step_result.map(|v| v.wire()));
             fields.integer(11, self.md_hs_oldest_message_timestamp);
             fields.string(12, self.md_reg_attempt_id.as_deref());
+            fields.string(23, self.md_reg_attempt_id_pn.as_deref());
             fields.string(1, self.md_session_id.as_deref());
             fields.integer(9, self.md_storage_quota_bytes);
             fields.integer(10, self.md_storage_quota_used_bytes);
@@ -61868,6 +70053,8 @@ pub mod events {
         pub chunk_msgs_applied: Option<i64>,
         /// `collection` (id 5).
         pub collection: Option<enums::Collection>,
+        /// `dedupKey` (id 27).
+        pub dedup_key: Option<i64>,
         /// `gkContext` (id 26).
         pub gk_context: Option<String>,
         /// `historySyncChunkOrder` (id 14).
@@ -61898,6 +70085,8 @@ pub mod events {
         pub md_dropped_msg_type: Option<String>,
         /// `mdRegAttemptId` (id 9).
         pub md_reg_attempt_id: Option<String>,
+        /// `mdRegAttemptIdPn` (id 28).
+        pub md_reg_attempt_id_pn: Option<String>,
         /// `mdSessionId` (id 1).
         pub md_session_id: Option<String>,
         /// `mdSyncFailureReason` (id 20).
@@ -61924,6 +70113,7 @@ pub mod events {
             fields.integer(15, self.chunk_chats_applied);
             fields.integer(16, self.chunk_msgs_applied);
             fields.integer(5, self.collection.map(|v| v.wire()));
+            fields.integer(27, self.dedup_key);
             fields.string(26, self.gk_context.as_deref());
             fields.integer(14, self.history_sync_chunk_order);
             fields.string(24, self.history_sync_retry_request_id.as_deref());
@@ -61939,6 +70129,7 @@ pub mod events {
             fields.integer(12, self.md_bootstrap_step_result.map(|v| v.wire()));
             fields.string(19, self.md_dropped_msg_type.as_deref());
             fields.string(9, self.md_reg_attempt_id.as_deref());
+            fields.string(28, self.md_reg_attempt_id_pn.as_deref());
             fields.string(1, self.md_session_id.as_deref());
             fields.string(20, self.md_sync_failure_reason.as_deref());
             fields.integer(4, self.md_timestamp);
@@ -61955,6 +70146,8 @@ pub mod events {
     pub struct MdAppStateSyncDaily {
         /// `crossIndexConflictCount` (id 11).
         pub cross_index_conflict_count: Option<i64>,
+        /// `dedupKey` (id 13).
+        pub dedup_key: Option<i64>,
         /// `invalidActionCount` (id 4).
         pub invalid_action_count: Option<i64>,
         /// `keyRotationRemoveCount` (id 12).
@@ -61963,6 +70156,10 @@ pub mod events {
         pub missing_key_count: Option<i64>,
         /// `mutationCount` (id 1).
         pub mutation_count: Option<i64>,
+        /// `redundantMutationFiltered` (id 14).
+        pub redundant_mutation_filtered: Option<i64>,
+        /// `redundantMutationTotal` (id 15).
+        pub redundant_mutation_total: Option<i64>,
         /// `storedMutationCount` (id 7).
         pub stored_mutation_count: Option<i64>,
         /// `unsetActionCount` (id 8).
@@ -61982,10 +70179,13 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(11, self.cross_index_conflict_count);
+            fields.integer(13, self.dedup_key);
             fields.integer(4, self.invalid_action_count);
             fields.integer(12, self.key_rotation_remove_count);
             fields.integer(9, self.missing_key_count);
             fields.integer(1, self.mutation_count);
+            fields.integer(14, self.redundant_mutation_filtered);
+            fields.integer(15, self.redundant_mutation_total);
             fields.integer(7, self.stored_mutation_count);
             fields.integer(8, self.unset_action_count);
             fields.integer(5, self.unsupported_action_count);
@@ -62013,6 +70213,8 @@ pub mod events {
         pub current_primary_app_version: Option<String>,
         /// `daysSinceLastPeriodicSync` (id 11).
         pub days_since_last_periodic_sync: Option<i64>,
+        /// `dedupKey` (id 52).
+        pub dedup_key: Option<i64>,
         /// `didBootstrapFromSnapshot` (id 38).
         pub did_bootstrap_from_snapshot: Option<bool>,
         /// `hoursSinceFirstFiniteFailure` (id 12).
@@ -62080,6 +70282,8 @@ pub mod events {
         pub md_fatal_error_code: Option<enums::MdSyncdFatalErrorCode>,
         /// `mdRegAttemptId` (id 44).
         pub md_reg_attempt_id: Option<String>,
+        /// `mdRegAttemptIdPn` (id 53).
+        pub md_reg_attempt_id_pn: Option<String>,
         /// `patchSnapshotMutationCount` (id 9).
         pub patch_snapshot_mutation_count: Option<i64>,
         /// `patchVersion` (id 5).
@@ -62117,6 +70321,7 @@ pub mod events {
             fields.string(42, self.companion_session_ids.as_deref());
             fields.string(14, self.current_primary_app_version.as_deref());
             fields.integer(11, self.days_since_last_periodic_sync);
+            fields.integer(52, self.dedup_key);
             fields.boolean(38, self.did_bootstrap_from_snapshot);
             fields.integer(12, self.hours_since_first_finite_failure);
             fields.boolean(3, self.is_bootstrap);
@@ -62162,6 +70367,7 @@ pub mod events {
             fields.integer(43, self.md_companion_device_account_type.map(|v| v.wire()));
             fields.integer(1, self.md_fatal_error_code.map(|v| v.wire()));
             fields.string(44, self.md_reg_attempt_id.as_deref());
+            fields.string(53, self.md_reg_attempt_id_pn.as_deref());
             fields.integer(9, self.patch_snapshot_mutation_count);
             fields.integer(5, self.patch_version);
             fields.integer(50, self.recovery_request_duration_ms);
@@ -62189,6 +70395,12 @@ pub mod events {
         pub chat_action_mute_duration: Option<i64>,
         /// `chatActionType` (id 1).
         pub chat_action_type: Option<enums::ChatActionType>,
+        /// `conversationThreadId` (id 6).
+        pub conversation_thread_id: Option<String>,
+        /// `dedupKey` (id 5).
+        pub dedup_key: Option<i64>,
+        /// `threadInboxPosition` (id 7).
+        pub thread_inbox_position: Option<i64>,
     }
 
     impl WamEvent for ChatAction {
@@ -62203,6 +70415,9 @@ pub mod events {
             fields.integer(2, self.chat_action_entry_point.map(|v| v.wire()));
             fields.integer(4, self.chat_action_mute_duration);
             fields.integer(1, self.chat_action_type.map(|v| v.wire()));
+            fields.string(6, self.conversation_thread_id.as_deref());
+            fields.integer(5, self.dedup_key);
+            fields.integer(7, self.thread_inbox_position);
         }
     }
 
@@ -62231,6 +70446,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct WebcMediaErrorUnknownDetails {
+        /// `dedupKey` (id 5).
+        pub dedup_key: Option<i64>,
         /// `mediaId` (id 1).
         pub media_id: Option<i64>,
         /// `webcMediaErrorMessage` (id 4).
@@ -62249,6 +70466,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(5, self.dedup_key);
             fields.integer(1, self.media_id);
             fields.string(4, self.webc_media_error_message.as_deref());
             fields.string(3, self.webc_media_error_name.as_deref());
@@ -62266,6 +70484,8 @@ pub mod events {
         pub after_read_duration: Option<i64>,
         /// `chatEphemeralityDuration` (id 1).
         pub chat_ephemerality_duration: Option<i64>,
+        /// `dedupKey` (id 13).
+        pub dedup_key: Option<i64>,
         /// `ephemeralSettingEntryPoint` (id 3).
         pub ephemeral_setting_entry_point: Option<enums::EphemeralSettingEntryPointType>,
         /// `ephemeralSettingGroupSize` (id 5).
@@ -62294,6 +70514,7 @@ pub mod events {
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(7, self.after_read_duration);
             fields.integer(1, self.chat_ephemerality_duration);
+            fields.integer(13, self.dedup_key);
             fields.integer(3, self.ephemeral_setting_entry_point.map(|v| v.wire()));
             fields.integer(5, self.ephemeral_setting_group_size.map(|v| v.wire()));
             fields.integer(9, self.error_code);
@@ -62311,6 +70532,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct WebcRawPlatforms {
+        /// `dedupKey` (id 2).
+        pub dedup_key: Option<i64>,
         /// `webcRawPlatform` (id 1).
         pub webc_raw_platform: Option<String>,
     }
@@ -62323,6 +70546,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(2, self.dedup_key);
             fields.string(1, self.webc_raw_platform.as_deref());
         }
     }
@@ -62333,6 +70557,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct UserNotice {
+        /// `dedupKey` (id 7).
+        pub dedup_key: Option<i64>,
         /// `noticeTriggeredBy` (id 5).
         pub notice_triggered_by: Option<enums::NoticeTriggeredBy>,
         /// `noticeType` (id 4).
@@ -62355,6 +70581,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(7, self.dedup_key);
             fields.integer(5, self.notice_triggered_by.map(|v| v.wire()));
             fields.integer(4, self.notice_type.map(|v| v.wire()));
             fields.integer(6, self.ts_ms);
@@ -62370,6 +70597,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct UserNoticeError {
+        /// `dedupKey` (id 5).
+        pub dedup_key: Option<i64>,
         /// `noticeType` (id 4).
         pub notice_type: Option<enums::NoticeType>,
         /// `userNoticeContentVersion` (id 2).
@@ -62388,6 +70617,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(5, self.dedup_key);
             fields.integer(4, self.notice_type.map(|v| v.wire()));
             fields.integer(2, self.user_notice_content_version);
             fields.integer(3, self.user_notice_error_event.map(|v| v.wire()));
@@ -62405,6 +70635,10 @@ pub mod events {
         pub db_reads_count: Option<i64>,
         /// `dbWritesCount` (id 13).
         pub db_writes_count: Option<i64>,
+        /// `dedupKey` (id 17).
+        pub dedup_key: Option<i64>,
+        /// `groupSizeBucket` (id 18).
+        pub group_size_bucket: Option<enums::ClientGroupSizeBucket>,
         /// `mediaType` (id 2).
         pub media_type: Option<enums::MediaType>,
         /// `messageType` (id 10).
@@ -62445,6 +70679,8 @@ pub mod events {
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(12, self.db_reads_count);
             fields.integer(13, self.db_writes_count);
+            fields.integer(17, self.dedup_key);
+            fields.integer(18, self.group_size_bucket.map(|v| v.wire()));
             fields.integer(2, self.media_type.map(|v| v.wire()));
             fields.integer(10, self.message_type.map(|v| v.wire()));
             fields.boolean(14, self.processing_deferred);
@@ -62468,6 +70704,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct WebcMenu {
+        /// `dedupKey` (id 4).
+        pub dedup_key: Option<i64>,
         /// `webcMenuAction` (id 2).
         pub webc_menu_action: Option<enums::WebcMenuType>,
         /// `webcMenuItemLabel` (id 3).
@@ -62482,6 +70720,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(4, self.dedup_key);
             fields.integer(2, self.webc_menu_action.map(|v| v.wire()));
             fields.integer(3, self.webc_menu_item_label.map(|v| v.wire()));
         }
@@ -62497,6 +70736,8 @@ pub mod events {
         pub app_session_id: Option<String>,
         /// `companionSessionIds` (id 3).
         pub companion_session_ids: Option<String>,
+        /// `dedupKey` (id 11).
+        pub dedup_key: Option<i64>,
         /// `mdAppStateKeyRotationReason` (id 1).
         pub md_app_state_key_rotation_reason: Option<enums::MdAppStateKeyRotationReasonCode>,
         /// `oldSyncdKeyhash` (id 6).
@@ -62521,6 +70762,7 @@ pub mod events {
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.string(2, self.app_session_id.as_deref());
             fields.string(3, self.companion_session_ids.as_deref());
+            fields.integer(11, self.dedup_key);
             fields.integer(1, self.md_app_state_key_rotation_reason.map(|v| v.wire()));
             fields.string(6, self.old_syncd_keyhash.as_deref());
             fields.string(7, self.old_syncd_keyid.as_deref());
@@ -62536,6 +70778,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct MdAppStateDirtyBits {
+        /// `dedupKey` (id 3).
+        pub dedup_key: Option<i64>,
         /// `dirtyBitsFalsePositive` (id 2).
         pub dirty_bits_false_positive: Option<bool>,
     }
@@ -62548,6 +70792,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(3, self.dedup_key);
             fields.boolean(2, self.dirty_bits_false_positive);
         }
     }
@@ -62560,6 +70805,8 @@ pub mod events {
     pub struct MdAppStateMessageRange {
         /// `additionalMessagesCount` (id 1).
         pub additional_messages_count: Option<i64>,
+        /// `dedupKey` (id 2).
+        pub dedup_key: Option<i64>,
     }
 
     impl WamEvent for MdAppStateMessageRange {
@@ -62571,6 +70818,47 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(1, self.additional_messages_count);
+            fields.integer(2, self.dedup_key);
+        }
+    }
+
+    /// `PrekeysFetch`: WAM event 2540 on the `regular` channel.
+    ///
+    /// Declared in `WAWebPrekeysFetchWamEvent`. Sampling weights `[1, 1, 1]` as the catalog lists them;
+    /// the weight a buffer carries can be overridden at runtime.
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct PrekeysFetch {
+        /// `dedupKey` (id 7).
+        pub dedup_key: Option<i64>,
+        /// `encryptionType` (id 4).
+        pub encryption_type: Option<enums::EncryptionTypeCode>,
+        /// `onIdentityChange` (id 1).
+        pub on_identity_change: Option<bool>,
+        /// `pqPrekeyFetchCounts` (id 5).
+        pub pq_prekey_fetch_counts: Option<i64>,
+        /// `prekeysFetchContext` (id 3).
+        pub prekeys_fetch_context: Option<enums::PrekeysFetchContext>,
+        /// `prekeysFetchCount` (id 2).
+        pub prekeys_fetch_count: Option<i64>,
+        /// `prekeysFetchHostedDeviceCount` (id 6).
+        pub prekeys_fetch_hosted_device_count: Option<i64>,
+    }
+
+    impl WamEvent for PrekeysFetch {
+        const NAME: &'static str = "PrekeysFetch";
+        const CODE: u32 = 2540;
+        const CHANNEL: Channel = Channel::Regular;
+        const WEIGHTS: [u32; 3] = [1, 1, 1];
+        const PRIVATE_STATS_ID: Option<i64> = None;
+
+        fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(7, self.dedup_key);
+            fields.integer(4, self.encryption_type.map(|v| v.wire()));
+            fields.boolean(1, self.on_identity_change);
+            fields.integer(5, self.pq_prekey_fetch_counts);
+            fields.integer(3, self.prekeys_fetch_context.map(|v| v.wire()));
+            fields.integer(2, self.prekeys_fetch_count);
+            fields.integer(6, self.prekeys_fetch_hosted_device_count);
         }
     }
 
@@ -62590,6 +70878,8 @@ pub mod events {
         pub call_replayer_id: Option<String>,
         /// `callSide` (id 41).
         pub call_side: Option<enums::CallSide>,
+        /// `dedupKey` (id 57).
+        pub dedup_key: Option<i64>,
         /// `groupAcceptNoCriticalGroupUpdate` (id 37).
         pub group_accept_no_critical_group_update: Option<bool>,
         /// `groupAcceptToCriticalGroupUpdateMs` (id 38). A duration in milliseconds.
@@ -62606,6 +70896,8 @@ pub mod events {
         pub is_events_link: Option<bool>,
         /// `isFromCallLink` (id 32).
         pub is_from_call_link: Option<bool>,
+        /// `isGuestParticipant` (id 58).
+        pub is_guest_participant: Option<bool>,
         /// `isLidCall` (id 45).
         pub is_lid_call: Option<bool>,
         /// `isLinkCreator` (id 39).
@@ -62701,6 +70993,7 @@ pub mod events {
             fields.string(1, self.call_random_id.as_deref());
             fields.string(31, self.call_replayer_id.as_deref());
             fields.integer(41, self.call_side.map(|v| v.wire()));
+            fields.integer(57, self.dedup_key);
             fields.boolean(37, self.group_accept_no_critical_group_update);
             fields.integer(38, self.group_accept_to_critical_group_update_ms);
             fields.boolean(42, self.has_schedule_exact_alarm_permission);
@@ -62709,6 +71002,7 @@ pub mod events {
             fields.boolean(55, self.is_device_switch);
             fields.boolean(50, self.is_events_link);
             fields.boolean(32, self.is_from_call_link);
+            fields.boolean(58, self.is_guest_participant);
             fields.boolean(45, self.is_lid_call);
             fields.boolean(39, self.is_link_creator);
             fields.boolean(33, self.is_link_join);
@@ -62758,12 +71052,16 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct MdLinkDeviceCompanion {
+        /// `appCampaignDownloadSource` (id 18).
+        pub app_campaign_download_source: Option<String>,
         /// `appContext` (id 13).
         pub app_context: Option<String>,
         /// `appContextBitfield` (id 14).
         pub app_context_bitfield: Option<i64>,
         /// `applicationState` (id 12).
         pub application_state: Option<enums::ApplicationState>,
+        /// `dedupKey` (id 16).
+        pub dedup_key: Option<i64>,
         /// `mdCompanionRefHash` (id 10).
         pub md_companion_ref_hash: Option<String>,
         /// `mdDurationS` (id 8).
@@ -62776,6 +71074,8 @@ pub mod events {
         pub md_link_device_experience_id: Option<i64>,
         /// `mdRegAttemptId` (id 9).
         pub md_reg_attempt_id: Option<String>,
+        /// `mdRegAttemptIdPn` (id 17).
+        pub md_reg_attempt_id_pn: Option<String>,
         /// `mdSessionId` (id 1).
         pub md_session_id: Option<String>,
         /// `mdTimestampS` (id 7).
@@ -62784,6 +71084,8 @@ pub mod events {
         pub md_was_upgraded: Option<bool>,
         /// `userLocale` (id 15).
         pub user_locale: Option<String>,
+        /// `waWebVisitId` (id 19).
+        pub wa_web_visit_id: Option<i64>,
     }
 
     impl WamEvent for MdLinkDeviceCompanion {
@@ -62794,19 +71096,23 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.string(18, self.app_campaign_download_source.as_deref());
             fields.string(13, self.app_context.as_deref());
             fields.integer(14, self.app_context_bitfield);
             fields.integer(12, self.application_state.map(|v| v.wire()));
+            fields.integer(16, self.dedup_key);
             fields.string(10, self.md_companion_ref_hash.as_deref());
             fields.integer(8, self.md_duration_s);
             fields.integer(6, self.md_link_device_companion_error_code);
             fields.integer(4, self.md_link_device_companion_stage.map(|v| v.wire()));
             fields.integer(11, self.md_link_device_experience_id);
             fields.string(9, self.md_reg_attempt_id.as_deref());
+            fields.string(17, self.md_reg_attempt_id_pn.as_deref());
             fields.string(1, self.md_session_id.as_deref());
             fields.integer(7, self.md_timestamp_s);
             fields.boolean(5, self.md_was_upgraded);
             fields.string(15, self.user_locale.as_deref());
+            fields.integer(19, self.wa_web_visit_id);
         }
     }
 
@@ -62816,6 +71122,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct MdAppStateOfflineNotifications {
+        /// `dedupKey` (id 2).
+        pub dedup_key: Option<i64>,
         /// `redundantCount` (id 1).
         pub redundant_count: Option<i64>,
     }
@@ -62828,6 +71136,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(2, self.dedup_key);
             fields.integer(1, self.redundant_count);
         }
     }
@@ -62840,6 +71149,8 @@ pub mod events {
     pub struct OfflineCountTooHigh {
         /// `callStanzaType` (id 7).
         pub call_stanza_type: Option<enums::CallStanzaType>,
+        /// `dedupKey` (id 11).
+        pub dedup_key: Option<i64>,
         /// `e2eSenderType` (id 10).
         pub e2e_sender_type: Option<enums::E2eDeviceType>,
         /// `encryptionType` (id 9).
@@ -62869,6 +71180,7 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(7, self.call_stanza_type.map(|v| v.wire()));
+            fields.integer(11, self.dedup_key);
             fields.integer(10, self.e2e_sender_type.map(|v| v.wire()));
             fields.integer(9, self.encryption_type.map(|v| v.wire()));
             fields.integer(8, self.invisible_message_category.map(|v| v.wire()));
@@ -62887,6 +71199,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct StickerCommonQueryToStaticServer {
+        /// `dedupKey` (id 5).
+        pub dedup_key: Option<i64>,
         /// `httpResponseCode` (id 2).
         pub http_response_code: Option<i64>,
         /// `params` (id 3).
@@ -62905,6 +71219,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(5, self.dedup_key);
             fields.integer(2, self.http_response_code);
             fields.string(3, self.params.as_deref());
             fields.integer(4, self.query_latency_ms);
@@ -62920,6 +71235,8 @@ pub mod events {
     pub struct MdCriticalEvent {
         /// `collection` (id 2).
         pub collection: Option<enums::Collection>,
+        /// `dedupKey` (id 6).
+        pub dedup_key: Option<i64>,
         /// `mdCriticalEventCode` (id 1).
         pub md_critical_event_code: Option<enums::MdSyncdCriticalEventCode>,
         /// `mdCriticalEventErrorMessage` (id 4).
@@ -62939,6 +71256,7 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(2, self.collection.map(|v| v.wire()));
+            fields.integer(6, self.dedup_key);
             fields.integer(1, self.md_critical_event_code.map(|v| v.wire()));
             fields.string(4, self.md_critical_event_error_message.as_deref());
             fields.string(5, self.md_critical_event_stage.as_deref());
@@ -62960,6 +71278,8 @@ pub mod events {
         pub business_tools_session_id: Option<String>,
         /// `catalogSessionId` (id 2).
         pub catalog_session_id: Option<String>,
+        /// `dedupKey` (id 20).
+        pub dedup_key: Option<i64>,
         /// `itemsCount` (id 11).
         pub items_count: Option<i64>,
         /// `lwiEntryPoint` (id 3).
@@ -63000,6 +71320,7 @@ pub mod events {
             fields.integer(15, self.archived_items_count);
             fields.string(4, self.business_tools_session_id.as_deref());
             fields.string(2, self.catalog_session_id.as_deref());
+            fields.integer(20, self.dedup_key);
             fields.integer(11, self.items_count);
             fields.integer(3, self.lwi_entry_point.map(|v| v.wire()));
             fields.string(17, self.lwi_extras.as_deref());
@@ -63042,6 +71363,8 @@ pub mod events {
         pub ctwa_ad_account_type: Option<enums::CtwaAdAccountType>,
         /// `ctwaLoginType` (id 59).
         pub ctwa_login_type: Option<enums::CtwaLoginType>,
+        /// `dedupKey` (id 68).
+        pub dedup_key: Option<i64>,
         /// `defaultAdsContentSelected` (id 9).
         pub default_ads_content_selected: Option<enums::LwiAdsContentType>,
         /// `defaultAudienceLocationType` (id 57).
@@ -63168,6 +71491,7 @@ pub mod events {
             fields.boolean(12, self.create_ad_enabled);
             fields.integer(58, self.ctwa_ad_account_type.map(|v| v.wire()));
             fields.integer(59, self.ctwa_login_type.map(|v| v.wire()));
+            fields.integer(68, self.dedup_key);
             fields.integer(9, self.default_ads_content_selected.map(|v| v.wire()));
             fields.integer(57, self.default_audience_location_type.map(|v| v.wire()));
             fields.integer(39, self.item_count);
@@ -63241,6 +71565,8 @@ pub mod events {
     pub struct ChatFolderOpen {
         /// `activityIndicatorCount` (id 2).
         pub activity_indicator_count: Option<i64>,
+        /// `dedupKey` (id 4).
+        pub dedup_key: Option<i64>,
         /// `folderType` (id 1).
         pub folder_type: Option<String>,
         /// `hasImportantMessages` (id 3).
@@ -63256,6 +71582,7 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(2, self.activity_indicator_count);
+            fields.integer(4, self.dedup_key);
             fields.string(1, self.folder_type.as_deref());
             fields.boolean(3, self.has_important_messages);
         }
@@ -63267,6 +71594,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct PsIdUpdate {
+        /// `dedupKey` (id 5).
+        pub dedup_key: Option<i64>,
         /// `isFromWamsys` (id 4).
         pub is_from_wamsys: Option<bool>,
         /// `psIdAction` (id 2).
@@ -63285,6 +71614,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(5, self.dedup_key);
             fields.boolean(4, self.is_from_wamsys);
             fields.integer(2, self.ps_id_action.map(|v| v.wire()));
             fields.integer(1, self.ps_id_key);
@@ -63300,6 +71630,8 @@ pub mod events {
     pub struct WebcMediaEditorSend {
         /// `blurImageCount` (id 7).
         pub blur_image_count: Option<i64>,
+        /// `dedupKey` (id 8).
+        pub dedup_key: Option<i64>,
         /// `editedImageCount` (id 2).
         pub edited_image_count: Option<i64>,
         /// `emojiLayerCount` (id 5).
@@ -63323,6 +71655,7 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(7, self.blur_image_count);
+            fields.integer(8, self.dedup_key);
             fields.integer(2, self.edited_image_count);
             fields.integer(5, self.emoji_layer_count);
             fields.integer(1, self.image_count);
@@ -63346,6 +71679,8 @@ pub mod events {
         pub business_tools_session_id: Option<String>,
         /// `catalogSessionId` (id 1).
         pub catalog_session_id: Option<String>,
+        /// `dedupKey` (id 13).
+        pub dedup_key: Option<i64>,
         /// `itemsCount` (id 7).
         pub items_count: Option<i64>,
         /// `lwiEntryPoint` (id 3).
@@ -63376,6 +71711,7 @@ pub mod events {
             fields.integer(9, self.archived_items_count);
             fields.string(2, self.business_tools_session_id.as_deref());
             fields.string(1, self.catalog_session_id.as_deref());
+            fields.integer(13, self.dedup_key);
             fields.integer(7, self.items_count);
             fields.integer(3, self.lwi_entry_point.map(|v| v.wire()));
             fields.integer(12, self.lwi_entry_point_impression_action.map(|v| v.wire()));
@@ -63393,6 +71729,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct WaShopsManagement {
+        /// `dedupKey` (id 4).
+        pub dedup_key: Option<i64>,
         /// `isShopsProductPreviewVisible` (id 2).
         pub is_shops_product_preview_visible: Option<bool>,
         /// `shopsManagementAction` (id 1).
@@ -63409,6 +71747,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(4, self.dedup_key);
             fields.boolean(2, self.is_shops_product_preview_visible);
             fields.integer(1, self.shops_management_action.map(|v| v.wire()));
             fields.string(3, self.shops_seller_jid.as_deref());
@@ -63421,6 +71760,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct PttDaily {
+        /// `dedupKey` (id 52).
+        pub dedup_key: Option<i64>,
         /// `pttCancelBroadcast` (id 9).
         pub ptt_cancel_broadcast: Option<i64>,
         /// `pttCancelGroup` (id 8).
@@ -63531,6 +71872,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(52, self.dedup_key);
             fields.integer(9, self.ptt_cancel_broadcast);
             fields.integer(8, self.ptt_cancel_group);
             fields.integer(7, self.ptt_cancel_individual);
@@ -63664,6 +72006,8 @@ pub mod events {
     pub struct StatusMute {
         /// `cid` (id 15).
         pub cid: Option<String>,
+        /// `dedupKey` (id 16).
+        pub dedup_key: Option<i64>,
         /// `isPosterBiz` (id 9).
         pub is_poster_biz: Option<bool>,
         /// `isPosterInAddressBook` (id 10).
@@ -63703,6 +72047,7 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.string(15, self.cid.as_deref());
+            fields.integer(16, self.dedup_key);
             fields.boolean(9, self.is_poster_biz);
             fields.boolean(10, self.is_poster_in_address_book);
             fields.integer(8, self.mute_action.map(|v| v.wire()));
@@ -63726,6 +72071,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct MdBootstrapHistoryDataReceived {
+        /// `dedupKey` (id 9).
+        pub dedup_key: Option<i64>,
         /// `historySyncChunkOrder` (id 6).
         pub history_sync_chunk_order: Option<i64>,
         /// `historySyncRetryRequestId` (id 7).
@@ -63752,6 +72099,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(9, self.dedup_key);
             fields.integer(6, self.history_sync_chunk_order);
             fields.string(7, self.history_sync_retry_request_id.as_deref());
             fields.integer(5, self.history_sync_stage_progress);
@@ -63891,6 +72239,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct PrekeysDepletion {
+        /// `dedupKey` (id 4).
+        pub dedup_key: Option<i64>,
         /// `deviceSizeBucket` (id 3).
         pub device_size_bucket: Option<enums::SizeBucket>,
         /// `messageType` (id 2).
@@ -63907,6 +72257,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(4, self.dedup_key);
             fields.integer(3, self.device_size_bucket.map(|v| v.wire()));
             fields.integer(2, self.message_type.map(|v| v.wire()));
             fields.integer(1, self.prekeys_fetch_reason.map(|v| v.wire()));
@@ -63919,6 +72270,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct MdSyncdDogfoodingFeatureUsage {
+        /// `dedupKey` (id 2).
+        pub dedup_key: Option<i64>,
         /// `mdSyncdDogfoodingFeature` (id 1).
         pub md_syncd_dogfooding_feature: Option<enums::MdFeatureCode>,
     }
@@ -63931,6 +72284,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(2, self.dedup_key);
             fields.integer(1, self.md_syncd_dogfooding_feature.map(|v| v.wire()));
         }
     }
@@ -63941,6 +72295,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct StickerStoreOpened {
+        /// `dedupKey` (id 2).
+        pub dedup_key: Option<i64>,
         /// `stickerStoreOpenedOrigin` (id 1).
         pub sticker_store_opened_origin: Option<enums::StickerStoreOpenedOriginType>,
     }
@@ -63953,6 +72309,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(2, self.dedup_key);
             fields.integer(1, self.sticker_store_opened_origin.map(|v| v.wire()));
         }
     }
@@ -63965,6 +72322,8 @@ pub mod events {
     pub struct AdvStoredTimestampExpired {
         /// `advExpireTimeInHours` (id 1).
         pub adv_expire_time_in_hours: Option<i64>,
+        /// `dedupKey` (id 2).
+        pub dedup_key: Option<i64>,
     }
 
     impl WamEvent for AdvStoredTimestampExpired {
@@ -63976,6 +72335,7 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(1, self.adv_expire_time_in_hours);
+            fields.integer(2, self.dedup_key);
         }
     }
 
@@ -63987,6 +72347,8 @@ pub mod events {
     pub struct AdvMetadataCreationFailure {
         /// `advMetadataIsMe` (id 1).
         pub adv_metadata_is_me: Option<bool>,
+        /// `dedupKey` (id 2).
+        pub dedup_key: Option<i64>,
     }
 
     impl WamEvent for AdvMetadataCreationFailure {
@@ -63998,6 +72360,7 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.boolean(1, self.adv_metadata_is_me);
+            fields.integer(2, self.dedup_key);
         }
     }
 
@@ -64007,10 +72370,34 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct PsStructuredMessageInteraction {
+        /// `bizBotOnboarded` (id 10).
+        pub biz_bot_onboarded: Option<bool>,
         /// `bizPlatform` (id 1).
         pub biz_platform: Option<enums::BizPlatform>,
         /// `businessOwnerJid` (id 7).
         pub business_owner_jid: Option<String>,
+        /// `buttonActionType` (id 11).
+        pub button_action_type: Option<enums::ButtonActionType>,
+        /// `carouselCardIndex` (id 12).
+        pub carousel_card_index: Option<i64>,
+        /// `chatTypeInd` (id 13).
+        pub chat_type_ind: Option<enums::ChatType>,
+        /// `clickComponent` (id 14).
+        pub click_component: Option<enums::ClickComponentType>,
+        /// `clickComponentCount` (id 15).
+        pub click_component_count: Option<i64>,
+        /// `clickComponentIndex` (id 16).
+        pub click_component_index: Option<i64>,
+        /// `createdByBizBotWithEdits` (id 17).
+        pub created_by_biz_bot_with_edits: Option<bool>,
+        /// `createdByBizBotWithoutEdits` (id 18).
+        pub created_by_biz_bot_without_edits: Option<bool>,
+        /// `isCoex` (id 19).
+        pub is_coex: Option<bool>,
+        /// `isOutgoingMessage` (id 20).
+        pub is_outgoing_message: Option<bool>,
+        /// `linkCategory` (id 21).
+        pub link_category: Option<enums::LinkCategoryType>,
         /// `messageClass` (id 3).
         pub message_class: Option<enums::StructuredMessageClass>,
         /// `messageClassAttributes` (id 5).
@@ -64019,6 +72406,8 @@ pub mod events {
         pub message_interaction: Option<enums::InteractionType>,
         /// `messageMediaType` (id 2).
         pub message_media_type: Option<enums::MediaType>,
+        /// `sentByBizBot` (id 22).
+        pub sent_by_biz_bot: Option<bool>,
         /// `templateId` (id 8).
         pub template_id: Option<String>,
         /// `threadIdHmac` (id 9).
@@ -64033,12 +72422,25 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = Some(0);
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.boolean(10, self.biz_bot_onboarded);
             fields.integer(1, self.biz_platform.map(|v| v.wire()));
             fields.string(7, self.business_owner_jid.as_deref());
+            fields.integer(11, self.button_action_type.map(|v| v.wire()));
+            fields.integer(12, self.carousel_card_index);
+            fields.integer(13, self.chat_type_ind.map(|v| v.wire()));
+            fields.integer(14, self.click_component.map(|v| v.wire()));
+            fields.integer(15, self.click_component_count);
+            fields.integer(16, self.click_component_index);
+            fields.boolean(17, self.created_by_biz_bot_with_edits);
+            fields.boolean(18, self.created_by_biz_bot_without_edits);
+            fields.boolean(19, self.is_coex);
+            fields.boolean(20, self.is_outgoing_message);
+            fields.integer(21, self.link_category.map(|v| v.wire()));
             fields.integer(3, self.message_class.map(|v| v.wire()));
             fields.string(5, self.message_class_attributes.as_deref());
             fields.integer(4, self.message_interaction.map(|v| v.wire()));
             fields.integer(2, self.message_media_type.map(|v| v.wire()));
+            fields.boolean(22, self.sent_by_biz_bot);
             fields.string(8, self.template_id.as_deref());
             fields.string(9, self.thread_id_hmac.as_deref());
         }
@@ -64050,6 +72452,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct WebcJobInfo {
+        /// `dedupKey` (id 9).
+        pub dedup_key: Option<i64>,
         /// `jobName` (id 1).
         pub job_name: Option<String>,
         /// `jobPriority` (id 2).
@@ -64076,6 +72480,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(9, self.dedup_key);
             fields.string(1, self.job_name.as_deref());
             fields.string(2, self.job_priority.as_deref());
             fields.integer(5, self.job_result_type.map(|v| v.wire()));
@@ -64095,6 +72500,8 @@ pub mod events {
     pub struct DisappearingModeSettingChange {
         /// `afterReadDuration` (id 5).
         pub after_read_duration: Option<i64>,
+        /// `dedupKey` (id 11).
+        pub dedup_key: Option<i64>,
         /// `disappearingModeEntryPoint` (id 4).
         pub disappearing_mode_entry_point: Option<enums::DisappearingModeEntryPointType>,
         /// `errorCode` (id 7).
@@ -64122,6 +72529,7 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(5, self.after_read_duration);
+            fields.integer(11, self.dedup_key);
             fields.integer(4, self.disappearing_mode_entry_point.map(|v| v.wire()));
             fields.integer(7, self.error_code);
             fields.boolean(8, self.is_after_read);
@@ -64139,6 +72547,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GroupCatchUp {
+        /// `dedupKey` (id 5).
+        pub dedup_key: Option<i64>,
         /// `mentionsCountPendingPercentage` (id 4).
         pub mentions_count_pending_percentage: Option<i64>,
     }
@@ -64151,6 +72561,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(5, self.dedup_key);
             fields.integer(4, self.mentions_count_pending_percentage);
         }
     }
@@ -64161,6 +72572,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct WebcStickerMakerEvents {
+        /// `dedupKey` (id 2).
+        pub dedup_key: Option<i64>,
         /// `stickerMakerEventName` (id 1).
         pub sticker_maker_event_name: Option<enums::WebcStickerMakerEventNameType>,
     }
@@ -64173,6 +72586,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(2, self.dedup_key);
             fields.integer(1, self.sticker_maker_event_name.map(|v| v.wire()));
         }
     }
@@ -64203,10 +72617,14 @@ pub mod events {
         pub db_main_thread_reads_count: Option<i64>,
         /// `dbMainThreadWritesCount` (id 42).
         pub db_main_thread_writes_count: Option<i64>,
+        /// `dbOperationCountsByDatabase` (id 59).
+        pub db_operation_counts_by_database: Option<String>,
         /// `dbReadsCount` (id 43).
         pub db_reads_count: Option<i64>,
         /// `dbWritesCount` (id 44).
         pub db_writes_count: Option<i64>,
+        /// `dedupKey` (id 58).
+        pub dedup_key: Option<i64>,
         /// `disconnected` (id 45).
         pub disconnected: Option<bool>,
         /// `e2eeQueueSize` (id 56).
@@ -64219,6 +72637,8 @@ pub mod events {
         pub expected_offline_notification_count: Option<i64>,
         /// `expectedOfflineReceiptCount` (id 19).
         pub expected_offline_receipt_count: Option<i64>,
+        /// `expectedOfflineStatusCount` (id 60).
+        pub expected_offline_status_count: Option<i64>,
         /// `isOfflineCompleteMissed` (id 2).
         pub is_offline_complete_missed: Option<bool>,
         /// `isResumeInForeground` (id 13).
@@ -64257,6 +72677,8 @@ pub mod events {
         pub offline_session_t: Option<i64>,
         /// `offlineSizeBytes` (id 10).
         pub offline_size_bytes: Option<i64>,
+        /// `offlineStatusCount` (id 61).
+        pub offline_status_count: Option<i64>,
         /// `onTrickleMode` (id 15).
         pub on_trickle_mode: Option<bool>,
         /// `pageLoadT` (id 11). A duration in milliseconds.
@@ -64315,14 +72737,17 @@ pub mod events {
             fields.integer(40, self.db_main_thread_duration_t);
             fields.integer(41, self.db_main_thread_reads_count);
             fields.integer(42, self.db_main_thread_writes_count);
+            fields.string(59, self.db_operation_counts_by_database.as_deref());
             fields.integer(43, self.db_reads_count);
             fields.integer(44, self.db_writes_count);
+            fields.integer(58, self.dedup_key);
             fields.boolean(45, self.disconnected);
             fields.integer(56, self.e2ee_queue_size);
             fields.integer(23, self.expected_offline_call_count);
             fields.integer(17, self.expected_offline_message_count);
             fields.integer(18, self.expected_offline_notification_count);
             fields.integer(19, self.expected_offline_receipt_count);
+            fields.integer(60, self.expected_offline_status_count);
             fields.boolean(2, self.is_offline_complete_missed);
             fields.boolean(13, self.is_resume_in_foreground);
             fields.boolean(37, self.is_resume_started_in_foreground);
@@ -64342,6 +72767,7 @@ pub mod events {
             fields.integer(21, self.offline_resume_result.map(|v| v.wire()));
             fields.integer(46, self.offline_session_t);
             fields.integer(10, self.offline_size_bytes);
+            fields.integer(61, self.offline_status_count);
             fields.boolean(15, self.on_trickle_mode);
             fields.integer(11, self.page_load_t);
             fields.integer(25, self.passive_mode_t);
@@ -64372,6 +72798,8 @@ pub mod events {
     pub struct SenderKeyExpired {
         /// `chatType` (id 1).
         pub chat_type: Option<enums::MessageChatType>,
+        /// `dedupKey` (id 4).
+        pub dedup_key: Option<i64>,
         /// `deviceSizeBucket` (id 2).
         pub device_size_bucket: Option<enums::SizeBucket>,
         /// `expiryReason` (id 3).
@@ -64387,6 +72815,7 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(1, self.chat_type.map(|v| v.wire()));
+            fields.integer(4, self.dedup_key);
             fields.integer(2, self.device_size_bucket.map(|v| v.wire()));
             fields.integer(3, self.expiry_reason.map(|v| v.wire()));
         }
@@ -64398,6 +72827,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct MessageHighRetryCount {
+        /// `dedupKey` (id 12).
+        pub dedup_key: Option<i64>,
         /// `deviceSizeBucket` (id 5).
         pub device_size_bucket: Option<enums::SizeBucket>,
         /// `e2eSenderType` (id 3).
@@ -64430,6 +72861,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(12, self.dedup_key);
             fields.integer(5, self.device_size_bucket.map(|v| v.wire()));
             fields.integer(3, self.e2e_sender_type.map(|v| v.wire()));
             fields.integer(10, self.encryption_type.map(|v| v.wire()));
@@ -64452,6 +72884,8 @@ pub mod events {
     pub struct GatedChatOpened {
         /// `chatGatedReason` (id 1).
         pub chat_gated_reason: Option<enums::ChatGatedReason>,
+        /// `dedupKey` (id 3).
+        pub dedup_key: Option<i64>,
         /// `selfInitiated` (id 2).
         pub self_initiated: Option<bool>,
     }
@@ -64465,6 +72899,7 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(1, self.chat_gated_reason.map(|v| v.wire()));
+            fields.integer(3, self.dedup_key);
             fields.boolean(2, self.self_initiated);
         }
     }
@@ -64477,6 +72912,8 @@ pub mod events {
     pub struct GatedMessageReceived {
         /// `chatGatedReason` (id 1).
         pub chat_gated_reason: Option<enums::ChatGatedReason>,
+        /// `dedupKey` (id 2).
+        pub dedup_key: Option<i64>,
     }
 
     impl WamEvent for GatedMessageReceived {
@@ -64488,6 +72925,7 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(1, self.chat_gated_reason.map(|v| v.wire()));
+            fields.integer(2, self.dedup_key);
         }
     }
 
@@ -64499,10 +72937,14 @@ pub mod events {
     pub struct MdBootstrapAppStateCriticalDataProcessing {
         /// `bootstrapAppStateDataStage` (id 1).
         pub bootstrap_app_state_data_stage: Option<enums::BootstrapAppStateDataStageCode>,
+        /// `dedupKey` (id 6).
+        pub dedup_key: Option<i64>,
         /// `mdBootstrapPayloadType` (id 2).
         pub md_bootstrap_payload_type: Option<enums::MdBootstrapPayloadType>,
         /// `mdRegAttemptId` (id 3).
         pub md_reg_attempt_id: Option<String>,
+        /// `mdRegAttemptIdPn` (id 7).
+        pub md_reg_attempt_id_pn: Option<String>,
         /// `mdSessionId` (id 4).
         pub md_session_id: Option<String>,
         /// `mdTimestamp` (id 5).
@@ -64518,8 +72960,10 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(1, self.bootstrap_app_state_data_stage.map(|v| v.wire()));
+            fields.integer(6, self.dedup_key);
             fields.integer(2, self.md_bootstrap_payload_type.map(|v| v.wire()));
             fields.string(3, self.md_reg_attempt_id.as_deref());
+            fields.string(7, self.md_reg_attempt_id_pn.as_deref());
             fields.string(4, self.md_session_id.as_deref());
             fields.integer(5, self.md_timestamp);
         }
@@ -64590,6 +73034,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ReactionActions {
+        /// `dedupKey` (id 4).
+        pub dedup_key: Option<i64>,
         /// `mediaType` (id 3).
         pub media_type: Option<enums::MediaType>,
         /// `messageType` (id 1).
@@ -64606,6 +73052,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(4, self.dedup_key);
             fields.integer(3, self.media_type.map(|v| v.wire()));
             fields.integer(1, self.message_type.map(|v| v.wire()));
             fields.integer(2, self.reaction_action.map(|v| v.wire()));
@@ -64618,6 +73065,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct DeepLinkMsgSent {
+        /// `dedupKey` (id 3).
+        pub dedup_key: Option<i64>,
         /// `deepLinkAction` (id 1).
         pub deep_link_action: Option<enums::DeepLinkAction>,
         /// `deepLinkSessionId` (id 2).
@@ -64632,6 +73081,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(3, self.dedup_key);
             fields.integer(1, self.deep_link_action.map(|v| v.wire()));
             fields.string(2, self.deep_link_session_id.as_deref());
         }
@@ -64651,6 +73101,8 @@ pub mod events {
         pub contact_suggestion: Option<enums::ContactSuggestion>,
         /// `contactSuggestionsCount` (id 14).
         pub contact_suggestions_count: Option<i64>,
+        /// `dedupKey` (id 17).
+        pub dedup_key: Option<i64>,
         /// `lastSuccessfulRankingUpdate` (id 15).
         pub last_successful_ranking_update: Option<i64>,
         /// `previousSetting` (id 2).
@@ -64689,6 +73141,7 @@ pub mod events {
             fields.boolean(9, self.allow_resharing);
             fields.integer(12, self.contact_suggestion.map(|v| v.wire()));
             fields.integer(14, self.contact_suggestions_count);
+            fields.integer(17, self.dedup_key);
             fields.integer(15, self.last_successful_ranking_update);
             fields.integer(2, self.previous_setting.map(|v| v.wire()));
             fields.integer(7, self.selected_contacts_size);
@@ -64798,7 +73251,10 @@ pub mod events {
     /// Declared in `WAWebWebWamForceFlushWamEvent`. Sampling weights `[1, 1, 1]` as the catalog lists them;
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct WebWamForceFlush {}
+    pub struct WebWamForceFlush {
+        /// `dedupKey` (id 1).
+        pub dedup_key: Option<i64>,
+    }
 
     impl WamEvent for WebWamForceFlush {
         const NAME: &'static str = "WebWamForceFlush";
@@ -64808,7 +73264,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
-            let _ = fields;
+            fields.integer(1, self.dedup_key);
         }
     }
 
@@ -64849,6 +73305,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct UiRevokeAction {
+        /// `dedupKey` (id 4).
+        pub dedup_key: Option<i64>,
         /// `messageAction` (id 1).
         pub message_action: Option<enums::UiRevokeActionType>,
         /// `uiRevokeActionDuration` (id 2).
@@ -64865,6 +73323,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(4, self.dedup_key);
             fields.integer(1, self.message_action.map(|v| v.wire()));
             fields.integer(2, self.ui_revoke_action_duration);
             fields.string(3, self.ui_revoke_action_session_id.as_deref());
@@ -64883,6 +73342,8 @@ pub mod events {
         pub browser_id: Option<String>,
         /// `companionMdId` (id 5).
         pub companion_md_id: Option<i64>,
+        /// `dedupKey` (id 10).
+        pub dedup_key: Option<i64>,
         /// `isCustomAgentName` (id 6).
         pub is_custom_agent_name: Option<bool>,
         /// `isNewAgent` (id 9).
@@ -64908,6 +73369,7 @@ pub mod events {
             fields.string(1, self.agent_id.as_deref());
             fields.string(2, self.browser_id.as_deref());
             fields.integer(5, self.companion_md_id);
+            fields.integer(10, self.dedup_key);
             fields.boolean(6, self.is_custom_agent_name);
             fields.boolean(9, self.is_new_agent);
             fields.integer(3, self.login_timestamp);
@@ -64925,6 +73387,8 @@ pub mod events {
     pub struct DisappearingMessageChatPicker {
         /// `chatsSelected` (id 1).
         pub chats_selected: Option<i64>,
+        /// `dedupKey` (id 10).
+        pub dedup_key: Option<i64>,
         /// `dmChatPickerEntryPoint` (id 2).
         pub dm_chat_picker_entry_point: Option<enums::DmChatPickerEntryPointType>,
         /// `dmChatPickerEventName` (id 3).
@@ -64950,6 +73414,7 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(1, self.chats_selected);
+            fields.integer(10, self.dedup_key);
             fields.integer(2, self.dm_chat_picker_entry_point.map(|v| v.wire()));
             fields.integer(3, self.dm_chat_picker_event_name.map(|v| v.wire()));
             fields.integer(4, self.ephemerality_duration);
@@ -64970,6 +73435,8 @@ pub mod events {
         pub cadmin_demote_origin: Option<enums::CadminDemoteOriginType>,
         /// `cadminDemoteResult` (id 2).
         pub cadmin_demote_result: Option<enums::CadminDemoteResultType>,
+        /// `dedupKey` (id 5).
+        pub dedup_key: Option<i64>,
         /// `isLastCadminOrCreator` (id 4).
         pub is_last_cadmin_or_creator: Option<bool>,
     }
@@ -64984,6 +73451,7 @@ pub mod events {
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(1, self.cadmin_demote_origin.map(|v| v.wire()));
             fields.integer(2, self.cadmin_demote_result.map(|v| v.wire()));
+            fields.integer(5, self.dedup_key);
             fields.boolean(4, self.is_last_cadmin_or_creator);
         }
     }
@@ -64994,6 +73462,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct DisappearingModeSettingEvents {
+        /// `dedupKey` (id 7).
+        pub dedup_key: Option<i64>,
         /// `disappearingModeEntryPoint` (id 5).
         pub disappearing_mode_entry_point: Option<enums::DisappearingModeEntryPointType>,
         /// `disappearingModeSettingEventName` (id 1).
@@ -65017,6 +73487,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(7, self.dedup_key);
             fields.integer(5, self.disappearing_mode_entry_point.map(|v| v.wire()));
             fields.integer(
                 1,
@@ -65035,6 +73506,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct UnknownStanza {
+        /// `dedupKey` (id 4).
+        pub dedup_key: Option<i64>,
         /// `unknownStanzaDropReason` (id 3).
         pub unknown_stanza_drop_reason: Option<i64>,
         /// `unknownStanzaTag` (id 1).
@@ -65051,6 +73524,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(4, self.dedup_key);
             fields.integer(3, self.unknown_stanza_drop_reason);
             fields.string(1, self.unknown_stanza_tag.as_deref());
             fields.string(2, self.unknown_stanza_type.as_deref());
@@ -65107,6 +73581,8 @@ pub mod events {
         pub accepted_pay_methods: Option<String>,
         /// `actionCategory` (id 2).
         pub action_category: Option<String>,
+        /// `dedupKey` (id 17).
+        pub dedup_key: Option<i64>,
         /// `entryPointConversionSource` (id 13).
         pub entry_point_conversion_source: Option<String>,
         /// `extraAttributes` (id 3).
@@ -65147,6 +73623,7 @@ pub mod events {
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.string(1, self.accepted_pay_methods.as_deref());
             fields.string(2, self.action_category.as_deref());
+            fields.integer(17, self.dedup_key);
             fields.string(13, self.entry_point_conversion_source.as_deref());
             fields.string(3, self.extra_attributes.as_deref());
             fields.boolean(4, self.has_added_price);
@@ -65216,6 +73693,8 @@ pub mod events {
         pub otp_sender_attributes: Option<String>,
         /// `otpSessionId` (id 8).
         pub otp_session_id: Option<String>,
+        /// `psIdNewSot` (id 30).
+        pub ps_id_new_sot: Option<String>,
         /// `receiverCountryCode` (id 18).
         pub receiver_country_code: Option<String>,
         /// `templateId` (id 17).
@@ -65259,6 +73738,7 @@ pub mod events {
             fields.string(22, self.otp_sdk_version.as_deref());
             fields.string(27, self.otp_sender_attributes.as_deref());
             fields.string(8, self.otp_session_id.as_deref());
+            fields.string(30, self.ps_id_new_sot.as_deref());
             fields.string(18, self.receiver_country_code.as_deref());
             fields.string(17, self.template_id.as_deref());
             fields.string(9, self.third_party_package_name_from_intent.as_deref());
@@ -65277,6 +73757,8 @@ pub mod events {
         pub can_edit_dm_settings: Option<bool>,
         /// `chatEphemeralityDuration` (id 1).
         pub chat_ephemerality_duration: Option<i64>,
+        /// `dedupKey` (id 17).
+        pub dedup_key: Option<i64>,
         /// `isAGroup` (id 2).
         pub is_a_group: Option<bool>,
         /// `isAdmin` (id 3).
@@ -65315,6 +73797,7 @@ pub mod events {
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.boolean(16, self.can_edit_dm_settings);
             fields.integer(1, self.chat_ephemerality_duration);
+            fields.integer(17, self.dedup_key);
             fields.boolean(2, self.is_a_group);
             fields.boolean(3, self.is_admin);
             fields.integer(15, self.kept_count);
@@ -65337,6 +73820,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct KeepInChatNotif {
+        /// `dedupKey` (id 11).
+        pub dedup_key: Option<i64>,
         /// `kicGroupNotificationTaps` (id 3).
         pub kic_group_notification_taps: Option<i64>,
         /// `kicGroupNotifications` (id 4).
@@ -65355,6 +73840,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(11, self.dedup_key);
             fields.integer(3, self.kic_group_notification_taps);
             fields.integer(4, self.kic_group_notifications);
             fields.integer(5, self.kic_notification_taps);
@@ -65370,6 +73856,8 @@ pub mod events {
     pub struct KeepInChatNux {
         /// `chatEphemeralityDuration` (id 1).
         pub chat_ephemerality_duration: Option<i64>,
+        /// `dedupKey` (id 5).
+        pub dedup_key: Option<i64>,
         /// `kicNuxActionName` (id 2).
         pub kic_nux_action_name: Option<enums::KicNuxActionNameType>,
         /// `threadId` (id 3).
@@ -65387,6 +73875,7 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(1, self.chat_ephemerality_duration);
+            fields.integer(5, self.dedup_key);
             fields.integer(2, self.kic_nux_action_name.map(|v| v.wire()));
             fields.string(3, self.thread_id.as_deref());
             fields.integer(4, self.trigger.map(|v| v.wire()));
@@ -65401,6 +73890,8 @@ pub mod events {
     pub struct KeepInChatPerf {
         /// `chatEphemeralityDuration` (id 1).
         pub chat_ephemerality_duration: Option<i64>,
+        /// `dedupKey` (id 8).
+        pub dedup_key: Option<i64>,
         /// `kicErrorCode` (id 2).
         pub kic_error_code: Option<enums::KicErrorCodeType>,
         /// `kicMessageEphemeralityDuration` (id 3).
@@ -65424,6 +73915,7 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(1, self.chat_ephemerality_duration);
+            fields.integer(8, self.dedup_key);
             fields.integer(2, self.kic_error_code.map(|v| v.wire()));
             fields.integer(3, self.kic_message_ephemerality_duration);
             fields.integer(4, self.kic_request_type.map(|v| v.wire()));
@@ -65451,6 +73943,8 @@ pub mod events {
         pub community_creation_session_id: Option<String>,
         /// `communityId` (id 6).
         pub community_id: Option<String>,
+        /// `dedupKey` (id 7).
+        pub dedup_key: Option<i64>,
     }
 
     impl WamEvent for CommunityCreation {
@@ -65467,6 +73961,7 @@ pub mod events {
             fields.integer(5, self.community_creation_entrypoint.map(|v| v.wire()));
             fields.string(4, self.community_creation_session_id.as_deref());
             fields.string(6, self.community_id.as_deref());
+            fields.integer(7, self.dedup_key);
         }
     }
 
@@ -65486,6 +73981,8 @@ pub mod events {
         pub community_home_id: Option<String>,
         /// `communityHomeViews` (id 5).
         pub community_home_views: Option<i64>,
+        /// `dedupKey` (id 6).
+        pub dedup_key: Option<i64>,
     }
 
     impl WamEvent for CommunityHomeAction {
@@ -65501,6 +73998,7 @@ pub mod events {
             fields.integer(3, self.community_home_group_navigations);
             fields.string(4, self.community_home_id.as_deref());
             fields.integer(5, self.community_home_views);
+            fields.integer(6, self.dedup_key);
         }
     }
 
@@ -65520,6 +74018,8 @@ pub mod events {
         pub community_tab_views: Option<i64>,
         /// `communityTabViewsViaContextMenu` (id 5).
         pub community_tab_views_via_context_menu: Option<i64>,
+        /// `dedupKey` (id 6).
+        pub dedup_key: Option<i64>,
     }
 
     impl WamEvent for CommunityTabAction {
@@ -65535,6 +74035,7 @@ pub mod events {
             fields.integer(2, self.community_tab_to_home_views);
             fields.integer(3, self.community_tab_views);
             fields.integer(5, self.community_tab_views_via_context_menu);
+            fields.integer(6, self.dedup_key);
         }
     }
 
@@ -65544,6 +74045,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct PrivacyHighlightDaily {
+        /// `dedupKey` (id 6).
+        pub dedup_key: Option<i64>,
         /// `dialogAppearCount` (id 1).
         pub dialog_appear_count: Option<i64>,
         /// `dialogSelectCount` (id 2).
@@ -65564,6 +74067,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(6, self.dedup_key);
             fields.integer(1, self.dialog_appear_count);
             fields.integer(2, self.dialog_select_count);
             fields.integer(3, self.narrative_appear_count);
@@ -65584,6 +74088,8 @@ pub mod events {
         pub chat_thread_count: Option<i64>,
         /// `currentOfflineStage` (id 1).
         pub current_offline_stage: Option<enums::OfflineResumeStages>,
+        /// `dedupKey` (id 18).
+        pub dedup_key: Option<i64>,
         /// `isResumeInForeground` (id 5).
         pub is_resume_in_foreground: Option<bool>,
         /// `isResumeStartedInForeground` (id 14).
@@ -65625,6 +74131,7 @@ pub mod events {
             fields.integer(13, self.attempt_id);
             fields.integer(4, self.chat_thread_count);
             fields.integer(1, self.current_offline_stage.map(|v| v.wire()));
+            fields.integer(18, self.dedup_key);
             fields.boolean(5, self.is_resume_in_foreground);
             fields.boolean(14, self.is_resume_started_in_foreground);
             fields.integer(12, self.last_push_timestamp_ms);
@@ -65656,6 +74163,8 @@ pub mod events {
         pub card_variant: Option<enums::EngagementCardVariant>,
         /// `cid` (id 36).
         pub cid: Option<String>,
+        /// `dedupKey` (id 39).
+        pub dedup_key: Option<i64>,
         /// `defaultTrimmedVideoDuration` (id 26).
         pub default_trimmed_video_duration: Option<i64>,
         /// `editable` (id 14).
@@ -65734,6 +74243,7 @@ pub mod events {
             fields.integer(34, self.card_type.map(|v| v.wire()));
             fields.integer(35, self.card_variant.map(|v| v.wire()));
             fields.string(36, self.cid.as_deref());
+            fields.integer(39, self.dedup_key);
             fields.integer(26, self.default_trimmed_video_duration);
             fields.boolean(14, self.editable);
             fields.integer(15, self.external_interactables);
@@ -65775,6 +74285,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ChatPsaAction {
+        /// `dedupKey` (id 6).
+        pub dedup_key: Option<i64>,
         /// `messageMediaType` (id 1).
         pub message_media_type: Option<enums::MediaType>,
         /// `psaCampaignId` (id 4).
@@ -65793,6 +74305,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(6, self.dedup_key);
             fields.integer(1, self.message_media_type.map(|v| v.wire()));
             fields.string(4, self.psa_campaign_id.as_deref());
             fields.integer(2, self.psa_message_action_type.map(|v| v.wire()));
@@ -65806,6 +74319,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ChatPsaRead {
+        /// `dedupKey` (id 6).
+        pub dedup_key: Option<i64>,
         /// `messageMediaType` (id 1).
         pub message_media_type: Option<enums::MediaType>,
         /// `psaCampaignId` (id 4).
@@ -65824,6 +74339,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(6, self.dedup_key);
             fields.integer(1, self.message_media_type.map(|v| v.wire()));
             fields.string(4, self.psa_campaign_id.as_deref());
             fields.string(5, self.psa_msg_id.as_deref());
@@ -65837,6 +74353,10 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct E2eRetryReject {
+        /// `botType` (id 15).
+        pub bot_type: Option<enums::BotType>,
+        /// `dedupKey` (id 14).
+        pub dedup_key: Option<i64>,
         /// `e2eSenderType` (id 10).
         pub e2e_sender_type: Option<enums::E2eDeviceType>,
         /// `encryptionType` (id 9).
@@ -65873,6 +74393,8 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(15, self.bot_type.map(|v| v.wire()));
+            fields.integer(14, self.dedup_key);
             fields.integer(10, self.e2e_sender_type.map(|v| v.wire()));
             fields.integer(9, self.encryption_type.map(|v| v.wire()));
             fields.integer(6, self.invisible_message_category.map(|v| v.wire()));
@@ -65895,6 +74417,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ChatPsaRemove {
+        /// `dedupKey` (id 11).
+        pub dedup_key: Option<i64>,
         /// `lastReceivedMediaType` (id 2).
         pub last_received_media_type: Option<enums::MediaType>,
         /// `lastReceivedMessageTs` (id 4). A duration in milliseconds.
@@ -65921,6 +74445,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(11, self.dedup_key);
             fields.integer(2, self.last_received_media_type.map(|v| v.wire()));
             fields.integer(4, self.last_received_message_ts);
             fields.string(8, self.last_received_msg_id.as_deref());
@@ -65990,6 +74515,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ViewOnceScreenshotActions {
+        /// `dedupKey` (id 5).
+        pub dedup_key: Option<i64>,
         /// `isAGroup` (id 1).
         pub is_a_group: Option<bool>,
         /// `threadId` (id 2).
@@ -66008,6 +74535,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(5, self.dedup_key);
             fields.boolean(1, self.is_a_group);
             fields.string(2, self.thread_id.as_deref());
             fields.integer(3, self.vo_message_type.map(|v| v.wire()));
@@ -66021,6 +74549,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct MessageDeleteActions {
+        /// `dedupKey` (id 9).
+        pub dedup_key: Option<i64>,
         /// `deleteActionType` (id 1).
         pub delete_action_type: Option<enums::DeleteActionType>,
         /// `isAGroup` (id 2).
@@ -66045,6 +74575,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(9, self.dedup_key);
             fields.integer(1, self.delete_action_type.map(|v| v.wire()));
             fields.boolean(2, self.is_a_group);
             fields.boolean(7, self.is_failed_message);
@@ -66061,6 +74592,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SnackbarDeleteUndo {
+        /// `dedupKey` (id 7).
+        pub dedup_key: Option<i64>,
         /// `isAGroup` (id 1).
         pub is_a_group: Option<bool>,
         /// `mediaType` (id 6).
@@ -66081,6 +74614,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(7, self.dedup_key);
             fields.boolean(1, self.is_a_group);
             fields.integer(6, self.media_type.map(|v| v.wire()));
             fields.integer(2, self.messages_undeleted);
@@ -66095,6 +74629,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct WebcFtsStorage {
+        /// `dedupKey` (id 2).
+        pub dedup_key: Option<i64>,
         /// `ftsTotalSize` (id 1).
         pub fts_total_size: Option<i64>,
     }
@@ -66107,6 +74643,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(2, self.dedup_key);
             fields.integer(1, self.fts_total_size);
         }
     }
@@ -66117,6 +74654,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GroupProfilePicture {
+        /// `dedupKey` (id 8).
+        pub dedup_key: Option<i64>,
         /// `groupCreationDs` (id 1).
         pub group_creation_ds: Option<String>,
         /// `groupProfileAction` (id 7).
@@ -66139,6 +74678,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(8, self.dedup_key);
             fields.string(1, self.group_creation_ds.as_deref());
             fields.integer(7, self.group_profile_action.map(|v| v.wire()));
             fields.boolean(3, self.has_profile_picture);
@@ -66154,6 +74694,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct RevokeMessageSend {
+        /// `dedupKey` (id 7).
+        pub dedup_key: Option<i64>,
         /// `messageSendResultIsTerminal` (id 1).
         pub message_send_result_is_terminal: Option<bool>,
         /// `messageType` (id 2).
@@ -66176,6 +74718,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(7, self.dedup_key);
             fields.boolean(1, self.message_send_result_is_terminal);
             fields.integer(2, self.message_type.map(|v| v.wire()));
             fields.integer(3, self.resend_count);
@@ -66191,8 +74734,12 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct PollsActions {
+        /// `allowAddOption` (id 11).
+        pub allow_add_option: Option<bool>,
         /// `chatType` (id 8).
         pub chat_type: Option<enums::MessageChatType>,
+        /// `dedupKey` (id 13).
+        pub dedup_key: Option<i64>,
         /// `groupSizeBucket` (id 1).
         pub group_size_bucket: Option<enums::ClientGroupSizeBucket>,
         /// `hideVoterName` (id 9).
@@ -66201,6 +74748,8 @@ pub mod events {
         pub is_a_group: Option<bool>,
         /// `isAdmin` (id 2).
         pub is_admin: Option<bool>,
+        /// `isPollCreator` (id 12).
+        pub is_poll_creator: Option<bool>,
         /// `pollAction` (id 3).
         pub poll_action: Option<enums::PollActionType>,
         /// `pollCreationDs` (id 4).
@@ -66221,11 +74770,14 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.boolean(11, self.allow_add_option);
             fields.integer(8, self.chat_type.map(|v| v.wire()));
+            fields.integer(13, self.dedup_key);
             fields.integer(1, self.group_size_bucket.map(|v| v.wire()));
             fields.boolean(9, self.hide_voter_name);
             fields.boolean(6, self.is_a_group);
             fields.boolean(2, self.is_admin);
+            fields.boolean(12, self.is_poll_creator);
             fields.integer(3, self.poll_action.map(|v| v.wire()));
             fields.integer(4, self.poll_creation_ds);
             fields.integer(10, self.poll_duration_ms);
@@ -66240,6 +74792,12 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct NotificationSetting {
+        /// `callNotificationSound` (id 25).
+        pub call_notification_sound: Option<bool>,
+        /// `callShowNotification` (id 26).
+        pub call_show_notification: Option<bool>,
+        /// `dedupKey` (id 24).
+        pub dedup_key: Option<i64>,
         /// `groupReactionNotification` (id 1).
         pub group_reaction_notification: Option<bool>,
         /// `groupShowNotification` (id 2).
@@ -66288,6 +74846,9 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.boolean(25, self.call_notification_sound);
+            fields.boolean(26, self.call_show_notification);
+            fields.integer(24, self.dedup_key);
             fields.boolean(1, self.group_reaction_notification);
             fields.boolean(2, self.group_show_notification);
             fields.integer(3, self.group_sound_tone.map(|v| v.wire()));
@@ -66316,6 +74877,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct MessageSecretErrors {
+        /// `dedupKey` (id 4).
+        pub dedup_key: Option<i64>,
         /// `messageMediaType` (id 3).
         pub message_media_type: Option<enums::MediaType>,
         /// `messageSecretAllowedList` (id 1).
@@ -66332,6 +74895,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(4, self.dedup_key);
             fields.integer(3, self.message_media_type.map(|v| v.wire()));
             fields.integer(1, self.message_secret_allowed_list.map(|v| v.wire()));
             fields.integer(2, self.message_secret_error.map(|v| v.wire()));
@@ -66344,6 +74908,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct MessageContextMenuActions {
+        /// `dedupKey` (id 6).
+        pub dedup_key: Option<i64>,
         /// `isAGroup` (id 1).
         pub is_a_group: Option<bool>,
         /// `isMultiAction` (id 2).
@@ -66364,6 +74930,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(6, self.dedup_key);
             fields.boolean(1, self.is_a_group);
             fields.boolean(2, self.is_multi_action);
             fields.boolean(3, self.is_original_sender);
@@ -66384,6 +74951,8 @@ pub mod events {
         pub community_ui_action: Option<enums::CommunityFeatureUiActionTakenType>,
         /// `communityUiFeature` (id 3).
         pub community_ui_feature: Option<enums::CommunityUiFeatureType>,
+        /// `dedupKey` (id 5).
+        pub dedup_key: Option<i64>,
     }
 
     impl WamEvent for CommunityFeatureUsage {
@@ -66397,6 +74966,7 @@ pub mod events {
             fields.string(2, self.community_id.as_deref());
             fields.integer(4, self.community_ui_action.map(|v| v.wire()));
             fields.integer(3, self.community_ui_feature.map(|v| v.wire()));
+            fields.integer(5, self.dedup_key);
         }
     }
 
@@ -66408,6 +74978,8 @@ pub mod events {
     pub struct KeepInChatErrors {
         /// `canEditDmSettings` (id 7).
         pub can_edit_dm_settings: Option<bool>,
+        /// `dedupKey` (id 8).
+        pub dedup_key: Option<i64>,
         /// `isAGroup` (id 2).
         pub is_a_group: Option<bool>,
         /// `isAdmin` (id 3).
@@ -66429,6 +75001,7 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.boolean(7, self.can_edit_dm_settings);
+            fields.integer(8, self.dedup_key);
             fields.boolean(2, self.is_a_group);
             fields.boolean(3, self.is_admin);
             fields.integer(4, self.kic_action.map(|v| v.wire()));
@@ -66443,6 +75016,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct MdChatAssignmentSecondaryAction {
+        /// `dedupKey` (id 9).
+        pub dedup_key: Option<i64>,
         /// `mdChatAssignmentSecondaryActionAgentId` (id 1).
         pub md_chat_assignment_secondary_action_agent_id: Option<String>,
         /// `mdChatAssignmentSecondaryActionAssignmentType` (id 8).
@@ -66471,6 +75046,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(9, self.dedup_key);
             fields.string(
                 1,
                 self.md_chat_assignment_secondary_action_agent_id.as_deref(),
@@ -66519,6 +75095,8 @@ pub mod events {
         pub agent_engagement_type: Option<enums::AgentEngagementEnumType>,
         /// `botType` (id 14).
         pub bot_type: Option<enums::BotType>,
+        /// `dedupKey` (id 25).
+        pub dedup_key: Option<i64>,
         /// `e2eCiphertextType` (id 1).
         pub e2e_ciphertext_type: Option<enums::E2eCiphertextType>,
         /// `e2eDestination` (id 2).
@@ -66547,6 +75125,8 @@ pub mod events {
         pub offline: Option<bool>,
         /// `offlineCount` (id 11).
         pub offline_count: Option<i64>,
+        /// `privateAiFeatureName` (id 26).
+        pub private_ai_feature_name: Option<enums::PrivateAiFeatureName>,
         /// `processingDeferred` (id 22).
         pub processing_deferred: Option<bool>,
         /// `retryCount` (id 7).
@@ -66573,6 +75153,7 @@ pub mod events {
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(12, self.agent_engagement_type.map(|v| v.wire()));
             fields.integer(14, self.bot_type.map(|v| v.wire()));
+            fields.integer(25, self.dedup_key);
             fields.integer(1, self.e2e_ciphertext_type.map(|v| v.wire()));
             fields.integer(2, self.e2e_destination.map(|v| v.wire()));
             fields.integer(9, self.e2e_failure_reason.map(|v| v.wire()));
@@ -66587,6 +75168,7 @@ pub mod events {
             fields.integer(5, self.message_media_type.map(|v| v.wire()));
             fields.boolean(6, self.offline);
             fields.integer(11, self.offline_count);
+            fields.integer(26, self.private_ai_feature_name.map(|v| v.wire()));
             fields.boolean(22, self.processing_deferred);
             fields.integer(7, self.retry_count);
             fields.integer(8, self.revoke_type.map(|v| v.wire()));
@@ -66603,6 +75185,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct PrivacySettingsClick {
+        /// `dedupKey` (id 4).
+        pub dedup_key: Option<i64>,
         /// `privacyControlEntryPoint` (id 1).
         pub privacy_control_entry_point: Option<enums::PrivacyControlEntryPointType>,
         /// `privacyControlItem` (id 2).
@@ -66617,6 +75201,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(4, self.dedup_key);
             fields.integer(1, self.privacy_control_entry_point.map(|v| v.wire()));
             fields.integer(2, self.privacy_control_item.map(|v| v.wire()));
         }
@@ -66634,6 +75219,8 @@ pub mod events {
         pub cid: Option<String>,
         /// `clientMessageId` (id 1).
         pub client_message_id: Option<String>,
+        /// `dedupKey` (id 17).
+        pub dedup_key: Option<i64>,
         /// `isSilenced` (id 11).
         pub is_silenced: Option<bool>,
         /// `notificationAction` (id 2).
@@ -66673,6 +75260,7 @@ pub mod events {
             fields.integer(14, self.channel_milestone_value);
             fields.string(15, self.cid.as_deref());
             fields.string(1, self.client_message_id.as_deref());
+            fields.integer(17, self.dedup_key);
             fields.boolean(11, self.is_silenced);
             fields.integer(2, self.notification_action.map(|v| v.wire()));
             fields.integer(3, self.notification_delivery_t);
@@ -66715,6 +75303,8 @@ pub mod events {
         pub chat_assignment_md_id: Option<i64>,
         /// `chatsCnt` (id 10).
         pub chats_cnt: Option<i64>,
+        /// `dedupKey` (id 11).
+        pub dedup_key: Option<i64>,
     }
 
     impl WamEvent for MdChatAssignment {
@@ -66735,6 +75325,7 @@ pub mod events {
             fields.integer(8, self.chat_assignment_entry_point.map(|v| v.wire()));
             fields.integer(9, self.chat_assignment_md_id);
             fields.integer(10, self.chats_cnt);
+            fields.integer(11, self.dedup_key);
         }
     }
 
@@ -66744,6 +75335,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct UiMessageYourselfAction {
+        /// `dedupKey` (id 4).
+        pub dedup_key: Option<i64>,
         /// `uiMessageYourselfActionSessionId` (id 1).
         pub ui_message_yourself_action_session_id: Option<String>,
         /// `uiMessageYourselfActionType` (id 2).
@@ -66760,6 +75353,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(4, self.dedup_key);
             fields.string(1, self.ui_message_yourself_action_session_id.as_deref());
             fields.integer(2, self.ui_message_yourself_action_type.map(|v| v.wire()));
             fields.integer(3, self.ui_message_yourself_funnel_name.map(|v| v.wire()));
@@ -66772,6 +75366,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct MexEvent {
+        /// `dedupKey` (id 15).
+        pub dedup_key: Option<i64>,
         /// `isMex` (id 1).
         pub is_mex: Option<bool>,
         /// `mexEventData` (id 2).
@@ -66804,6 +75400,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(15, self.dedup_key);
             fields.boolean(1, self.is_mex);
             fields.string(2, self.mex_event_data.as_deref());
             fields.integer(12, self.mex_event_duration_t);
@@ -66856,6 +75453,8 @@ pub mod events {
         pub cta_url_unique_count_int: Option<i64>,
         /// `decisionId` (id 41).
         pub decision_id: Option<String>,
+        /// `dedupKey` (id 67).
+        pub dedup_key: Option<i64>,
         /// `entSourceSubplatform` (id 40).
         pub ent_source_subplatform: Option<String>,
         /// `fmxCardShown` (id 43).
@@ -66872,6 +75471,8 @@ pub mod events {
         pub ias_optin_ds: Option<String>,
         /// `isBizIntent` (id 37).
         pub is_biz_intent: Option<bool>,
+        /// `isBizMetaVerified` (id 68).
+        pub is_biz_meta_verified: Option<bool>,
         /// `isBroadcastMessage` (id 38).
         pub is_broadcast_message: Option<bool>,
         /// `isCoex` (id 56).
@@ -66908,6 +75509,8 @@ pub mod events {
         pub message_id_hmac: Option<String>,
         /// `messageTypeStr` (id 7).
         pub message_type_str: Option<String>,
+        /// `mmThreadSessionId` (id 65).
+        pub mm_thread_session_id: Option<String>,
         /// `muted` (id 4).
         pub muted: Option<bool>,
         /// `notificationEnabled` (id 5).
@@ -66942,6 +75545,8 @@ pub mod events {
         pub thread_id_hmac: Option<String>,
         /// `threadLidHmac` (id 42).
         pub thread_lid_hmac: Option<String>,
+        /// `unifiedSessionId` (id 66).
+        pub unified_session_id: Option<String>,
         /// `urlUniqueCountInt` (id 55).
         pub url_unique_count_int: Option<i64>,
     }
@@ -66970,6 +75575,7 @@ pub mod events {
             fields.integer(2, self.contact_type.map(|v| v.wire()));
             fields.integer(54, self.cta_url_unique_count_int);
             fields.string(41, self.decision_id.as_deref());
+            fields.integer(67, self.dedup_key);
             fields.string(40, self.ent_source_subplatform.as_deref());
             fields.boolean(43, self.fmx_card_shown);
             fields.string(58, self.gap_rules.as_deref());
@@ -66978,6 +75584,7 @@ pub mod events {
             fields.integer(60, self.ias_entry_point.map(|v| v.wire()));
             fields.string(61, self.ias_optin_ds.as_deref());
             fields.boolean(37, self.is_biz_intent);
+            fields.boolean(68, self.is_biz_meta_verified);
             fields.boolean(38, self.is_broadcast_message);
             fields.boolean(56, self.is_coex);
             fields.boolean(15, self.is_from_ads_manager_mm);
@@ -66996,6 +75603,7 @@ pub mod events {
             fields.boolean(19, self.message_has_url);
             fields.string(17, self.message_id_hmac.as_deref());
             fields.string(7, self.message_type_str.as_deref());
+            fields.string(65, self.mm_thread_session_id.as_deref());
             fields.boolean(4, self.muted);
             fields.boolean(5, self.notification_enabled);
             fields.integer(64, self.pill_entry_point.map(|v| v.wire()));
@@ -67013,6 +75621,7 @@ pub mod events {
             fields.integer(35, self.thread_creation_time.map(|v| v.wire()));
             fields.string(8, self.thread_id_hmac.as_deref());
             fields.string(42, self.thread_lid_hmac.as_deref());
+            fields.string(66, self.unified_session_id.as_deref());
             fields.integer(55, self.url_unique_count_int);
         }
     }
@@ -67055,6 +75664,8 @@ pub mod events {
         pub cta_url_unique_count_int: Option<i64>,
         /// `decisionId` (id 40).
         pub decision_id: Option<String>,
+        /// `dedupKey` (id 64).
+        pub dedup_key: Option<i64>,
         /// `deltaTime` (id 3).
         pub delta_time: Option<i64>,
         /// `deltaTimeReceived` (id 8).
@@ -67069,6 +75680,8 @@ pub mod events {
         pub ias_optin_ds: Option<String>,
         /// `isBizIntent` (id 37).
         pub is_biz_intent: Option<bool>,
+        /// `isBizMetaVerified` (id 65).
+        pub is_biz_meta_verified: Option<bool>,
         /// `isBroadcastMessage` (id 38).
         pub is_broadcast_message: Option<bool>,
         /// `isBulkAction` (id 14).
@@ -67101,6 +75714,8 @@ pub mod events {
         pub message_id_hmac: Option<String>,
         /// `messageTypeStr` (id 6).
         pub message_type_str: Option<String>,
+        /// `mmThreadSessionId` (id 62).
+        pub mm_thread_session_id: Option<String>,
         /// `pillEntryPoint` (id 61).
         pub pill_entry_point: Option<enums::PillEntryPoint>,
         /// `qbmFlag` (id 4).
@@ -67135,6 +75750,8 @@ pub mod events {
         pub thread_lid_hmac: Option<String>,
         /// `thumbnailType` (id 36).
         pub thumbnail_type: Option<enums::ThumbnailType>,
+        /// `unifiedSessionId` (id 63).
+        pub unified_session_id: Option<String>,
         /// `urlUniqueCountInt` (id 54).
         pub url_unique_count_int: Option<i64>,
     }
@@ -67163,6 +75780,7 @@ pub mod events {
             fields.integer(2, self.contact_type.map(|v| v.wire()));
             fields.integer(53, self.cta_url_unique_count_int);
             fields.string(40, self.decision_id.as_deref());
+            fields.integer(64, self.dedup_key);
             fields.integer(3, self.delta_time);
             fields.integer(8, self.delta_time_received);
             fields.string(39, self.ent_source_subplatform.as_deref());
@@ -67170,6 +75788,7 @@ pub mod events {
             fields.integer(57, self.ias_entry_point.map(|v| v.wire()));
             fields.string(58, self.ias_optin_ds.as_deref());
             fields.boolean(37, self.is_biz_intent);
+            fields.boolean(65, self.is_biz_meta_verified);
             fields.boolean(38, self.is_broadcast_message);
             fields.boolean(14, self.is_bulk_action);
             fields.boolean(55, self.is_coex);
@@ -67186,6 +75805,7 @@ pub mod events {
             fields.boolean(17, self.message_has_url);
             fields.string(13, self.message_id_hmac.as_deref());
             fields.string(6, self.message_type_str.as_deref());
+            fields.string(62, self.mm_thread_session_id.as_deref());
             fields.integer(61, self.pill_entry_point.map(|v| v.wire()));
             fields.integer(4, self.qbm_flag.map(|v| v.wire()));
             fields.boolean(12, self.read_receipts_enabled);
@@ -67203,7 +75823,237 @@ pub mod events {
             fields.string(7, self.thread_id_hmac.as_deref());
             fields.string(42, self.thread_lid_hmac.as_deref());
             fields.integer(36, self.thumbnail_type.map(|v| v.wire()));
+            fields.string(63, self.unified_session_id.as_deref());
             fields.integer(54, self.url_unique_count_int);
+        }
+    }
+
+    /// `QbmThreadLevelAction`: WAM event 3794 on the `regular` channel.
+    ///
+    /// Declared in `WAWebQbmThreadLevelActionWamEvent`. Sampling weights `[1, 1, 1]` as the catalog lists them;
+    /// the weight a buffer carries can be overridden at runtime.
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct QbmThreadLevelAction {
+        /// `apiDailyThreadCount7d` (id 17).
+        pub api_daily_thread_count7d: Option<i64>,
+        /// `apiMessageCount1d` (id 18).
+        pub api_message_count1d: Option<i64>,
+        /// `apiMessageCount7d` (id 19).
+        pub api_message_count7d: Option<i64>,
+        /// `apiTotalMessageCount` (id 23).
+        pub api_total_message_count: Option<i64>,
+        /// `apiTotalNewThreadCount` (id 24).
+        pub api_total_new_thread_count: Option<i64>,
+        /// `apiUniqueThreadCount1d` (id 20).
+        pub api_unique_thread_count1d: Option<i64>,
+        /// `apiUniqueThreadCount7d` (id 21).
+        pub api_unique_thread_count7d: Option<i64>,
+        /// `bizOptOutCategory` (id 11).
+        pub biz_opt_out_category: Option<enums::BizOptOutCategory>,
+        /// `bizSuggestionCandidateCount` (id 68).
+        pub biz_suggestion_candidate_count: Option<i64>,
+        /// `bizSuggestionChatEntryPoint` (id 69).
+        pub biz_suggestion_chat_entry_point: Option<String>,
+        /// `bizSuggestionDismissReason` (id 70).
+        pub biz_suggestion_dismiss_reason: Option<String>,
+        /// `bizSuggestionPosition` (id 71).
+        pub biz_suggestion_position: Option<i64>,
+        /// `bizSuggestionRenderedCount` (id 72).
+        pub biz_suggestion_rendered_count: Option<i64>,
+        /// `bizSuggestionTreatment` (id 73).
+        pub biz_suggestion_treatment: Option<String>,
+        /// `bizSuggestionType` (id 74).
+        pub biz_suggestion_type: Option<String>,
+        /// `bizTrustTier` (id 34).
+        pub biz_trust_tier: Option<String>,
+        /// `blockEntryPoint` (id 44).
+        pub block_entry_point: Option<enums::BlockEntryPoint>,
+        /// `blockReasonIdentifier` (id 7).
+        pub block_reason_identifier: Option<String>,
+        /// `chatsFolderType` (id 14).
+        pub chats_folder_type: Option<enums::ChatsFolderType>,
+        /// `companionDevices` (id 41).
+        pub companion_devices: Option<i64>,
+        /// `contactType` (id 1).
+        pub contact_type: Option<enums::ContactType>,
+        /// `decisionId` (id 40).
+        pub decision_id: Option<String>,
+        /// `dedupKey` (id 60).
+        pub dedup_key: Option<i64>,
+        /// `deltaTime` (id 2).
+        pub delta_time: Option<i64>,
+        /// `deltaTimeReceived` (id 9).
+        pub delta_time_received: Option<i64>,
+        /// `didUserReply` (id 43).
+        pub did_user_reply: Option<bool>,
+        /// `entSourceSubplatform` (id 39).
+        pub ent_source_subplatform: Option<String>,
+        /// `fmxComponentsShown` (id 61).
+        pub fmx_components_shown: Option<String>,
+        /// `fmxEntryState` (id 62).
+        pub fmx_entry_state: Option<String>,
+        /// `fmxHiddenReason` (id 67).
+        pub fmx_hidden_reason: Option<String>,
+        /// `fmxInitiatorState` (id 63).
+        pub fmx_initiator_state: Option<String>,
+        /// `fmxStateChangeReason` (id 64).
+        pub fmx_state_change_reason: Option<String>,
+        /// `fmxSubtitleIndex` (id 75).
+        pub fmx_subtitle_index: Option<i64>,
+        /// `fmxTrustWaitMs` (id 65).
+        pub fmx_trust_wait_ms: Option<i64>,
+        /// `hsmTagStr` (id 10).
+        pub hsm_tag_str: Option<String>,
+        /// `iasEntryPoint` (id 52).
+        pub ias_entry_point: Option<enums::SignupEntryPoint>,
+        /// `iasOptinDs` (id 53).
+        pub ias_optin_ds: Option<String>,
+        /// `isBizIntent` (id 36).
+        pub is_biz_intent: Option<bool>,
+        /// `isBizMetaVerified` (id 66).
+        pub is_biz_meta_verified: Option<bool>,
+        /// `isBroadcastMessageList` (id 38).
+        pub is_broadcast_message_list: Option<String>,
+        /// `isBulkAction` (id 15).
+        pub is_bulk_action: Option<bool>,
+        /// `isCoex` (id 50).
+        pub is_coex: Option<bool>,
+        /// `isFromAdsManagerMm` (id 12).
+        pub is_from_ads_manager_mm: Option<bool>,
+        /// `isFromCapi` (id 13).
+        pub is_from_capi: Option<bool>,
+        /// `isFromPill` (id 56).
+        pub is_from_pill: Option<bool>,
+        /// `isIasSubscriber` (id 54).
+        pub is_ias_subscriber: Option<bool>,
+        /// `isInsubContact` (id 35).
+        pub is_insub_contact: Option<bool>,
+        /// `isMuted` (id 16).
+        pub is_muted: Option<bool>,
+        /// `isOba` (id 46).
+        pub is_oba: Option<bool>,
+        /// `isThroughDecisionService` (id 51).
+        pub is_through_decision_service: Option<bool>,
+        /// `messageTypeStr` (id 8).
+        pub message_type_str: Option<String>,
+        /// `mmThreadSessionId` (id 58).
+        pub mm_thread_session_id: Option<String>,
+        /// `pillEntryPoint` (id 57).
+        pub pill_entry_point: Option<enums::PillEntryPoint>,
+        /// `qbmFlag` (id 3).
+        pub qbm_flag: Option<enums::QbmFlag>,
+        /// `readReceiptsEnabled` (id 25).
+        pub read_receipts_enabled: Option<bool>,
+        /// `smbDailyThreadCount7d` (id 26).
+        pub smb_daily_thread_count7d: Option<i64>,
+        /// `smbMessageCount1d` (id 27).
+        pub smb_message_count1d: Option<i64>,
+        /// `smbMessageCount7d` (id 28).
+        pub smb_message_count7d: Option<i64>,
+        /// `smbTotalMessageCount` (id 29).
+        pub smb_total_message_count: Option<i64>,
+        /// `smbTotalNewThreadCount` (id 30).
+        pub smb_total_new_thread_count: Option<i64>,
+        /// `smbUniqueThreadCount1d` (id 31).
+        pub smb_unique_thread_count1d: Option<i64>,
+        /// `smbUniqueThreadCount7d` (id 32).
+        pub smb_unique_thread_count7d: Option<i64>,
+        /// `stopDuration` (id 55). A duration in milliseconds.
+        pub stop_duration: Option<i64>,
+        /// `threadActionEntryPoint` (id 4).
+        pub thread_action_entry_point: Option<enums::ThreadActionEntryPoint>,
+        /// `threadCreationTime` (id 33).
+        pub thread_creation_time: Option<enums::ThreadCreationTime>,
+        /// `threadDwellTime` (id 22).
+        pub thread_dwell_time: Option<i64>,
+        /// `threadIdHmac` (id 6).
+        pub thread_id_hmac: Option<String>,
+        /// `threadLevelAction` (id 5).
+        pub thread_level_action: Option<enums::ThreadLevelAction>,
+        /// `threadLidHmac` (id 45).
+        pub thread_lid_hmac: Option<String>,
+        /// `unifiedSessionId` (id 59).
+        pub unified_session_id: Option<String>,
+    }
+
+    impl WamEvent for QbmThreadLevelAction {
+        const NAME: &'static str = "QbmThreadLevelAction";
+        const CODE: u32 = 3794;
+        const CHANNEL: Channel = Channel::Regular;
+        const WEIGHTS: [u32; 3] = [1, 1, 1];
+        const PRIVATE_STATS_ID: Option<i64> = None;
+
+        fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(17, self.api_daily_thread_count7d);
+            fields.integer(18, self.api_message_count1d);
+            fields.integer(19, self.api_message_count7d);
+            fields.integer(23, self.api_total_message_count);
+            fields.integer(24, self.api_total_new_thread_count);
+            fields.integer(20, self.api_unique_thread_count1d);
+            fields.integer(21, self.api_unique_thread_count7d);
+            fields.integer(11, self.biz_opt_out_category.map(|v| v.wire()));
+            fields.integer(68, self.biz_suggestion_candidate_count);
+            fields.string(69, self.biz_suggestion_chat_entry_point.as_deref());
+            fields.string(70, self.biz_suggestion_dismiss_reason.as_deref());
+            fields.integer(71, self.biz_suggestion_position);
+            fields.integer(72, self.biz_suggestion_rendered_count);
+            fields.string(73, self.biz_suggestion_treatment.as_deref());
+            fields.string(74, self.biz_suggestion_type.as_deref());
+            fields.string(34, self.biz_trust_tier.as_deref());
+            fields.integer(44, self.block_entry_point.map(|v| v.wire()));
+            fields.string(7, self.block_reason_identifier.as_deref());
+            fields.integer(14, self.chats_folder_type.map(|v| v.wire()));
+            fields.integer(41, self.companion_devices);
+            fields.integer(1, self.contact_type.map(|v| v.wire()));
+            fields.string(40, self.decision_id.as_deref());
+            fields.integer(60, self.dedup_key);
+            fields.integer(2, self.delta_time);
+            fields.integer(9, self.delta_time_received);
+            fields.boolean(43, self.did_user_reply);
+            fields.string(39, self.ent_source_subplatform.as_deref());
+            fields.string(61, self.fmx_components_shown.as_deref());
+            fields.string(62, self.fmx_entry_state.as_deref());
+            fields.string(67, self.fmx_hidden_reason.as_deref());
+            fields.string(63, self.fmx_initiator_state.as_deref());
+            fields.string(64, self.fmx_state_change_reason.as_deref());
+            fields.integer(75, self.fmx_subtitle_index);
+            fields.integer(65, self.fmx_trust_wait_ms);
+            fields.string(10, self.hsm_tag_str.as_deref());
+            fields.integer(52, self.ias_entry_point.map(|v| v.wire()));
+            fields.string(53, self.ias_optin_ds.as_deref());
+            fields.boolean(36, self.is_biz_intent);
+            fields.boolean(66, self.is_biz_meta_verified);
+            fields.string(38, self.is_broadcast_message_list.as_deref());
+            fields.boolean(15, self.is_bulk_action);
+            fields.boolean(50, self.is_coex);
+            fields.boolean(12, self.is_from_ads_manager_mm);
+            fields.boolean(13, self.is_from_capi);
+            fields.boolean(56, self.is_from_pill);
+            fields.boolean(54, self.is_ias_subscriber);
+            fields.boolean(35, self.is_insub_contact);
+            fields.boolean(16, self.is_muted);
+            fields.boolean(46, self.is_oba);
+            fields.boolean(51, self.is_through_decision_service);
+            fields.string(8, self.message_type_str.as_deref());
+            fields.string(58, self.mm_thread_session_id.as_deref());
+            fields.integer(57, self.pill_entry_point.map(|v| v.wire()));
+            fields.integer(3, self.qbm_flag.map(|v| v.wire()));
+            fields.boolean(25, self.read_receipts_enabled);
+            fields.integer(26, self.smb_daily_thread_count7d);
+            fields.integer(27, self.smb_message_count1d);
+            fields.integer(28, self.smb_message_count7d);
+            fields.integer(29, self.smb_total_message_count);
+            fields.integer(30, self.smb_total_new_thread_count);
+            fields.integer(31, self.smb_unique_thread_count1d);
+            fields.integer(32, self.smb_unique_thread_count7d);
+            fields.integer(55, self.stop_duration);
+            fields.integer(4, self.thread_action_entry_point.map(|v| v.wire()));
+            fields.integer(33, self.thread_creation_time.map(|v| v.wire()));
+            fields.integer(22, self.thread_dwell_time);
+            fields.string(6, self.thread_id_hmac.as_deref());
+            fields.integer(5, self.thread_level_action.map(|v| v.wire()));
+            fields.string(45, self.thread_lid_hmac.as_deref());
+            fields.string(59, self.unified_session_id.as_deref());
         }
     }
 
@@ -67215,6 +76065,8 @@ pub mod events {
     pub struct NotificationEngagement {
         /// `avgNotifEngagementT` (id 1). A duration in milliseconds.
         pub avg_notif_engagement_t: Option<i64>,
+        /// `dedupKey` (id 25).
+        pub dedup_key: Option<i64>,
         /// `groupSizeBucket` (id 2).
         pub group_size_bucket: Option<enums::ClientGroupSizeBucket>,
         /// `groupTypeClient` (id 3).
@@ -67272,6 +76124,7 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(1, self.avg_notif_engagement_t);
+            fields.integer(25, self.dedup_key);
             fields.integer(2, self.group_size_bucket.map(|v| v.wire()));
             fields.integer(3, self.group_type_client.map(|v| v.wire()));
             fields.boolean(4, self.is_a_group);
@@ -67306,6 +76159,8 @@ pub mod events {
     pub struct PnhDaily {
         /// `communityId` (id 1).
         pub community_id: Option<String>,
+        /// `dedupKey` (id 9).
+        pub dedup_key: Option<i64>,
         /// `mappingMissing` (id 7).
         pub mapping_missing: Option<i64>,
         /// `pnhIndicatorClicksChat` (id 2).
@@ -67331,6 +76186,7 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.string(1, self.community_id.as_deref());
+            fields.integer(9, self.dedup_key);
             fields.integer(7, self.mapping_missing);
             fields.integer(2, self.pnh_indicator_clicks_chat);
             fields.integer(3, self.pnh_indicator_clicks_info_screen);
@@ -67347,6 +76203,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct PnhRequestRevealAction {
+        /// `dedupKey` (id 6).
+        pub dedup_key: Option<i64>,
         /// `pnhAction` (id 1).
         pub pnh_action: Option<enums::PnhActionType>,
         /// `pnhChatParty` (id 2).
@@ -67367,6 +76225,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(6, self.dedup_key);
             fields.integer(1, self.pnh_action.map(|v| v.wire()));
             fields.integer(2, self.pnh_chat_party.map(|v| v.wire()));
             fields.integer(3, self.pnh_chat_type.map(|v| v.wire()));
@@ -67403,6 +76262,8 @@ pub mod events {
         pub bug_reporting_entry_point: Option<enums::BugReportEntryPointName>,
         /// `clientServerJoinKey` (id 13).
         pub client_server_join_key: Option<String>,
+        /// `dedupKey` (id 15).
+        pub dedup_key: Option<i64>,
         /// `submitBugCategory` (id 6).
         pub submit_bug_category: Option<String>,
         /// `submitBugContainsTitle` (id 5).
@@ -67428,6 +76289,7 @@ pub mod events {
             fields.string(14, self.bug_reporting_endpoint.as_deref());
             fields.integer(12, self.bug_reporting_entry_point.map(|v| v.wire()));
             fields.string(13, self.client_server_join_key.as_deref());
+            fields.integer(15, self.dedup_key);
             fields.string(6, self.submit_bug_category.as_deref());
             fields.boolean(5, self.submit_bug_contains_title);
         }
@@ -67453,6 +76315,8 @@ pub mod events {
         pub call_link_shared_app: Option<String>,
         /// `callLinkType` (id 7).
         pub call_link_type: Option<enums::CallLinkType>,
+        /// `dedupKey` (id 11).
+        pub dedup_key: Option<i64>,
         /// `isWaitingRoomEnabled` (id 10).
         pub is_waiting_room_enabled: Option<bool>,
         /// `userJourneyEventMs` (id 8).
@@ -67476,6 +76340,7 @@ pub mod events {
             fields.integer(6, self.call_link_share_chat_type.map(|v| v.wire()));
             fields.string(4, self.call_link_shared_app.as_deref());
             fields.integer(7, self.call_link_type.map(|v| v.wire()));
+            fields.integer(11, self.dedup_key);
             fields.boolean(10, self.is_waiting_room_enabled);
             fields.integer(8, self.user_journey_event_ms);
             fields.string(9, self.user_journey_funnel_id.as_deref());
@@ -67488,6 +76353,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct WebcLinkPreviewResponseHandle {
+        /// `dedupKey` (id 6).
+        pub dedup_key: Option<i64>,
         /// `didRespondHqPreview` (id 5).
         pub did_respond_hq_preview: Option<bool>,
         /// `isPreviewSuccess` (id 2).
@@ -67506,6 +76373,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(6, self.dedup_key);
             fields.boolean(5, self.did_respond_hq_preview);
             fields.boolean(2, self.is_preview_success);
             fields.integer(4, self.preview_duration_ms);
@@ -67519,6 +76387,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct WebcLinkPreviewDisplay {
+        /// `dedupKey` (id 5).
+        pub dedup_key: Option<i64>,
         /// `didFallbackNonHq` (id 2).
         pub did_fallback_non_hq: Option<bool>,
         /// `didRequestHq` (id 3).
@@ -67537,10 +76407,189 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(5, self.dedup_key);
             fields.boolean(2, self.did_fallback_non_hq);
             fields.boolean(3, self.did_request_hq);
             fields.boolean(4, self.did_respond_hq_preview);
             fields.integer(1, self.webc_display_status.map(|v| v.wire()));
+        }
+    }
+
+    /// `QbmMessageReply`: WAM event 3876 on the `regular` channel.
+    ///
+    /// Declared in `WAWebQbmMessageReplyWamEvent`. Sampling weights `[1, 1, 1]` as the catalog lists them;
+    /// the weight a buffer carries can be overridden at runtime.
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct QbmMessageReply {
+        /// `bizSuggestionPosition` (id 55).
+        pub biz_suggestion_position: Option<i64>,
+        /// `bizSuggestionSource` (id 56).
+        pub biz_suggestion_source: Option<String>,
+        /// `bizSuggestionType` (id 57).
+        pub biz_suggestion_type: Option<String>,
+        /// `bizTrustTier` (id 24).
+        pub biz_trust_tier: Option<String>,
+        /// `bodyUrlCountInt` (id 40).
+        pub body_url_count_int: Option<i64>,
+        /// `bodyUrlUniqueCountInt` (id 41).
+        pub body_url_unique_count_int: Option<i64>,
+        /// `buttonValueJsonArray` (id 33).
+        pub button_value_json_array: Option<String>,
+        /// `chatsFolderType` (id 1).
+        pub chats_folder_type: Option<enums::ChatsFolderType>,
+        /// `companionDevices` (id 30).
+        pub companion_devices: Option<i64>,
+        /// `contactType` (id 2).
+        pub contact_type: Option<enums::ContactType>,
+        /// `ctaUrlUniqueCountInt` (id 42).
+        pub cta_url_unique_count_int: Option<i64>,
+        /// `decisionId` (id 29).
+        pub decision_id: Option<String>,
+        /// `dedupKey` (id 53).
+        pub dedup_key: Option<i64>,
+        /// `deltaTime` (id 3).
+        pub delta_time: Option<i64>,
+        /// `deltaTimeReceived` (id 12).
+        pub delta_time_received: Option<i64>,
+        /// `entSourceSubplatform` (id 28).
+        pub ent_source_subplatform: Option<String>,
+        /// `hsmTagStr` (id 14).
+        pub hsm_tag_str: Option<String>,
+        /// `iasEntryPoint` (id 46).
+        pub ias_entry_point: Option<enums::SignupEntryPoint>,
+        /// `iasOptinDs` (id 47).
+        pub ias_optin_ds: Option<String>,
+        /// `isBizIntent` (id 25).
+        pub is_biz_intent: Option<bool>,
+        /// `isBizMetaVerified` (id 54).
+        pub is_biz_meta_verified: Option<bool>,
+        /// `isBizSuggestionEdited` (id 58).
+        pub is_biz_suggestion_edited: Option<bool>,
+        /// `isBroadcastMessage` (id 26).
+        pub is_broadcast_message: Option<bool>,
+        /// `isCoex` (id 44).
+        pub is_coex: Option<bool>,
+        /// `isFromAdsManagerMm` (id 16).
+        pub is_from_ads_manager_mm: Option<bool>,
+        /// `isFromCapi` (id 17).
+        pub is_from_capi: Option<bool>,
+        /// `isFromPill` (id 49).
+        pub is_from_pill: Option<bool>,
+        /// `isIasSubscriber` (id 48).
+        pub is_ias_subscriber: Option<bool>,
+        /// `isInsubContact` (id 27).
+        pub is_insub_contact: Option<bool>,
+        /// `isMuted` (id 19).
+        pub is_muted: Option<bool>,
+        /// `isOba` (id 32).
+        pub is_oba: Option<bool>,
+        /// `isThroughDecisionService` (id 45).
+        pub is_through_decision_service: Option<bool>,
+        /// `messageFieldJsonArray` (id 34).
+        pub message_field_json_array: Option<String>,
+        /// `messageHasButton` (id 20).
+        pub message_has_button: Option<bool>,
+        /// `messageHasUrl` (id 21).
+        pub message_has_url: Option<bool>,
+        /// `messageIdHmac` (id 18).
+        pub message_id_hmac: Option<String>,
+        /// `messageTypeStr` (id 4).
+        pub message_type_str: Option<String>,
+        /// `mmThreadSessionId` (id 51).
+        pub mm_thread_session_id: Option<String>,
+        /// `pillEntryPoint` (id 50).
+        pub pill_entry_point: Option<enums::PillEntryPoint>,
+        /// `qbmFlag` (id 5).
+        pub qbm_flag: Option<enums::QbmFlag>,
+        /// `quotedDeltaTime` (id 10).
+        pub quoted_delta_time: Option<i64>,
+        /// `quotedDeltaTimeReceived` (id 13).
+        pub quoted_delta_time_received: Option<i64>,
+        /// `quotedMessageHsmTagStr` (id 15).
+        pub quoted_message_hsm_tag_str: Option<String>,
+        /// `quotedMessageQbmFlag` (id 8).
+        pub quoted_message_qbm_flag: Option<enums::QbmFlag>,
+        /// `quotedMessageType` (id 7).
+        pub quoted_message_type: Option<String>,
+        /// `readReceiptsEnabled` (id 22).
+        pub read_receipts_enabled: Option<bool>,
+        /// `replyMessageType` (id 11).
+        pub reply_message_type: Option<String>,
+        /// `submessageFieldJsonArray` (id 35).
+        pub submessage_field_json_array: Option<String>,
+        /// `threadCreationTime` (id 23).
+        pub thread_creation_time: Option<enums::ThreadCreationTime>,
+        /// `threadIdHmac` (id 6).
+        pub thread_id_hmac: Option<String>,
+        /// `threadLidHmac` (id 31).
+        pub thread_lid_hmac: Option<String>,
+        /// `unifiedSessionId` (id 52).
+        pub unified_session_id: Option<String>,
+        /// `urlUniqueCountInt` (id 43).
+        pub url_unique_count_int: Option<i64>,
+    }
+
+    impl WamEvent for QbmMessageReply {
+        const NAME: &'static str = "QbmMessageReply";
+        const CODE: u32 = 3876;
+        const CHANNEL: Channel = Channel::Regular;
+        const WEIGHTS: [u32; 3] = [1, 1, 1];
+        const PRIVATE_STATS_ID: Option<i64> = None;
+
+        fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(55, self.biz_suggestion_position);
+            fields.string(56, self.biz_suggestion_source.as_deref());
+            fields.string(57, self.biz_suggestion_type.as_deref());
+            fields.string(24, self.biz_trust_tier.as_deref());
+            fields.integer(40, self.body_url_count_int);
+            fields.integer(41, self.body_url_unique_count_int);
+            fields.string(33, self.button_value_json_array.as_deref());
+            fields.integer(1, self.chats_folder_type.map(|v| v.wire()));
+            fields.integer(30, self.companion_devices);
+            fields.integer(2, self.contact_type.map(|v| v.wire()));
+            fields.integer(42, self.cta_url_unique_count_int);
+            fields.string(29, self.decision_id.as_deref());
+            fields.integer(53, self.dedup_key);
+            fields.integer(3, self.delta_time);
+            fields.integer(12, self.delta_time_received);
+            fields.string(28, self.ent_source_subplatform.as_deref());
+            fields.string(14, self.hsm_tag_str.as_deref());
+            fields.integer(46, self.ias_entry_point.map(|v| v.wire()));
+            fields.string(47, self.ias_optin_ds.as_deref());
+            fields.boolean(25, self.is_biz_intent);
+            fields.boolean(54, self.is_biz_meta_verified);
+            fields.boolean(58, self.is_biz_suggestion_edited);
+            fields.boolean(26, self.is_broadcast_message);
+            fields.boolean(44, self.is_coex);
+            fields.boolean(16, self.is_from_ads_manager_mm);
+            fields.boolean(17, self.is_from_capi);
+            fields.boolean(49, self.is_from_pill);
+            fields.boolean(48, self.is_ias_subscriber);
+            fields.boolean(27, self.is_insub_contact);
+            fields.boolean(19, self.is_muted);
+            fields.boolean(32, self.is_oba);
+            fields.boolean(45, self.is_through_decision_service);
+            fields.string(34, self.message_field_json_array.as_deref());
+            fields.boolean(20, self.message_has_button);
+            fields.boolean(21, self.message_has_url);
+            fields.string(18, self.message_id_hmac.as_deref());
+            fields.string(4, self.message_type_str.as_deref());
+            fields.string(51, self.mm_thread_session_id.as_deref());
+            fields.integer(50, self.pill_entry_point.map(|v| v.wire()));
+            fields.integer(5, self.qbm_flag.map(|v| v.wire()));
+            fields.integer(10, self.quoted_delta_time);
+            fields.integer(13, self.quoted_delta_time_received);
+            fields.string(15, self.quoted_message_hsm_tag_str.as_deref());
+            fields.integer(8, self.quoted_message_qbm_flag.map(|v| v.wire()));
+            fields.string(7, self.quoted_message_type.as_deref());
+            fields.boolean(22, self.read_receipts_enabled);
+            fields.string(11, self.reply_message_type.as_deref());
+            fields.string(35, self.submessage_field_json_array.as_deref());
+            fields.integer(23, self.thread_creation_time.map(|v| v.wire()));
+            fields.string(6, self.thread_id_hmac.as_deref());
+            fields.string(31, self.thread_lid_hmac.as_deref());
+            fields.string(52, self.unified_session_id.as_deref());
+            fields.integer(43, self.url_unique_count_int);
         }
     }
 
@@ -67550,6 +76599,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct EphemeralOutOfSyncInfo {
+        /// `dedupKey` (id 10).
+        pub dedup_key: Option<i64>,
         /// `groupSizeBucket` (id 1).
         pub group_size_bucket: Option<enums::ClientGroupSizeBucket>,
         /// `incomingMessageEphemeralityDuration` (id 2).
@@ -67576,6 +76627,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(10, self.dedup_key);
             fields.integer(1, self.group_size_bucket.map(|v| v.wire()));
             fields.integer(2, self.incoming_message_ephemerality_duration);
             fields.boolean(3, self.is_a_group);
@@ -67593,6 +76645,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct NonMessagePeerDataMediaUpload {
+        /// `dedupKey` (id 10).
+        pub dedup_key: Option<i64>,
         /// `peerDataErrorCount` (id 1).
         pub peer_data_error_count: Option<i64>,
         /// `peerDataExistingDataNoUploadCount` (id 2).
@@ -67621,6 +76675,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(10, self.dedup_key);
             fields.integer(1, self.peer_data_error_count);
             fields.integer(2, self.peer_data_existing_data_no_upload_count);
             fields.integer(3, self.peer_data_not_found_count);
@@ -67639,6 +76694,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct NonMessagePeerDataOperationResponse {
+        /// `dedupKey` (id 10).
+        pub dedup_key: Option<i64>,
         /// `peerDataErrorCount` (id 1).
         pub peer_data_error_count: Option<i64>,
         /// `peerDataNotFoundCount` (id 2).
@@ -67667,6 +76724,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(10, self.dedup_key);
             fields.integer(1, self.peer_data_error_count);
             fields.integer(2, self.peer_data_not_found_count);
             fields.integer(9, self.peer_data_request_error_code.map(|v| v.wire()));
@@ -67685,6 +76743,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct NonMessagePeerDataRequest {
+        /// `dedupKey` (id 5).
+        pub dedup_key: Option<i64>,
         /// `peerDataRequestCount` (id 1).
         pub peer_data_request_count: Option<i64>,
         /// `peerDataRequestErrorCode` (id 4).
@@ -67703,6 +76763,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(5, self.dedup_key);
             fields.integer(1, self.peer_data_request_count);
             fields.integer(4, self.peer_data_request_error_code.map(|v| v.wire()));
             fields.string(2, self.peer_data_request_session_id.as_deref());
@@ -67716,6 +76777,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct StatusReportingEvents {
+        /// `dedupKey` (id 3).
+        pub dedup_key: Option<i64>,
         /// `statusPosterContactType` (id 2).
         pub status_poster_contact_type: Option<enums::StatusPosterContactType>,
         /// `statusReportInteraction` (id 1).
@@ -67730,6 +76793,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(3, self.dedup_key);
             fields.integer(2, self.status_poster_contact_type.map(|v| v.wire()));
             fields.integer(1, self.status_report_interaction.map(|v| v.wire()));
         }
@@ -67741,6 +76805,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct WebcButterbarEvent {
+        /// `dedupKey` (id 3).
+        pub dedup_key: Option<i64>,
         /// `webcButterbarAction` (id 1).
         pub webc_butterbar_action: Option<enums::WebcButterbarActionType>,
         /// `webcButterbarType` (id 2).
@@ -67755,6 +76821,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(3, self.dedup_key);
             fields.integer(1, self.webc_butterbar_action.map(|v| v.wire()));
             fields.integer(2, self.webc_butterbar_type.map(|v| v.wire()));
         }
@@ -67766,6 +76833,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct WebcNativeUpsellCta {
+        /// `dedupKey` (id 6).
+        pub dedup_key: Option<i64>,
         /// `webcNativeUpsellCtaEventType` (id 2).
         pub webc_native_upsell_cta_event_type: Option<enums::WebcNativeUpsellCtaEventType>,
         /// `webcNativeUpsellCtaIsBetaUser` (id 5).
@@ -67788,6 +76857,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(6, self.dedup_key);
             fields.integer(2, self.webc_native_upsell_cta_event_type.map(|v| v.wire()));
             fields.boolean(5, self.webc_native_upsell_cta_is_beta_user);
             fields.integer(
@@ -67810,6 +76880,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct WaOldCode {
+        /// `dedupKey` (id 2).
+        pub dedup_key: Option<i64>,
         /// `deviceId` (id 1).
         pub device_id: Option<String>,
     }
@@ -67822,6 +76894,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(2, self.dedup_key);
             fields.string(1, self.device_id.as_deref());
         }
     }
@@ -67832,6 +76905,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct WaFsGroupJoinRequestAction {
+        /// `dedupKey` (id 7).
+        pub dedup_key: Option<i64>,
         /// `groupJid` (id 1).
         pub group_jid: Option<String>,
         /// `groupJoinRequestAction` (id 2).
@@ -67854,6 +76929,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(7, self.dedup_key);
             fields.string(1, self.group_jid.as_deref());
             fields.integer(2, self.group_join_request_action.map(|v| v.wire()));
             fields.integer(6, self.group_join_request_entrypoint.map(|v| v.wire()));
@@ -67869,6 +76945,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SmbDataSharingConsentScreen {
+        /// `dedupKey` (id 8).
+        pub dedup_key: Option<i64>,
         /// `elapsedTimeMs` (id 4).
         pub elapsed_time_ms: Option<i64>,
         /// `previousImpressionCount` (id 5).
@@ -67894,6 +76972,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(8, self.dedup_key);
             fields.integer(4, self.elapsed_time_ms);
             fields.integer(5, self.previous_impression_count);
             fields.integer(6, self.previous_opt_out_impression_count);
@@ -67917,6 +76996,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SmbDataSharingConsentSetting {
+        /// `dedupKey` (id 4).
+        pub dedup_key: Option<i64>,
         /// `smbDataSharingConsentSettingEntryPoint` (id 1).
         pub smb_data_sharing_consent_setting_entry_point:
             Option<enums::SmbDataSharingConsentSettingEntryPoint>,
@@ -67934,6 +77015,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(4, self.dedup_key);
             fields.integer(
                 1,
                 self.smb_data_sharing_consent_setting_entry_point
@@ -67950,6 +77032,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SyncdKeyCount {
+        /// `dedupKey` (id 6).
+        pub dedup_key: Option<i64>,
         /// `keysUsedInSnapshotCount` (id 1).
         pub keys_used_in_snapshot_count: Option<i64>,
         /// `p80MuationsPerKey` (id 2).
@@ -67970,6 +77054,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(6, self.dedup_key);
             fields.integer(1, self.keys_used_in_snapshot_count);
             fields.integer(2, self.p80_muations_per_key);
             fields.integer(3, self.p95_muations_per_key);
@@ -67992,6 +77077,8 @@ pub mod events {
         pub attachment_tray_action: Option<enums::AttachmentTrayActionType>,
         /// `attachmentTrayActionTarget` (id 3).
         pub attachment_tray_action_target: Option<enums::AttachmentTrayActionTargetType>,
+        /// `dedupKey` (id 10).
+        pub dedup_key: Option<i64>,
         /// `groupSizeBucket` (id 4).
         pub group_size_bucket: Option<enums::ClientGroupSizeBucket>,
         /// `isAGroup` (id 5).
@@ -68016,6 +77103,7 @@ pub mod events {
             fields.integer(9, self.action_thread_type.map(|v| v.wire()));
             fields.integer(2, self.attachment_tray_action.map(|v| v.wire()));
             fields.integer(3, self.attachment_tray_action_target.map(|v| v.wire()));
+            fields.integer(10, self.dedup_key);
             fields.integer(4, self.group_size_bucket.map(|v| v.wire()));
             fields.boolean(5, self.is_a_group);
             fields.boolean(6, self.is_successful);
@@ -68030,6 +77118,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct EditMessageSend {
+        /// `dedupKey` (id 11).
+        pub dedup_key: Option<i64>,
         /// `editDuration` (id 1).
         pub edit_duration: Option<i64>,
         /// `editType` (id 2).
@@ -68058,6 +77148,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(11, self.dedup_key);
             fields.integer(1, self.edit_duration);
             fields.integer(2, self.edit_type.map(|v| v.wire()));
             fields.string(10, self.edited_message_id.as_deref());
@@ -68076,6 +77167,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SettingsSearchInitiate {
+        /// `dedupKey` (id 2).
+        pub dedup_key: Option<i64>,
         /// `settingsPageType` (id 1).
         pub settings_page_type: Option<enums::SettingsPageType>,
     }
@@ -68088,6 +77181,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(2, self.dedup_key);
             fields.integer(1, self.settings_page_type.map(|v| v.wire()));
         }
     }
@@ -68098,6 +77192,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SettingsSearchTap {
+        /// `dedupKey` (id 3).
+        pub dedup_key: Option<i64>,
         /// `tapItemName` (id 1).
         pub tap_item_name: Option<String>,
         /// `topLevelParentSetting` (id 2).
@@ -68112,6 +77208,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(3, self.dedup_key);
             fields.string(1, self.tap_item_name.as_deref());
             fields.integer(2, self.top_level_parent_setting.map(|v| v.wire()));
         }
@@ -68281,6 +77378,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct WebcPwaEvent {
+        /// `dedupKey` (id 3).
+        pub dedup_key: Option<i64>,
         /// `webcPwaAction` (id 2).
         pub webc_pwa_action: Option<enums::WebcPwaActionType>,
     }
@@ -68293,6 +77392,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(3, self.dedup_key);
             fields.integer(2, self.webc_pwa_action.map(|v| v.wire()));
         }
     }
@@ -68303,6 +77403,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ManageAdsEntryPointImpression {
+        /// `dedupKey` (id 2).
+        pub dedup_key: Option<i64>,
         /// `manageAdsEntryPoint` (id 1).
         pub manage_ads_entry_point: Option<enums::ManageAdsEntryPoint>,
     }
@@ -68315,6 +77417,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(2, self.dedup_key);
             fields.integer(1, self.manage_ads_entry_point.map(|v| v.wire()));
         }
     }
@@ -68325,6 +77428,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct MdGroupParticipantMissAck {
+        /// `dedupKey` (id 7).
+        pub dedup_key: Option<i64>,
         /// `groupSizeBucket` (id 1).
         pub group_size_bucket: Option<enums::ClientGroupSizeBucket>,
         /// `isLid` (id 2).
@@ -68347,6 +77452,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(7, self.dedup_key);
             fields.integer(1, self.group_size_bucket.map(|v| v.wire()));
             fields.boolean(2, self.is_lid);
             fields.boolean(3, self.message_is_revoke);
@@ -68372,6 +77478,8 @@ pub mod events {
         pub chat_lock_action_type: Option<enums::ChatLockActionType>,
         /// `chatLockIsGroup` (id 2).
         pub chat_lock_is_group: Option<bool>,
+        /// `dedupKey` (id 6).
+        pub dedup_key: Option<i64>,
     }
 
     impl WamEvent for ChatLockAction {
@@ -68387,6 +77495,7 @@ pub mod events {
             fields.integer(5, self.auth_type.map(|v| v.wire()));
             fields.integer(1, self.chat_lock_action_type.map(|v| v.wire()));
             fields.boolean(2, self.chat_lock_is_group);
+            fields.integer(6, self.dedup_key);
         }
     }
 
@@ -68396,6 +77505,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ChatLockDaily {
+        /// `dedupKey` (id 7).
+        pub dedup_key: Option<i64>,
         /// `folderChatsCount` (id 1).
         pub folder_chats_count: Option<i64>,
         /// `folderOpenCount` (id 2).
@@ -68418,6 +77529,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(7, self.dedup_key);
             fields.integer(1, self.folder_chats_count);
             fields.integer(2, self.folder_open_count);
             fields.boolean(5, self.lock_folder_hidden);
@@ -68433,6 +77545,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct LockFolderUnlock {
+        /// `dedupKey` (id 4).
+        pub dedup_key: Option<i64>,
         /// `landingSurface` (id 1).
         pub landing_surface: Option<enums::LandingSurface>,
         /// `totalChatCount` (id 2).
@@ -68449,6 +77563,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(4, self.dedup_key);
             fields.integer(1, self.landing_surface.map(|v| v.wire()));
             fields.integer(2, self.total_chat_count);
             fields.integer(3, self.unlock_entry_point.map(|v| v.wire()));
@@ -68463,8 +77578,12 @@ pub mod events {
     pub struct WebcOfflineNotificationProcess {
         /// `currentOfflineProcessStage` (id 4).
         pub current_offline_process_stage: Option<enums::OfflineProcessStages>,
+        /// `dedupKey` (id 13).
+        pub dedup_key: Option<i64>,
         /// `offlineProcessDecryptErrorCount` (id 5).
         pub offline_process_decrypt_error_count: Option<i64>,
+        /// `offlineProcessInterruptReason` (id 14).
+        pub offline_process_interrupt_reason: Option<enums::OfflineProcessInterruptReasons>,
         /// `offlineProcessMailboxAge` (id 6).
         pub offline_process_mailbox_age: Option<i64>,
         /// `offlineProcessMessageCount` (id 7).
@@ -68490,7 +77609,9 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(4, self.current_offline_process_stage.map(|v| v.wire()));
+            fields.integer(13, self.dedup_key);
             fields.integer(5, self.offline_process_decrypt_error_count);
+            fields.integer(14, self.offline_process_interrupt_reason.map(|v| v.wire()));
             fields.integer(6, self.offline_process_mailbox_age);
             fields.integer(7, self.offline_process_message_count);
             fields.integer(8, self.offline_process_notification_count);
@@ -68513,6 +77634,8 @@ pub mod events {
         pub ctwa_signal_metadata: Option<String>,
         /// `customerAdsSharingSettingEnabled` (id 11).
         pub customer_ads_sharing_setting_enabled: Option<enums::CustomerAdsSharingSettingEnabled>,
+        /// `dedupKey` (id 12).
+        pub dedup_key: Option<i64>,
         /// `deepLinkConversionData` (id 2).
         pub deep_link_conversion_data: Option<String>,
         /// `deepLinkConversionSource` (id 3).
@@ -68545,6 +77668,7 @@ pub mod events {
                 11,
                 self.customer_ads_sharing_setting_enabled.map(|v| v.wire()),
             );
+            fields.integer(12, self.dedup_key);
             fields.string(2, self.deep_link_conversion_data.as_deref());
             fields.string(3, self.deep_link_conversion_source.as_deref());
             fields.boolean(4, self.event_sharing_setting_enabled);
@@ -68570,6 +77694,8 @@ pub mod events {
         pub block_event_is_suspicious: Option<bool>,
         /// `blockEventIsUnsub` (id 4).
         pub block_event_is_unsub: Option<bool>,
+        /// `dedupKey` (id 7).
+        pub dedup_key: Option<i64>,
         /// `pastCall` (id 5).
         pub past_call: Option<bool>,
         /// `pastCallResult` (id 6).
@@ -68588,6 +77714,7 @@ pub mod events {
             fields.integer(2, self.block_event_action_type.map(|v| v.wire()));
             fields.boolean(3, self.block_event_is_suspicious);
             fields.boolean(4, self.block_event_is_unsub);
+            fields.integer(7, self.dedup_key);
             fields.boolean(5, self.past_call);
             fields.integer(6, self.past_call_result.map(|v| v.wire()));
         }
@@ -68615,6 +77742,8 @@ pub mod events {
         pub channel_user_type: Option<enums::ChannelUserType>,
         /// `cid` (id 6).
         pub cid: Option<String>,
+        /// `dedupKey` (id 22).
+        pub dedup_key: Option<i64>,
         /// `deeplinkSource` (id 20).
         pub deeplink_source: Option<enums::DeeplinkSource>,
         /// `discoverySurface` (id 15).
@@ -68655,6 +77784,7 @@ pub mod events {
             fields.integer(3, self.channel_session_id);
             fields.integer(4, self.channel_user_type.map(|v| v.wire()));
             fields.string(6, self.cid.as_deref());
+            fields.integer(22, self.dedup_key);
             fields.integer(20, self.deeplink_source.map(|v| v.wire()));
             fields.integer(15, self.discovery_surface.map(|v| v.wire()));
             fields.string(12, self.entry_point_metadata.as_deref());
@@ -68683,6 +77813,8 @@ pub mod events {
         pub bitarray_low: Option<i64>,
         /// `cumulativeBits` (id 4).
         pub cumulative_bits: Option<i64>,
+        /// `dedupKey` (id 10).
+        pub dedup_key: Option<i64>,
         /// `relativeTimestampMs` (id 5).
         pub relative_timestamp_ms: Option<i64>,
         /// `sessionSeq` (id 6).
@@ -68707,6 +77839,7 @@ pub mod events {
             fields.integer(2, self.bitarray_length);
             fields.integer(3, self.bitarray_low);
             fields.integer(4, self.cumulative_bits);
+            fields.integer(10, self.dedup_key);
             fields.integer(5, self.relative_timestamp_ms);
             fields.integer(6, self.session_seq);
             fields.integer(7, self.ts_session_id);
@@ -68727,6 +77860,8 @@ pub mod events {
         pub canonical_ent_last_validation_ts_ms: Option<i64>,
         /// `cid` (id 19).
         pub cid: Option<String>,
+        /// `dedupKey` (id 45).
+        pub dedup_key: Option<i64>,
         /// `entryPointConversationInitiated` (id 23).
         pub entry_point_conversation_initiated: Option<enums::EntryPointConversationInitiated>,
         /// `entryPointConversionApp` (id 24).
@@ -68800,6 +77935,7 @@ pub mod events {
             fields.string(39, self.ai_session_id.as_deref());
             fields.integer(38, self.canonical_ent_last_validation_ts_ms);
             fields.string(19, self.cid.as_deref());
+            fields.integer(45, self.dedup_key);
             fields.integer(
                 23,
                 self.entry_point_conversation_initiated.map(|v| v.wire()),
@@ -68845,6 +77981,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct MexEventV2 {
+        /// `dedupKey` (id 14).
+        pub dedup_key: Option<i64>,
         /// `mexEventV2DurationMs` (id 1). A duration in milliseconds.
         pub mex_event_v2_duration_ms: Option<i64>,
         /// `mexEventV2EndTime` (id 2).
@@ -68881,6 +78019,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(14, self.dedup_key);
             fields.integer(1, self.mex_event_v2_duration_ms);
             fields.integer(2, self.mex_event_v2_end_time);
             fields.string(3, self.mex_event_v2_error_codes.as_deref());
@@ -68955,6 +78094,8 @@ pub mod events {
     pub struct WhatsappQuickPromotionClientEligibilityWaterfall {
         /// `clientExtraData` (id 6).
         pub client_extra_data: Option<String>,
+        /// `dedupKey` (id 7).
+        pub dedup_key: Option<i64>,
         /// `eligibilityStatus` (id 1).
         pub eligibility_status: Option<bool>,
         /// `instanceLogData` (id 5).
@@ -68976,6 +78117,7 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.string(6, self.client_extra_data.as_deref());
+            fields.integer(7, self.dedup_key);
             fields.boolean(1, self.eligibility_status);
             fields.string(5, self.instance_log_data.as_deref());
             fields.string(2, self.promotion_id.as_deref());
@@ -69027,6 +78169,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ReportToAdminEvents {
+        /// `dedupKey` (id 3).
+        pub dedup_key: Option<i64>,
         /// `reportToAdminInteraction` (id 1).
         pub report_to_admin_interaction: Option<enums::ReportToAdminInteraction>,
         /// `rtaGroupId` (id 2).
@@ -69041,6 +78185,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(3, self.dedup_key);
             fields.integer(1, self.report_to_admin_interaction.map(|v| v.wire()));
             fields.string(2, self.rta_group_id.as_deref());
         }
@@ -69052,6 +78197,10 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct PinInChatInteraction {
+        /// `dedupKey` (id 11).
+        pub dedup_key: Option<i64>,
+        /// `groupId` (id 12).
+        pub group_id: Option<String>,
         /// `groupRole` (id 1).
         pub group_role: Option<enums::GroupRoleType>,
         /// `groupSize` (id 2).
@@ -69082,6 +78231,8 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(11, self.dedup_key);
+            fields.string(12, self.group_id.as_deref());
             fields.integer(1, self.group_role.map(|v| v.wire()));
             fields.integer(2, self.group_size);
             fields.integer(3, self.group_type_client.map(|v| v.wire()));
@@ -69101,6 +78252,10 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct PinInChatMessageSend {
+        /// `dedupKey` (id 10).
+        pub dedup_key: Option<i64>,
+        /// `groupId` (id 11).
+        pub group_id: Option<String>,
         /// `groupRole` (id 1).
         pub group_role: Option<enums::GroupRoleType>,
         /// `groupTypeClient` (id 2).
@@ -69129,6 +78284,8 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(10, self.dedup_key);
+            fields.string(11, self.group_id.as_deref());
             fields.integer(1, self.group_role.map(|v| v.wire()));
             fields.integer(2, self.group_type_client.map(|v| v.wire()));
             fields.boolean(3, self.is_a_group);
@@ -69191,6 +78348,8 @@ pub mod events {
         pub action_type: Option<enums::ChatFilterActionTypes>,
         /// `appSessionId` (id 2).
         pub app_session_id: Option<String>,
+        /// `dedupKey` (id 8).
+        pub dedup_key: Option<i64>,
         /// `groupSize` (id 3).
         pub group_size: Option<i64>,
         /// `surface` (id 4).
@@ -69213,6 +78372,7 @@ pub mod events {
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(1, self.action_type.map(|v| v.wire()));
             fields.string(2, self.app_session_id.as_deref());
+            fields.integer(8, self.dedup_key);
             fields.integer(3, self.group_size);
             fields.integer(4, self.surface.map(|v| v.wire()));
             fields.integer(5, self.thread_type.map(|v| v.wire()));
@@ -69249,6 +78409,8 @@ pub mod events {
         pub cid: Option<String>,
         /// `countrySelector` (id 8).
         pub country_selector: Option<String>,
+        /// `dedupKey` (id 17).
+        pub dedup_key: Option<i64>,
         /// `impReason` (id 9).
         pub imp_reason: Option<enums::ChannelDirectoryImpReason>,
         /// `pillSelected` (id 10).
@@ -69280,6 +78442,7 @@ pub mod events {
             fields.integer(6, self.channel_index);
             fields.string(4, self.cid.as_deref());
             fields.string(8, self.country_selector.as_deref());
+            fields.integer(17, self.dedup_key);
             fields.integer(9, self.imp_reason.map(|v| v.wire()));
             fields.integer(10, self.pill_selected.map(|v| v.wire()));
             fields.boolean(7, self.search_mode);
@@ -69302,6 +78465,8 @@ pub mod events {
         pub channel_admin_action: Option<enums::ChannelAdminAction>,
         /// `channelAdminSessionId` (id 4).
         pub channel_admin_session_id: Option<i64>,
+        /// `dedupKey` (id 7).
+        pub dedup_key: Option<i64>,
         /// `unifiedSessionId` (id 5).
         pub unified_session_id: Option<String>,
         /// `updatesTabSessionId` (id 6).
@@ -69320,6 +78485,7 @@ pub mod events {
             fields.integer(2, self.admin_flow_type.map(|v| v.wire()));
             fields.integer(3, self.channel_admin_action.map(|v| v.wire()));
             fields.integer(4, self.channel_admin_session_id);
+            fields.integer(7, self.dedup_key);
             fields.string(5, self.unified_session_id.as_deref());
             fields.integer(6, self.updates_tab_session_id);
         }
@@ -69331,6 +78497,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct WebContactListStartNewChat {
+        /// `dedupKey` (id 3).
+        pub dedup_key: Option<i64>,
         /// `webContactListStartNewChatSearch` (id 1).
         pub web_contact_list_start_new_chat_search: Option<bool>,
         /// `webContactListStartNewChatType` (id 2).
@@ -69345,11 +78513,73 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(3, self.dedup_key);
             fields.boolean(1, self.web_contact_list_start_new_chat_search);
             fields.integer(
                 2,
                 self.web_contact_list_start_new_chat_type.map(|v| v.wire()),
             );
+        }
+    }
+
+    /// `CallUserJourney`: WAM event 4568 on the `regular` channel.
+    ///
+    /// Declared in `WAWebCallUserJourneyWamEvent`. Sampling weights `[1, 1, 1]` as the catalog lists them;
+    /// the weight a buffer carries can be overridden at runtime.
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct CallUserJourney {
+        /// `aiSessionId` (id 10).
+        pub ai_session_id: Option<String>,
+        /// `appSessionId` (id 1).
+        pub app_session_id: Option<String>,
+        /// `callActionType` (id 2).
+        pub call_action_type: Option<enums::CallActionType>,
+        /// `callRandomId` (id 3).
+        pub call_random_id: Option<String>,
+        /// `dedupKey` (id 15).
+        pub dedup_key: Option<i64>,
+        /// `isCallConnected` (id 7).
+        pub is_call_connected: Option<bool>,
+        /// `isGenaiAdded` (id 11).
+        pub is_genai_added: Option<bool>,
+        /// `isGroupCall` (id 12).
+        pub is_group_call: Option<bool>,
+        /// `isVideoCall` (id 13).
+        pub is_video_call: Option<bool>,
+        /// `numConnectedParticipants` (id 14).
+        pub num_connected_participants: Option<i64>,
+        /// `subSurface` (id 4).
+        pub sub_surface: Option<enums::SubSurface>,
+        /// `traceIdInt` (id 9).
+        pub trace_id_int: Option<i64>,
+        /// `uiSurface` (id 6).
+        pub ui_surface: Option<enums::TsSurface>,
+        /// `userJourneyEventMs` (id 8).
+        pub user_journey_event_ms: Option<i64>,
+    }
+
+    impl WamEvent for CallUserJourney {
+        const NAME: &'static str = "CallUserJourney";
+        const CODE: u32 = 4568;
+        const CHANNEL: Channel = Channel::Regular;
+        const WEIGHTS: [u32; 3] = [1, 1, 1];
+        const PRIVATE_STATS_ID: Option<i64> = None;
+
+        fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.string(10, self.ai_session_id.as_deref());
+            fields.string(1, self.app_session_id.as_deref());
+            fields.integer(2, self.call_action_type.map(|v| v.wire()));
+            fields.string(3, self.call_random_id.as_deref());
+            fields.integer(15, self.dedup_key);
+            fields.boolean(7, self.is_call_connected);
+            fields.boolean(11, self.is_genai_added);
+            fields.boolean(12, self.is_group_call);
+            fields.boolean(13, self.is_video_call);
+            fields.integer(14, self.num_connected_participants);
+            fields.integer(4, self.sub_surface.map(|v| v.wire()));
+            fields.integer(9, self.trace_id_int);
+            fields.integer(6, self.ui_surface.map(|v| v.wire()));
+            fields.integer(8, self.user_journey_event_ms);
         }
     }
 
@@ -69359,6 +78589,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct TsExternal {
+        /// `dedupKey` (id 7).
+        pub dedup_key: Option<i64>,
         /// `relativeTimestampMs` (id 1).
         pub relative_timestamp_ms: Option<i64>,
         /// `tsDuration` (id 2).
@@ -69381,6 +78613,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(7, self.dedup_key);
             fields.integer(1, self.relative_timestamp_ms);
             fields.integer(2, self.ts_duration);
             fields.integer(3, self.ts_external_event_source.map(|v| v.wire()));
@@ -69414,6 +78647,8 @@ pub mod events {
         pub ai_home_qp_promotion_id: Option<i64>,
         /// `aiQpPromotionId` (id 54).
         pub ai_qp_promotion_id: Option<String>,
+        /// `aiQpSurface` (id 55).
+        pub ai_qp_surface: Option<enums::AiQpSurfaceType>,
         /// `aiSessionId` (id 18).
         pub ai_session_id: Option<String>,
         /// `aiVoiceOnSelectionDefault` (id 24).
@@ -69446,6 +78681,8 @@ pub mod events {
         pub conversation_starter_name: Option<String>,
         /// `conversationStarterPromptMode` (id 28).
         pub conversation_starter_prompt_mode: Option<String>,
+        /// `dedupKey` (id 57).
+        pub dedup_key: Option<i64>,
         /// `deviceLanguage` (id 16).
         pub device_language: Option<String>,
         /// `discoveryOrigin` (id 19).
@@ -69470,8 +78707,18 @@ pub mod events {
         pub is_meta_ai_character_bot_chat: Option<bool>,
         /// `isUserCreatedAgent` (id 10).
         pub is_user_created_agent: Option<bool>,
+        /// `metaAiReadOnlyReason` (id 58).
+        pub meta_ai_read_only_reason: Option<enums::MetaAiReadOnlyReasonType>,
+        /// `metaData` (id 59).
+        pub meta_data: Option<String>,
         /// `metricCount` (id 17).
         pub metric_count: Option<i64>,
+        /// `museChannelStatus` (id 60).
+        pub muse_channel_status: Option<enums::MuseChannelStatus>,
+        /// `newBadgeVisible` (id 56).
+        pub new_badge_visible: Option<bool>,
+        /// `onboardingJourneyId` (id 61).
+        pub onboarding_journey_id: Option<String>,
         /// `promptTriggerPoint` (id 50).
         pub prompt_trigger_point: Option<enums::PromptTriggerPoint>,
         /// `rawBotEntryPoint` (id 48).
@@ -69505,6 +78752,7 @@ pub mod events {
             fields.string(4, self.ai_discovery_tab.as_deref());
             fields.integer(53, self.ai_home_qp_promotion_id);
             fields.string(54, self.ai_qp_promotion_id.as_deref());
+            fields.integer(55, self.ai_qp_surface.map(|v| v.wire()));
             fields.string(18, self.ai_session_id.as_deref());
             fields.boolean(24, self.ai_voice_on_selection_default);
             fields.string(25, self.ai_voice_selection_enum.as_deref());
@@ -69521,6 +78769,7 @@ pub mod events {
             fields.string(46, self.conversation_starter_label.as_deref());
             fields.string(51, self.conversation_starter_name.as_deref());
             fields.string(28, self.conversation_starter_prompt_mode.as_deref());
+            fields.integer(57, self.dedup_key);
             fields.string(16, self.device_language.as_deref());
             fields.integer(19, self.discovery_origin.map(|v| v.wire()));
             fields.integer(47, self.event_ts_ms);
@@ -69533,7 +78782,12 @@ pub mod events {
             fields.boolean(12, self.is_meta_ai_assistant);
             fields.boolean(9, self.is_meta_ai_character_bot_chat);
             fields.boolean(10, self.is_user_created_agent);
+            fields.integer(58, self.meta_ai_read_only_reason.map(|v| v.wire()));
+            fields.string(59, self.meta_data.as_deref());
             fields.integer(17, self.metric_count);
+            fields.integer(60, self.muse_channel_status.map(|v| v.wire()));
+            fields.boolean(56, self.new_badge_visible);
+            fields.string(61, self.onboarding_journey_id.as_deref());
             fields.integer(50, self.prompt_trigger_point.map(|v| v.wire()));
             fields.string(48, self.raw_bot_entry_point.as_deref());
             fields.integer(44, self.scroll_depth);
@@ -69550,6 +78804,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct MdBootstrapHistoryDataStartDownloading {
+        /// `dedupKey` (id 10).
+        pub dedup_key: Option<i64>,
         /// `historySyncChunkOrder` (id 1).
         pub history_sync_chunk_order: Option<i64>,
         /// `historySyncRetryRequestId` (id 9).
@@ -69578,6 +78834,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(10, self.dedup_key);
             fields.integer(1, self.history_sync_chunk_order);
             fields.string(9, self.history_sync_retry_request_id.as_deref());
             fields.integer(2, self.history_sync_stage_progress);
@@ -69598,6 +78855,8 @@ pub mod events {
     pub struct MdBootstrapHistorySyncStatusAfterPairing {
         /// `activeTimeAfterPairing` (id 1).
         pub active_time_after_pairing: Option<enums::ActiveTimeAfterPairing>,
+        /// `dedupKey` (id 13).
+        pub dedup_key: Option<i64>,
         /// `isLoopRunning` (id 12).
         pub is_loop_running: Option<bool>,
         /// `lastProcessedNotificationChunkOrder` (id 2).
@@ -69631,6 +78890,7 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(1, self.active_time_after_pairing.map(|v| v.wire()));
+            fields.integer(13, self.dedup_key);
             fields.boolean(12, self.is_loop_running);
             fields.integer(2, self.last_processed_notification_chunk_order);
             fields.integer(3, self.last_processed_notification_chunk_progress);
@@ -69663,6 +78923,8 @@ pub mod events {
         pub ctwa_signal_metadata: Option<String>,
         /// `customerAdsSharingSettingEnabled` (id 10).
         pub customer_ads_sharing_setting_enabled: Option<enums::CustomerAdsSharingSettingEnabled>,
+        /// `dedupKey` (id 12).
+        pub dedup_key: Option<i64>,
         /// `deepLinkConversionData` (id 4).
         pub deep_link_conversion_data: Option<String>,
         /// `deepLinkConversionSource` (id 5).
@@ -69692,6 +78954,7 @@ pub mod events {
                 10,
                 self.customer_ads_sharing_setting_enabled.map(|v| v.wire()),
             );
+            fields.integer(12, self.dedup_key);
             fields.string(4, self.deep_link_conversion_data.as_deref());
             fields.string(5, self.deep_link_conversion_source.as_deref());
             fields.boolean(6, self.event_sharing_setting_enabled);
@@ -69730,6 +78993,8 @@ pub mod events {
         pub commerce_session_id: Option<String>,
         /// `commerceSurface` (id 10).
         pub commerce_surface: Option<String>,
+        /// `dedupKey` (id 23).
+        pub dedup_key: Option<i64>,
         /// `extraAttributes` (id 11).
         pub extra_attributes: Option<String>,
         /// `isCtwaOriginated` (id 12).
@@ -69768,6 +79033,7 @@ pub mod events {
             fields.string(8, self.commerce_payment_status.as_deref());
             fields.string(9, self.commerce_session_id.as_deref());
             fields.string(10, self.commerce_surface.as_deref());
+            fields.integer(23, self.dedup_key);
             fields.string(11, self.extra_attributes.as_deref());
             fields.boolean(12, self.is_ctwa_originated);
             fields.boolean(13, self.is_eligible_for_ad_signal);
@@ -69809,6 +79075,8 @@ pub mod events {
         pub cid: Option<String>,
         /// `coreEventTrigger` (id 21).
         pub core_event_trigger: Option<enums::CoreEventTriggerType>,
+        /// `dedupKey` (id 22).
+        pub dedup_key: Option<i64>,
         /// `directoryChannelIndex` (id 9).
         pub directory_channel_index: Option<i64>,
         /// `discoverySurface` (id 14).
@@ -69847,6 +79115,7 @@ pub mod events {
             fields.string(19, self.channel_request_metadata.as_deref());
             fields.string(4, self.cid.as_deref());
             fields.integer(21, self.core_event_trigger.map(|v| v.wire()));
+            fields.integer(22, self.dedup_key);
             fields.integer(9, self.directory_channel_index);
             fields.integer(14, self.discovery_surface.map(|v| v.wire()));
             fields.string(5, self.entry_point_metadata.as_deref());
@@ -69866,6 +79135,8 @@ pub mod events {
     pub struct ChannelDyi {
         /// `channelDyiEventType` (id 1).
         pub channel_dyi_event_type: Option<enums::ChannelDyiEventType>,
+        /// `dedupKey` (id 4).
+        pub dedup_key: Option<i64>,
         /// `unifiedSessionId` (id 2).
         pub unified_session_id: Option<String>,
         /// `updatesTabSessionId` (id 3).
@@ -69881,6 +79152,7 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(1, self.channel_dyi_event_type.map(|v| v.wire()));
+            fields.integer(4, self.dedup_key);
             fields.string(2, self.unified_session_id.as_deref());
             fields.integer(3, self.updates_tab_session_id);
         }
@@ -69900,6 +79172,8 @@ pub mod events {
         pub channel_link_share_screen: Option<enums::ChannelLinkShareScreen>,
         /// `cid` (id 3).
         pub cid: Option<String>,
+        /// `dedupKey` (id 7).
+        pub dedup_key: Option<i64>,
         /// `unifiedSessionId` (id 5).
         pub unified_session_id: Option<String>,
         /// `updatesTabSessionId` (id 6).
@@ -69918,6 +79192,7 @@ pub mod events {
             fields.integer(2, self.channel_link_share_entry_point.map(|v| v.wire()));
             fields.integer(4, self.channel_link_share_screen.map(|v| v.wire()));
             fields.string(3, self.cid.as_deref());
+            fields.integer(7, self.dedup_key);
             fields.string(5, self.unified_session_id.as_deref());
             fields.integer(6, self.updates_tab_session_id);
         }
@@ -70048,6 +79323,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct AddressingModeMismatch {
+        /// `dedupKey` (id 7).
+        pub dedup_key: Option<i64>,
         /// `iqResponse` (id 1).
         pub iq_response: Option<enums::IqResponseType>,
         /// `localAddressingMode` (id 2).
@@ -70068,6 +79345,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(7, self.dedup_key);
             fields.integer(1, self.iq_response.map(|v| v.wire()));
             fields.integer(2, self.local_addressing_mode.map(|v| v.wire()));
             fields.integer(6, self.mismatch_origin.map(|v| v.wire()));
@@ -70092,6 +79370,8 @@ pub mod events {
         pub client_ephemerality_setting_timestamp: Option<i64>,
         /// `clientEphemeralityTriggerAction` (id 5).
         pub client_ephemerality_trigger_action: Option<enums::EphemeralityTriggerActionType>,
+        /// `dedupKey` (id 21).
+        pub dedup_key: Option<i64>,
         /// `esrDisappearingModeInitiator` (id 6).
         pub esr_disappearing_mode_initiator: Option<enums::DisappearingChatInitiatorType>,
         /// `esrEphemeralityDuration` (id 7).
@@ -70137,6 +79417,7 @@ pub mod events {
             fields.integer(3, self.client_ephemerality_initiator.map(|v| v.wire()));
             fields.integer(4, self.client_ephemerality_setting_timestamp);
             fields.integer(5, self.client_ephemerality_trigger_action.map(|v| v.wire()));
+            fields.integer(21, self.dedup_key);
             fields.integer(6, self.esr_disappearing_mode_initiator.map(|v| v.wire()));
             fields.integer(7, self.esr_ephemerality_duration);
             fields.integer(8, self.esr_ephemerality_initiator.map(|v| v.wire()));
@@ -70177,6 +79458,8 @@ pub mod events {
         pub client_ephemerality_setting_timestamp: Option<i64>,
         /// `clientEphemeralityTriggerAction` (id 5).
         pub client_ephemerality_trigger_action: Option<enums::EphemeralityTriggerActionType>,
+        /// `dedupKey` (id 15).
+        pub dedup_key: Option<i64>,
         /// `esrDisappearingModeInitiator` (id 6).
         pub esr_disappearing_mode_initiator: Option<enums::DisappearingChatInitiatorType>,
         /// `esrEphemeralityDuration` (id 7).
@@ -70210,6 +79493,7 @@ pub mod events {
             fields.integer(3, self.client_ephemerality_initiator.map(|v| v.wire()));
             fields.integer(4, self.client_ephemerality_setting_timestamp);
             fields.integer(5, self.client_ephemerality_trigger_action.map(|v| v.wire()));
+            fields.integer(15, self.dedup_key);
             fields.integer(6, self.esr_disappearing_mode_initiator.map(|v| v.wire()));
             fields.integer(7, self.esr_ephemerality_duration);
             fields.integer(8, self.esr_ephemerality_initiator.map(|v| v.wire()));
@@ -70228,6 +79512,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct WebDbVersionsSource {
+        /// `dedupKey` (id 3).
+        pub dedup_key: Option<i64>,
         /// `webDbVersionSource` (id 1).
         pub web_db_version_source: Option<enums::WebDbVersionSourceType>,
         /// `webSchemaInitiator` (id 2).
@@ -70242,6 +79528,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(3, self.dedup_key);
             fields.integer(1, self.web_db_version_source.map(|v| v.wire()));
             fields.integer(2, self.web_schema_initiator.map(|v| v.wire()));
         }
@@ -70253,6 +79540,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct PrivacyTipAction {
+        /// `dedupKey` (id 2).
+        pub dedup_key: Option<i64>,
         /// `privacyTipActionType` (id 1).
         pub privacy_tip_action_type: Option<enums::PrivacyTipActionType>,
     }
@@ -70265,6 +79554,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(2, self.dedup_key);
             fields.integer(1, self.privacy_tip_action_type.map(|v| v.wire()));
         }
     }
@@ -70275,6 +79565,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ScreenLockSettingsData {
+        /// `dedupKey` (id 2).
+        pub dedup_key: Option<i64>,
         /// `screenAutoLockDuration` (id 1).
         pub screen_auto_lock_duration: Option<i64>,
     }
@@ -70287,6 +79579,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(2, self.dedup_key);
             fields.integer(1, self.screen_auto_lock_duration);
         }
     }
@@ -70297,6 +79590,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct WebDbLoadFromVersionFailureNonAnonymous {
+        /// `dedupKey` (id 3).
+        pub dedup_key: Option<i64>,
         /// `webDbLoader` (id 1).
         pub web_db_loader: Option<enums::WebDbLoaderType>,
         /// `webDbName` (id 2).
@@ -70311,6 +79606,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(3, self.dedup_key);
             fields.integer(1, self.web_db_loader.map(|v| v.wire()));
             fields.integer(2, self.web_db_name.map(|v| v.wire()));
         }
@@ -70322,6 +79618,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct WebDbVersionNonAnonymous {
+        /// `dedupKey` (id 3).
+        pub dedup_key: Option<i64>,
         /// `webDbName` (id 1).
         pub web_db_name: Option<enums::WebDbNameType>,
         /// `webDbVersionNumber` (id 2).
@@ -70336,6 +79634,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(3, self.dedup_key);
             fields.integer(1, self.web_db_name.map(|v| v.wire()));
             fields.integer(2, self.web_db_version_number);
         }
@@ -70351,6 +79650,8 @@ pub mod events {
         pub channels_admin_count: Option<i64>,
         /// `channelsFollowedCount` (id 1).
         pub channels_followed_count: Option<i64>,
+        /// `dedupKey` (id 14).
+        pub dedup_key: Option<i64>,
         /// `premiumChannelsFollowedCount` (id 8).
         pub premium_channels_followed_count: Option<i64>,
         /// `recentStatusItemCount` (id 2).
@@ -70385,6 +79686,7 @@ pub mod events {
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(5, self.channels_admin_count);
             fields.integer(1, self.channels_followed_count);
+            fields.integer(14, self.dedup_key);
             fields.integer(8, self.premium_channels_followed_count);
             fields.integer(2, self.recent_status_item_count);
             fields.integer(3, self.recent_status_row_count);
@@ -70415,6 +79717,8 @@ pub mod events {
         pub bot_biz_type: Option<enums::BotBizType>,
         /// `botType` (id 4).
         pub bot_type: Option<enums::BotType>,
+        /// `dedupKey` (id 8).
+        pub dedup_key: Option<i64>,
     }
 
     impl WamEvent for BotBizJourney {
@@ -70430,6 +79734,7 @@ pub mod events {
             fields.integer(6, self.bot_biz_entry_point.map(|v| v.wire()));
             fields.integer(7, self.bot_biz_type.map(|v| v.wire()));
             fields.integer(4, self.bot_type.map(|v| v.wire()));
+            fields.integer(8, self.dedup_key);
         }
     }
 
@@ -70487,6 +79792,8 @@ pub mod events {
     pub struct SupportAiSession {
         /// `citationCmsId` (id 5).
         pub citation_cms_id: Option<String>,
+        /// `dedupKey` (id 6).
+        pub dedup_key: Option<i64>,
         /// `supportAiErrorCode` (id 3).
         pub support_ai_error_code: Option<i64>,
         /// `supportAiErrorMessage` (id 4).
@@ -70504,6 +79811,7 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.string(5, self.citation_cms_id.as_deref());
+            fields.integer(6, self.dedup_key);
             fields.integer(3, self.support_ai_error_code);
             fields.string(4, self.support_ai_error_message.as_deref());
             fields.integer(1, self.support_ai_event_type.map(|v| v.wire()));
@@ -70516,6 +79824,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct MetaVerifiedUserAction {
+        /// `dedupKey` (id 23).
+        pub dedup_key: Option<i64>,
         /// `isProfileLocked` (id 16).
         pub is_profile_locked: Option<bool>,
         /// `isRetryAttempt` (id 22).
@@ -70573,6 +79883,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(23, self.dedup_key);
             fields.boolean(16, self.is_profile_locked);
             fields.boolean(22, self.is_retry_attempt);
             fields.boolean(19, self.is_vlevel_high);
@@ -70637,6 +79948,8 @@ pub mod events {
         pub crosspost_error_type: Option<String>,
         /// `crosspostOrigin` (id 4).
         pub crosspost_origin: Option<enums::CrosspostOriginType>,
+        /// `dedupKey` (id 18).
+        pub dedup_key: Option<i64>,
         /// `defaultStatusPrivacySettings` (id 5).
         pub default_status_privacy_settings: Option<enums::PrivacySettingsValueType>,
         /// `isAutoCrosspostEnabledInSettings` (id 6).
@@ -70678,6 +79991,7 @@ pub mod events {
             fields.integer(2, self.crosspost_destination.map(|v| v.wire()));
             fields.string(3, self.crosspost_error_type.as_deref());
             fields.integer(4, self.crosspost_origin.map(|v| v.wire()));
+            fields.integer(18, self.dedup_key);
             fields.integer(5, self.default_status_privacy_settings.map(|v| v.wire()));
             fields.boolean(6, self.is_auto_crosspost_enabled_in_settings);
             fields.boolean(7, self.is_auto_crossposted);
@@ -70704,6 +80018,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct StickerError {
+        /// `dedupKey` (id 3).
+        pub dedup_key: Option<i64>,
         /// `stickerErrorType` (id 1).
         pub sticker_error_type: Option<enums::StickerErrorType>,
         /// `stickerMessageType` (id 2).
@@ -70718,6 +80034,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(3, self.dedup_key);
             fields.integer(1, self.sticker_error_type.map(|v| v.wire()));
             fields.integer(2, self.sticker_message_type.map(|v| v.wire()));
         }
@@ -70729,6 +80046,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct StickerLatency {
+        /// `dedupKey` (id 4).
+        pub dedup_key: Option<i64>,
         /// `size` (id 1).
         pub size: Option<i64>,
         /// `stickerLatencyAction` (id 2).
@@ -70745,6 +80064,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(4, self.dedup_key);
             fields.integer(1, self.size);
             fields.integer(2, self.sticker_latency_action.map(|v| v.wire()));
             fields.integer(3, self.sticker_latency_tt_action);
@@ -70757,6 +80077,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct WebDbTableUsage {
+        /// `dedupKey` (id 7).
+        pub dedup_key: Option<i64>,
         /// `offlineSessionId` (id 1).
         pub offline_session_id: Option<String>,
         /// `webScenario` (id 2).
@@ -70779,6 +80101,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(7, self.dedup_key);
             fields.string(1, self.offline_session_id.as_deref());
             fields.integer(2, self.web_scenario.map(|v| v.wire()));
             fields.string(3, self.web_table.as_deref());
@@ -70794,6 +80117,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SystemMessageClick {
+        /// `dedupKey` (id 5).
+        pub dedup_key: Option<i64>,
         /// `isAGroup` (id 1).
         pub is_a_group: Option<bool>,
         /// `isANewThread` (id 2).
@@ -70812,6 +80137,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(5, self.dedup_key);
             fields.boolean(1, self.is_a_group);
             fields.boolean(2, self.is_a_new_thread);
             fields.integer(3, self.system_message_category.map(|v| v.wire()));
@@ -70827,6 +80153,8 @@ pub mod events {
     pub struct MessagingUserJourney {
         /// `appSessionId` (id 1).
         pub app_session_id: Option<String>,
+        /// `dedupKey` (id 11).
+        pub dedup_key: Option<i64>,
         /// `isSelfPin` (id 8).
         pub is_self_pin: Option<bool>,
         /// `mediaType` (id 9).
@@ -70856,6 +80184,7 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.string(1, self.app_session_id.as_deref());
+            fields.integer(11, self.dedup_key);
             fields.boolean(8, self.is_self_pin);
             fields.integer(9, self.media_type.map(|v| v.wire()));
             fields.integer(2, self.messaging_action_type.map(|v| v.wire()));
@@ -70894,6 +80223,8 @@ pub mod events {
         pub ctwa_signals: Option<String>,
         /// `ctwaTrackingPayload` (id 6).
         pub ctwa_tracking_payload: Option<String>,
+        /// `dedupKey` (id 11).
+        pub dedup_key: Option<i64>,
     }
 
     impl WamEvent for Ctwa3pdConversion {
@@ -70914,6 +80245,7 @@ pub mod events {
             fields.integer(10, self.ctwa_direction_from.map(|v| v.wire()));
             fields.string(7, self.ctwa_signals.as_deref());
             fields.string(6, self.ctwa_tracking_payload.as_deref());
+            fields.integer(11, self.dedup_key);
         }
     }
 
@@ -70969,6 +80301,49 @@ pub mod events {
         }
     }
 
+    /// `ExpressionTrayUserJourney`: WAM event 5174 on the `regular` channel.
+    ///
+    /// Declared in `WAWebExpressionTrayUserJourneyWamEvent`. Sampling weights `[1, 1, 1]` as the catalog lists them;
+    /// the weight a buffer carries can be overridden at runtime.
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ExpressionTrayUserJourney {
+        /// `dedupKey` (id 9).
+        pub dedup_key: Option<i64>,
+        /// `expressionUserJourneyOrigin` (id 6).
+        pub expression_user_journey_origin: Option<enums::ExpressionUserJourneyOrigin>,
+        /// `expressionUserJourneyScreen` (id 1).
+        pub expression_user_journey_screen: Option<enums::ExpressionUserJourneyScreen>,
+        /// `expressionUserJourneyTarget` (id 2).
+        pub expression_user_journey_target: Option<enums::ExpressionUserJourneyTarget>,
+        /// `traySessionId` (id 4).
+        pub tray_session_id: Option<String>,
+        /// `userJourneyAction` (id 5).
+        pub user_journey_action: Option<enums::ExpressionUserJourneyAction>,
+        /// `userJourneyChatType` (id 7).
+        pub user_journey_chat_type: Option<enums::UserJourneyChatType>,
+        /// `userJourneyEventMs` (id 8).
+        pub user_journey_event_ms: Option<i64>,
+    }
+
+    impl WamEvent for ExpressionTrayUserJourney {
+        const NAME: &'static str = "ExpressionTrayUserJourney";
+        const CODE: u32 = 5174;
+        const CHANNEL: Channel = Channel::Regular;
+        const WEIGHTS: [u32; 3] = [1, 1, 1];
+        const PRIVATE_STATS_ID: Option<i64> = None;
+
+        fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(9, self.dedup_key);
+            fields.integer(6, self.expression_user_journey_origin.map(|v| v.wire()));
+            fields.integer(1, self.expression_user_journey_screen.map(|v| v.wire()));
+            fields.integer(2, self.expression_user_journey_target.map(|v| v.wire()));
+            fields.string(4, self.tray_session_id.as_deref());
+            fields.integer(5, self.user_journey_action.map(|v| v.wire()));
+            fields.integer(7, self.user_journey_chat_type.map(|v| v.wire()));
+            fields.integer(8, self.user_journey_event_ms);
+        }
+    }
+
     /// `QbmMessageClick`: WAM event 5178 on the `regular` channel.
     ///
     /// Declared in `WAWebQbmMessageClickWamEvent`. Sampling weights `[1, 1, 1]` as the catalog lists them;
@@ -70993,6 +80368,8 @@ pub mod events {
         pub cta_url_unique_count_int: Option<i64>,
         /// `decisionId` (id 17).
         pub decision_id: Option<String>,
+        /// `dedupKey` (id 40).
+        pub dedup_key: Option<i64>,
         /// `deltaTime` (id 4).
         pub delta_time: Option<i64>,
         /// `deltaTimeReceived` (id 5).
@@ -71007,6 +80384,8 @@ pub mod events {
         pub ias_optin_ds: Option<String>,
         /// `isBizIntent` (id 13).
         pub is_biz_intent: Option<bool>,
+        /// `isBizMetaVerified` (id 41).
+        pub is_biz_meta_verified: Option<bool>,
         /// `isBroadcastMessage` (id 14).
         pub is_broadcast_message: Option<bool>,
         /// `isCoex` (id 31).
@@ -71027,6 +80406,8 @@ pub mod events {
         pub message_id_hmac: Option<String>,
         /// `messageTypeStr` (id 7).
         pub message_type_str: Option<String>,
+        /// `mmThreadSessionId` (id 38).
+        pub mm_thread_session_id: Option<String>,
         /// `pillEntryPoint` (id 37).
         pub pill_entry_point: Option<enums::PillEntryPoint>,
         /// `qbmFlag` (id 8).
@@ -71039,6 +80420,8 @@ pub mod events {
         pub thread_lid_hmac: Option<String>,
         /// `thumbnailType` (id 12).
         pub thumbnail_type: Option<enums::ThumbnailType>,
+        /// `unifiedSessionId` (id 39).
+        pub unified_session_id: Option<String>,
         /// `urlUniqueCountInt` (id 30).
         pub url_unique_count_int: Option<i64>,
     }
@@ -71060,6 +80443,7 @@ pub mod events {
             fields.integer(3, self.contact_type.map(|v| v.wire()));
             fields.integer(29, self.cta_url_unique_count_int);
             fields.string(17, self.decision_id.as_deref());
+            fields.integer(40, self.dedup_key);
             fields.integer(4, self.delta_time);
             fields.integer(5, self.delta_time_received);
             fields.string(16, self.ent_source_subplatform.as_deref());
@@ -71067,6 +80451,7 @@ pub mod events {
             fields.integer(33, self.ias_entry_point.map(|v| v.wire()));
             fields.string(34, self.ias_optin_ds.as_deref());
             fields.boolean(13, self.is_biz_intent);
+            fields.boolean(41, self.is_biz_meta_verified);
             fields.boolean(14, self.is_broadcast_message);
             fields.boolean(31, self.is_coex);
             fields.boolean(36, self.is_from_pill);
@@ -71077,12 +80462,14 @@ pub mod events {
             fields.string(21, self.message_field_json_array.as_deref());
             fields.string(11, self.message_id_hmac.as_deref());
             fields.string(7, self.message_type_str.as_deref());
+            fields.string(38, self.mm_thread_session_id.as_deref());
             fields.integer(37, self.pill_entry_point.map(|v| v.wire()));
             fields.integer(8, self.qbm_flag.map(|v| v.wire()));
             fields.string(22, self.submessage_field_json_array.as_deref());
             fields.string(9, self.thread_id_hmac.as_deref());
             fields.string(18, self.thread_lid_hmac.as_deref());
             fields.integer(12, self.thumbnail_type.map(|v| v.wire()));
+            fields.string(39, self.unified_session_id.as_deref());
             fields.integer(30, self.url_unique_count_int);
         }
     }
@@ -71099,6 +80486,8 @@ pub mod events {
         pub banner_status_reason: Option<enums::BannerStatusReason>,
         /// `cid` (id 3).
         pub cid: Option<String>,
+        /// `dedupKey` (id 13).
+        pub dedup_key: Option<i64>,
         /// `similarChannelDisplayRank` (id 4).
         pub similar_channel_display_rank: Option<i64>,
         /// `similarChannelEventSurface` (id 5).
@@ -71128,6 +80517,7 @@ pub mod events {
             fields.integer(1, self.banner_status.map(|v| v.wire()));
             fields.integer(2, self.banner_status_reason.map(|v| v.wire()));
             fields.string(3, self.cid.as_deref());
+            fields.integer(13, self.dedup_key);
             fields.integer(4, self.similar_channel_display_rank);
             fields.integer(5, self.similar_channel_event_surface.map(|v| v.wire()));
             fields.string(6, self.similar_channel_id.as_deref());
@@ -71199,6 +80589,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct UsernameCreationAction {
+        /// `dedupKey` (id 19).
+        pub dedup_key: Option<i64>,
         /// `eligibleToLink` (id 14).
         pub eligible_to_link: Option<bool>,
         /// `linkedAccountsFb` (id 10).
@@ -71223,6 +80615,8 @@ pub mod events {
         pub username_creation_error_message: Option<enums::UsernameCreationErrorMessage>,
         /// `usernameCreationFlowType` (id 9).
         pub username_creation_flow_type: Option<enums::UsernameCreationFlowType>,
+        /// `usernameCreationRequiredAccounts` (id 20).
+        pub username_creation_required_accounts: Option<String>,
         /// `usernameCreationUsernameSessionId` (id 6).
         pub username_creation_username_session_id: Option<String>,
         /// `usernameLinkOriginSurface` (id 18).
@@ -71241,6 +80635,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(19, self.dedup_key);
             fields.boolean(14, self.eligible_to_link);
             fields.integer(10, self.linked_accounts_fb);
             fields.integer(11, self.linked_accounts_ig);
@@ -71253,6 +80648,7 @@ pub mod events {
             fields.integer(7, self.username_creation_error_cd);
             fields.integer(13, self.username_creation_error_message.map(|v| v.wire()));
             fields.integer(9, self.username_creation_flow_type.map(|v| v.wire()));
+            fields.string(20, self.username_creation_required_accounts.as_deref());
             fields.string(6, self.username_creation_username_session_id.as_deref());
             fields.integer(18, self.username_link_origin_surface.map(|v| v.wire()));
             fields.integer(12, self.username_link_type.map(|v| v.wire()));
@@ -71266,6 +80662,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct WebcNavbar {
+        /// `dedupKey` (id 2).
+        pub dedup_key: Option<i64>,
         /// `webcNavbarItemLabel` (id 1).
         pub webc_navbar_item_label: Option<enums::WebcNavbarItemLabel>,
     }
@@ -71278,6 +80676,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(2, self.dedup_key);
             fields.integer(1, self.webc_navbar_item_label.map(|v| v.wire()));
         }
     }
@@ -71298,6 +80697,8 @@ pub mod events {
         pub chat_wallpaper_type: Option<enums::ChatWallpaperType>,
         /// `chatWallpaperVisit` (id 4).
         pub chat_wallpaper_visit: Option<bool>,
+        /// `dedupKey` (id 6).
+        pub dedup_key: Option<i64>,
     }
 
     impl WamEvent for ChatWallpaper {
@@ -71313,6 +80714,7 @@ pub mod events {
             fields.integer(2, self.chat_wallpaper_source.map(|v| v.wire()));
             fields.integer(3, self.chat_wallpaper_type.map(|v| v.wire()));
             fields.boolean(4, self.chat_wallpaper_visit);
+            fields.integer(6, self.dedup_key);
         }
     }
 
@@ -71326,6 +80728,8 @@ pub mod events {
         pub any_wallpaper_applied: Option<bool>,
         /// `chatThemesEnabled` (id 2).
         pub chat_themes_enabled: Option<bool>,
+        /// `dedupKey` (id 3).
+        pub dedup_key: Option<i64>,
     }
 
     impl WamEvent for ChatListWallpaper {
@@ -71338,6 +80742,7 @@ pub mod events {
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.boolean(1, self.any_wallpaper_applied);
             fields.boolean(2, self.chat_themes_enabled);
+            fields.integer(3, self.dedup_key);
         }
     }
 
@@ -71359,6 +80764,10 @@ pub mod events {
         pub chat_type: Option<enums::MessageChatType>,
         /// `colorSchemeId` (id 8).
         pub color_scheme_id: Option<String>,
+        /// `dedupKey` (id 10).
+        pub dedup_key: Option<i64>,
+        /// `sharedThemeSetter` (id 11).
+        pub shared_theme_setter: Option<enums::SharedChatThemeSetter>,
         /// `threadId` (id 3).
         pub thread_id: Option<String>,
         /// `wallpaperApplied` (id 4).
@@ -71381,6 +80790,8 @@ pub mod events {
             fields.integer(7, self.chat_theme_source.map(|v| v.wire()));
             fields.integer(2, self.chat_type.map(|v| v.wire()));
             fields.string(8, self.color_scheme_id.as_deref());
+            fields.integer(10, self.dedup_key);
+            fields.integer(11, self.shared_theme_setter.map(|v| v.wire()));
             fields.string(3, self.thread_id.as_deref());
             fields.boolean(4, self.wallpaper_applied);
             fields.string(9, self.wallpaper_id.as_deref());
@@ -71393,6 +80804,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct WebcBackgroundSyncAdoption {
+        /// `dedupKey` (id 5).
+        pub dedup_key: Option<i64>,
         /// `offboardSource` (id 1).
         pub offboard_source: Option<enums::OffboardSources>,
         /// `onboardSource` (id 2).
@@ -71411,6 +80824,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(5, self.dedup_key);
             fields.integer(1, self.offboard_source.map(|v| v.wire()));
             fields.integer(2, self.onboard_source.map(|v| v.wire()));
             fields.integer(3, self.push_notification_interaction.map(|v| v.wire()));
@@ -71429,6 +80843,8 @@ pub mod events {
         /// `contactNotificationSettingActionType` (id 2).
         pub contact_notification_setting_action_type:
             Option<enums::ContactNotificationSettingActionType>,
+        /// `dedupKey` (id 5).
+        pub dedup_key: Option<i64>,
         /// `groupSize` (id 3).
         pub group_size: Option<i64>,
         /// `uiSurface` (id 4).
@@ -71449,6 +80865,7 @@ pub mod events {
                 self.contact_notification_setting_action_type
                     .map(|v| v.wire()),
             );
+            fields.integer(5, self.dedup_key);
             fields.integer(3, self.group_size);
             fields.integer(4, self.ui_surface.map(|v| v.wire()));
         }
@@ -71462,6 +80879,8 @@ pub mod events {
     pub struct SearchActionEvent {
         /// `bizSearchCount` (id 1).
         pub biz_search_count: Option<i64>,
+        /// `dedupKey` (id 12).
+        pub dedup_key: Option<i64>,
         /// `resultPageShown` (id 11).
         pub result_page_shown: Option<bool>,
         /// `searchAction` (id 2).
@@ -71493,6 +80912,7 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(1, self.biz_search_count);
+            fields.integer(12, self.dedup_key);
             fields.boolean(11, self.result_page_shown);
             fields.integer(2, self.search_action.map(|v| v.wire()));
             fields.integer(3, self.search_action_entry_point.map(|v| v.wire()));
@@ -71511,7 +80931,10 @@ pub mod events {
     /// Declared in `WAWebWebDynamicSamplingTestEventWithSamplingWamEvent`. Sampling weights `[100, 100, 10000]` as the catalog lists them;
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct WebDynamicSamplingTestEventWithSampling {}
+    pub struct WebDynamicSamplingTestEventWithSampling {
+        /// `dedupKey` (id 1).
+        pub dedup_key: Option<i64>,
+    }
 
     impl WamEvent for WebDynamicSamplingTestEventWithSampling {
         const NAME: &'static str = "WebDynamicSamplingTestEventWithSampling";
@@ -71521,7 +80944,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
-            let _ = fields;
+            fields.integer(1, self.dedup_key);
         }
     }
 
@@ -71530,7 +80953,10 @@ pub mod events {
     /// Declared in `WAWebWebDynamicSamplingTestEventWithoutSamplingWamEvent`. Sampling weights `[1, 1, 1]` as the catalog lists them;
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct WebDynamicSamplingTestEventWithoutSampling {}
+    pub struct WebDynamicSamplingTestEventWithoutSampling {
+        /// `dedupKey` (id 1).
+        pub dedup_key: Option<i64>,
+    }
 
     impl WamEvent for WebDynamicSamplingTestEventWithoutSampling {
         const NAME: &'static str = "WebDynamicSamplingTestEventWithoutSampling";
@@ -71540,7 +80966,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
-            let _ = fields;
+            fields.integer(1, self.dedup_key);
         }
     }
 
@@ -71556,6 +80982,8 @@ pub mod events {
         pub app_session_id: Option<String>,
         /// `bundleSendSource` (id 20).
         pub bundle_send_source: Option<enums::BundleSendSource>,
+        /// `dedupKey` (id 31).
+        pub dedup_key: Option<i64>,
         /// `frequentlyContactedIndex` (id 3).
         pub frequently_contacted_index: Option<i64>,
         /// `groupAddMemberEntryPoint` (id 28).
@@ -71621,6 +81049,7 @@ pub mod events {
             fields.integer(1, self.add_selected_contacts_count);
             fields.string(2, self.app_session_id.as_deref());
             fields.integer(20, self.bundle_send_source.map(|v| v.wire()));
+            fields.integer(31, self.dedup_key);
             fields.integer(3, self.frequently_contacted_index);
             fields.integer(28, self.group_add_member_entry_point.map(|v| v.wire()));
             fields.integer(16, self.group_create_entry_point.map(|v| v.wire()));
@@ -71656,6 +81085,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct WebcPageLoad2 {
+        /// `dedupKey` (id 2).
+        pub dedup_key: Option<i64>,
         /// `webcPageLoadId` (id 1).
         pub webc_page_load_id: Option<String>,
     }
@@ -71668,6 +81099,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(2, self.dedup_key);
             fields.string(1, self.webc_page_load_id.as_deref());
         }
     }
@@ -71682,17 +81114,27 @@ pub mod events {
         pub app_session_id: Option<String>,
         /// `chatbarInitialState` (id 7).
         pub chatbar_initial_state: Option<enums::ChatbarInitialState>,
+        /// `dedupKey` (id 15).
+        pub dedup_key: Option<i64>,
         /// `isMetaAiThread` (id 12).
         pub is_meta_ai_thread: Option<bool>,
         /// `pttIntensityAggregateValue` (id 14).
         pub ptt_intensity_aggregate_value: Option<f64>,
         /// `pttMessageUserJourneyAction` (id 2).
         pub ptt_message_user_journey_action: Option<enums::PttMessageUserJourneyAction>,
+        /// `pttMessageUserJourneyCancelReason` (id 16).
+        pub ptt_message_user_journey_cancel_reason:
+            Option<enums::PttMessageUserJourneyCancelReason>,
         /// `pttMessageUserJourneyContainsQuotedItem` (id 11).
         pub ptt_message_user_journey_contains_quoted_item: Option<bool>,
+        /// `pttMessageUserJourneyDraftSavedReason` (id 17).
+        pub ptt_message_user_journey_draft_saved_reason:
+            Option<enums::PttMessageUserJourneyDraftSavedReason>,
         /// `pttMessageUserJourneyFailureReason` (id 9).
         pub ptt_message_user_journey_failure_reason:
             Option<enums::PttMessageUserJourneyFailureReason>,
+        /// `pttMessageUserJourneyPauseReason` (id 18).
+        pub ptt_message_user_journey_pause_reason: Option<enums::PttMessageUserJourneyPauseReason>,
         /// `pttMessageUserJourneyStage` (id 3).
         pub ptt_message_user_journey_stage: Option<enums::PttMessageUserJourneyStage>,
         /// `pttWaveformResult` (id 13).
@@ -71719,14 +81161,29 @@ pub mod events {
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.string(1, self.app_session_id.as_deref());
             fields.integer(7, self.chatbar_initial_state.map(|v| v.wire()));
+            fields.integer(15, self.dedup_key);
             fields.boolean(12, self.is_meta_ai_thread);
             fields.number(14, self.ptt_intensity_aggregate_value);
             fields.integer(2, self.ptt_message_user_journey_action.map(|v| v.wire()));
+            fields.integer(
+                16,
+                self.ptt_message_user_journey_cancel_reason
+                    .map(|v| v.wire()),
+            );
             fields.boolean(11, self.ptt_message_user_journey_contains_quoted_item);
+            fields.integer(
+                17,
+                self.ptt_message_user_journey_draft_saved_reason
+                    .map(|v| v.wire()),
+            );
             fields.integer(
                 9,
                 self.ptt_message_user_journey_failure_reason
                     .map(|v| v.wire()),
+            );
+            fields.integer(
+                18,
+                self.ptt_message_user_journey_pause_reason.map(|v| v.wire()),
             );
             fields.integer(3, self.ptt_message_user_journey_stage.map(|v| v.wire()));
             fields.integer(13, self.ptt_waveform_result.map(|v| v.wire()));
@@ -71750,6 +81207,8 @@ pub mod events {
         pub bot_type: Option<enums::BotType>,
         /// `chatbarInitialState` (id 6).
         pub chatbar_initial_state: Option<enums::ChatbarInitialState>,
+        /// `dedupKey` (id 11).
+        pub dedup_key: Option<i64>,
         /// `textMessageUserJourneyAction` (id 2).
         pub text_message_user_journey_action: Option<enums::TextMessageUserJourneyAction>,
         /// `textMessageUserJourneyContainsQuotedItem` (id 9).
@@ -71777,6 +81236,7 @@ pub mod events {
             fields.string(1, self.app_session_id.as_deref());
             fields.integer(10, self.bot_type.map(|v| v.wire()));
             fields.integer(6, self.chatbar_initial_state.map(|v| v.wire()));
+            fields.integer(11, self.dedup_key);
             fields.integer(2, self.text_message_user_journey_action.map(|v| v.wire()));
             fields.boolean(9, self.text_message_user_journey_contains_quoted_item);
             fields.integer(3, self.ui_surface.map(|v| v.wire()));
@@ -71793,6 +81253,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct WebHdMediaAwarenessInteraction {
+        /// `dedupKey` (id 2).
+        pub dedup_key: Option<i64>,
         /// `hdMediaSelected` (id 1).
         pub hd_media_selected: Option<bool>,
     }
@@ -71805,6 +81267,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(2, self.dedup_key);
             fields.boolean(1, self.hd_media_selected);
         }
     }
@@ -71817,6 +81280,8 @@ pub mod events {
     pub struct WebcMinorEventLog {
         /// `additionalDebugContext` (id 1).
         pub additional_debug_context: Option<String>,
+        /// `dedupKey` (id 6).
+        pub dedup_key: Option<i64>,
         /// `logContext` (id 2).
         pub log_context: Option<String>,
         /// `logCount` (id 3).
@@ -71836,6 +81301,7 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.string(1, self.additional_debug_context.as_deref());
+            fields.integer(6, self.dedup_key);
             fields.string(2, self.log_context.as_deref());
             fields.integer(3, self.log_count);
             fields.string(4, self.log_reason.as_deref());
@@ -71849,6 +81315,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct WebcSocketConnect {
+        /// `dedupKey` (id 5).
+        pub dedup_key: Option<i64>,
         /// `webcAuthHandshakeDuration` (id 1). A duration in milliseconds.
         pub webc_auth_handshake_duration: Option<i64>,
         /// `webcSocketConnectDuration` (id 2). A duration in milliseconds.
@@ -71867,6 +81335,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(5, self.dedup_key);
             fields.integer(1, self.webc_auth_handshake_duration);
             fields.integer(2, self.webc_socket_connect_duration);
             fields.integer(3, self.webc_socket_connect_reason.map(|v| v.wire()));
@@ -71884,6 +81353,8 @@ pub mod events {
         pub contact_fav_count_after_update: Option<i64>,
         /// `contactFavCountBeforeUpdate` (id 2).
         pub contact_fav_count_before_update: Option<i64>,
+        /// `dedupKey` (id 6).
+        pub dedup_key: Option<i64>,
         /// `favoritesUpdateEntryPoint` (id 3).
         pub favorites_update_entry_point: Option<enums::FavoritesUpdateEntryPoint>,
         /// `groupFavCountAfterUpdate` (id 4).
@@ -71902,6 +81373,7 @@ pub mod events {
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(1, self.contact_fav_count_after_update);
             fields.integer(2, self.contact_fav_count_before_update);
+            fields.integer(6, self.dedup_key);
             fields.integer(3, self.favorites_update_entry_point.map(|v| v.wire()));
             fields.integer(4, self.group_fav_count_after_update);
             fields.integer(5, self.group_fav_count_before_update);
@@ -71920,6 +81392,8 @@ pub mod events {
         pub bb_tier: Option<enums::BbTierType>,
         /// `contactIsSaved` (id 2).
         pub contact_is_saved: Option<bool>,
+        /// `dedupKey` (id 23).
+        pub dedup_key: Option<i64>,
         /// `entryPoint` (id 3).
         pub entry_point: Option<enums::EntryPoint>,
         /// `entryPointDetails` (id 18).
@@ -71963,6 +81437,7 @@ pub mod events {
             fields.integer(1, self.action_type.map(|v| v.wire()));
             fields.integer(22, self.bb_tier.map(|v| v.wire()));
             fields.boolean(2, self.contact_is_saved);
+            fields.integer(23, self.dedup_key);
             fields.integer(3, self.entry_point.map(|v| v.wire()));
             fields.string(18, self.entry_point_details.as_deref());
             fields.string(4, self.extra_attributes.as_deref());
@@ -71987,6 +81462,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ReportingTokenValidationFailure {
+        /// `dedupKey` (id 15).
+        pub dedup_key: Option<i64>,
         /// `editType` (id 1).
         pub edit_type: Option<enums::EditType>,
         /// `isLid` (id 5).
@@ -72024,6 +81501,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(15, self.dedup_key);
             fields.integer(1, self.edit_type.map(|v| v.wire()));
             fields.boolean(5, self.is_lid);
             fields.boolean(10, self.is_message_media_retry);
@@ -72052,6 +81530,8 @@ pub mod events {
     pub struct WefrClientExposure {
         /// `canonicalEntLastValidationTsMs` (id 8).
         pub canonical_ent_last_validation_ts_ms: Option<i64>,
+        /// `dedupKey` (id 10).
+        pub dedup_key: Option<i64>,
         /// `deviceExpId` (id 5).
         pub device_exp_id: Option<String>,
         /// `exposureKey` (id 1).
@@ -72077,6 +81557,7 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(8, self.canonical_ent_last_validation_ts_ms);
+            fields.integer(10, self.dedup_key);
             fields.string(5, self.device_exp_id.as_deref());
             fields.string(1, self.exposure_key.as_deref());
             fields.boolean(9, self.from_metaconfig);
@@ -72095,8 +81576,12 @@ pub mod events {
     pub struct MmSignal {
         /// `consentSource` (id 10).
         pub consent_source: Option<enums::ConsentSource>,
+        /// `containsFirstMm` (id 11).
+        pub contains_first_mm: Option<bool>,
         /// `disclosed` (id 4).
         pub disclosed: Option<bool>,
+        /// `firstMmPosition` (id 12).
+        pub first_mm_position: Option<i64>,
         /// `isLatestConversionToken` (id 5).
         pub is_latest_conversion_token: Option<bool>,
         /// `mmConversationDepth` (id 6).
@@ -72122,7 +81607,9 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(10, self.consent_source.map(|v| v.wire()));
+            fields.boolean(11, self.contains_first_mm);
             fields.boolean(4, self.disclosed);
+            fields.integer(12, self.first_mm_position);
             fields.boolean(5, self.is_latest_conversion_token);
             fields.integer(6, self.mm_conversation_depth);
             fields.integer(7, self.mm_conversation_repeat);
@@ -72139,6 +81626,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ReachoutTimelockEnforcementSheetInfo {
+        /// `dedupKey` (id 5).
+        pub dedup_key: Option<i64>,
         /// `reachoutTimelockAction` (id 3).
         pub reachout_timelock_action: Option<enums::ReachoutTimelockAction>,
         /// `reachoutTimelockEventSource` (id 4).
@@ -72157,6 +81646,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(5, self.dedup_key);
             fields.integer(3, self.reachout_timelock_action.map(|v| v.wire()));
             fields.integer(4, self.reachout_timelock_event_source.map(|v| v.wire()));
             fields.integer(1, self.time_since_enforcemeent_end_and_sheet_seen_ms);
@@ -72176,6 +81666,8 @@ pub mod events {
         pub animated_emoji_receive_cnt: Option<i64>,
         /// `animatedEmojiSendCnt` (id 3).
         pub animated_emoji_send_cnt: Option<i64>,
+        /// `dedupKey` (id 10).
+        pub dedup_key: Option<i64>,
         /// `emojiClickCnt` (id 4).
         pub emoji_click_cnt: Option<i64>,
         /// `emojiReplyCount` (id 5).
@@ -72201,6 +81693,7 @@ pub mod events {
             fields.boolean(1, self.animated_emoji_enabled);
             fields.integer(2, self.animated_emoji_receive_cnt);
             fields.integer(3, self.animated_emoji_send_cnt);
+            fields.integer(10, self.dedup_key);
             fields.integer(4, self.emoji_click_cnt);
             fields.integer(5, self.emoji_reply_count);
             fields.integer(6, self.pause_animation_cnt);
@@ -72218,6 +81711,12 @@ pub mod events {
     pub struct ImagineActions {
         /// `aiSessionId` (id 14).
         pub ai_session_id: Option<String>,
+        /// `aiSubSessionId` (id 25).
+        pub ai_sub_session_id: Option<String>,
+        /// `componentId` (id 24).
+        pub component_id: Option<String>,
+        /// `dedupKey` (id 19).
+        pub dedup_key: Option<i64>,
         /// `imagineAction` (id 1).
         pub imagine_action: Option<enums::ImagineAction>,
         /// `imagineActionDuration` (id 8). A duration in milliseconds.
@@ -72230,20 +81729,40 @@ pub mod events {
         pub imagine_action_target: Option<enums::ImagineActionTarget>,
         /// `imagineActionThreadType` (id 5).
         pub imagine_action_thread_type: Option<enums::ImagineActionThreadType>,
+        /// `imagineBlockReason` (id 20).
+        pub imagine_block_reason: Option<enums::ImagineBlockReason>,
+        /// `imagineErrorReason` (id 27).
+        pub imagine_error_reason: Option<enums::ImagineErrorReason>,
+        /// `imagineImagesRequested` (id 28).
+        pub imagine_images_requested: Option<i64>,
+        /// `imagineImagesSucceeded` (id 29).
+        pub imagine_images_succeeded: Option<i64>,
         /// `imagineMediaType` (id 12).
         pub imagine_media_type: Option<enums::ImagineMediaType>,
+        /// `imagineRequestId` (id 31).
+        pub imagine_request_id: Option<String>,
         /// `implementationType` (id 11).
         pub implementation_type: Option<enums::ImplementationType>,
         /// `isCancelled` (id 6).
         pub is_cancelled: Option<bool>,
+        /// `isCanonicalThread` (id 26).
+        pub is_canonical_thread: Option<bool>,
         /// `isSent` (id 7).
         pub is_sent: Option<bool>,
+        /// `isSuggestedPrompt` (id 21).
+        pub is_suggested_prompt: Option<bool>,
         /// `maxIndex` (id 9).
         pub max_index: Option<i64>,
         /// `metaAiConversationThreadId` (id 16).
         pub meta_ai_conversation_thread_id: Option<String>,
+        /// `proactiveMessageCampaignId` (id 30).
+        pub proactive_message_campaign_id: Option<String>,
         /// `selectedImageIndex` (id 10).
         pub selected_image_index: Option<i64>,
+        /// `suggestedPromptIndex` (id 22).
+        pub suggested_prompt_index: Option<i64>,
+        /// `suggestionCount` (id 23).
+        pub suggestion_count: Option<i64>,
         /// `textModality` (id 17).
         pub text_modality: Option<enums::TextModalityType>,
         /// `threadSessionId` (id 15).
@@ -72261,19 +81780,32 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.string(14, self.ai_session_id.as_deref());
+            fields.string(25, self.ai_sub_session_id.as_deref());
+            fields.string(24, self.component_id.as_deref());
+            fields.integer(19, self.dedup_key);
             fields.integer(1, self.imagine_action.map(|v| v.wire()));
             fields.integer(8, self.imagine_action_duration);
             fields.integer(3, self.imagine_action_source.map(|v| v.wire()));
             fields.integer(13, self.imagine_action_source_subtype.map(|v| v.wire()));
             fields.integer(4, self.imagine_action_target.map(|v| v.wire()));
             fields.integer(5, self.imagine_action_thread_type.map(|v| v.wire()));
+            fields.integer(20, self.imagine_block_reason.map(|v| v.wire()));
+            fields.integer(27, self.imagine_error_reason.map(|v| v.wire()));
+            fields.integer(28, self.imagine_images_requested);
+            fields.integer(29, self.imagine_images_succeeded);
             fields.integer(12, self.imagine_media_type.map(|v| v.wire()));
+            fields.string(31, self.imagine_request_id.as_deref());
             fields.integer(11, self.implementation_type.map(|v| v.wire()));
             fields.boolean(6, self.is_cancelled);
+            fields.boolean(26, self.is_canonical_thread);
             fields.boolean(7, self.is_sent);
+            fields.boolean(21, self.is_suggested_prompt);
             fields.integer(9, self.max_index);
             fields.string(16, self.meta_ai_conversation_thread_id.as_deref());
+            fields.string(30, self.proactive_message_campaign_id.as_deref());
             fields.integer(10, self.selected_image_index);
+            fields.integer(22, self.suggested_prompt_index);
+            fields.integer(23, self.suggestion_count);
             fields.integer(17, self.text_modality.map(|v| v.wire()));
             fields.string(15, self.thread_session_id.as_deref());
             fields.string(18, self.unified_session_id.as_deref());
@@ -72298,6 +81830,8 @@ pub mod events {
         pub channel_producer_insights_surface: Option<enums::ChannelProducerInsightsSurface>,
         /// `cid` (id 6).
         pub cid: Option<String>,
+        /// `dedupKey` (id 10).
+        pub dedup_key: Option<i64>,
         /// `producerInsightsSessionId` (id 7).
         pub producer_insights_session_id: Option<i64>,
         /// `unifiedSessionId` (id 8).
@@ -72330,6 +81864,7 @@ pub mod events {
             fields.integer(4, self.channel_producer_insights_sequence_number);
             fields.integer(5, self.channel_producer_insights_surface.map(|v| v.wire()));
             fields.string(6, self.cid.as_deref());
+            fields.integer(10, self.dedup_key);
             fields.integer(7, self.producer_insights_session_id);
             fields.string(8, self.unified_session_id.as_deref());
             fields.integer(9, self.updates_tab_session_id);
@@ -72350,6 +81885,8 @@ pub mod events {
         pub call_size: Option<i64>,
         /// `callSizeType` (id 7).
         pub call_size_type: Option<enums::CallSizeType>,
+        /// `dedupKey` (id 15).
+        pub dedup_key: Option<i64>,
         /// `genaiBots` (id 14).
         pub genai_bots: Option<String>,
         /// `groupSize` (id 2).
@@ -72382,6 +81919,7 @@ pub mod events {
             fields.string(13, self.call_random_id.as_deref());
             fields.integer(9, self.call_size);
             fields.integer(7, self.call_size_type.map(|v| v.wire()));
+            fields.integer(15, self.dedup_key);
             fields.string(14, self.genai_bots.as_deref());
             fields.integer(2, self.group_size);
             fields.boolean(11, self.is_community_group);
@@ -72406,6 +81944,8 @@ pub mod events {
         pub call_size_type: Option<enums::CallSizeType>,
         /// `callsTabSource` (id 2).
         pub calls_tab_source: Option<enums::CallsTabSource>,
+        /// `dedupKey` (id 13).
+        pub dedup_key: Option<i64>,
         /// `genaiBots` (id 11).
         pub genai_bots: Option<String>,
         /// `itemPosition` (id 10).
@@ -72435,6 +81975,7 @@ pub mod events {
             fields.string(1, self.app_session_id.as_deref());
             fields.integer(7, self.call_size_type.map(|v| v.wire()));
             fields.integer(2, self.calls_tab_source.map(|v| v.wire()));
+            fields.integer(13, self.dedup_key);
             fields.string(11, self.genai_bots.as_deref());
             fields.integer(10, self.item_position);
             fields.integer(3, self.pre_call_action_type.map(|v| v.wire()));
@@ -72452,6 +81993,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SearchTheWebFunnel {
+        /// `dedupKey` (id 6).
+        pub dedup_key: Option<i64>,
         /// `imageSearchFailedErrorType` (id 5).
         pub image_search_failed_error_type: Option<enums::ImageSearchFailedErrorType>,
         /// `messageType` (id 1).
@@ -72472,6 +82015,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(6, self.dedup_key);
             fields.integer(5, self.image_search_failed_error_type.map(|v| v.wire()));
             fields.integer(1, self.message_type.map(|v| v.wire()));
             fields.integer(2, self.stw_entry_point.map(|v| v.wire()));
@@ -72518,6 +82062,8 @@ pub mod events {
         pub companion_username_edited: Option<bool>,
         /// `companionWhatsappContactStatus` (id 16).
         pub companion_whatsapp_contact_status: Option<enums::CompanionWhatsappContactStatus>,
+        /// `dedupKey` (id 17).
+        pub dedup_key: Option<i64>,
     }
 
     impl WamEvent for CompanionsContactEvent {
@@ -72544,6 +82090,7 @@ pub mod events {
             fields.boolean(14, self.companion_username_autofilled);
             fields.boolean(15, self.companion_username_edited);
             fields.integer(16, self.companion_whatsapp_contact_status.map(|v| v.wire()));
+            fields.integer(17, self.dedup_key);
         }
     }
 
@@ -72557,6 +82104,8 @@ pub mod events {
         pub app_session_id: Option<String>,
         /// `captionAdded` (id 12).
         pub caption_added: Option<bool>,
+        /// `dedupKey` (id 28).
+        pub dedup_key: Option<i64>,
         /// `forwardUserJourneyFunnelId` (id 27).
         pub forward_user_journey_funnel_id: Option<String>,
         /// `hasBotImagineImages` (id 22).
@@ -72612,6 +82161,7 @@ pub mod events {
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.string(1, self.app_session_id.as_deref());
             fields.boolean(12, self.caption_added);
+            fields.integer(28, self.dedup_key);
             fields.string(27, self.forward_user_journey_funnel_id.as_deref());
             fields.boolean(22, self.has_bot_imagine_images);
             fields.boolean(21, self.has_caption_prefilled);
@@ -72652,6 +82202,8 @@ pub mod events {
     pub struct ReactionUserJourney {
         /// `appSessionId` (id 1).
         pub app_session_id: Option<String>,
+        /// `dedupKey` (id 13).
+        pub dedup_key: Option<i64>,
         /// `messageHasOwnReaction` (id 2).
         pub message_has_own_reaction: Option<bool>,
         /// `messageHasReaction` (id 3).
@@ -72685,6 +82237,7 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.string(1, self.app_session_id.as_deref());
+            fields.integer(13, self.dedup_key);
             fields.boolean(2, self.message_has_own_reaction);
             fields.boolean(3, self.message_has_reaction);
             fields.integer(10, self.message_media_type.map(|v| v.wire()));
@@ -72709,6 +82262,8 @@ pub mod events {
         pub action_result: Option<enums::ChannelMembershipActionResult>,
         /// `cid` (id 2).
         pub cid: Option<String>,
+        /// `dedupKey` (id 5).
+        pub dedup_key: Option<i64>,
         /// `unifiedSessionId` (id 3).
         pub unified_session_id: Option<String>,
         /// `updatesTabSessionId` (id 4).
@@ -72725,6 +82280,7 @@ pub mod events {
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(1, self.action_result.map(|v| v.wire()));
             fields.string(2, self.cid.as_deref());
+            fields.integer(5, self.dedup_key);
             fields.string(3, self.unified_session_id.as_deref());
             fields.integer(4, self.updates_tab_session_id);
         }
@@ -72754,6 +82310,8 @@ pub mod events {
         pub cid: Option<String>,
         /// `countrySelector` (id 7).
         pub country_selector: Option<String>,
+        /// `dedupKey` (id 21).
+        pub dedup_key: Option<i64>,
         /// `discoverySurface` (id 8).
         pub discovery_surface: Option<enums::TsSurface>,
         /// `isSubImpression` (id 16).
@@ -72787,6 +82345,7 @@ pub mod events {
             fields.integer(5, self.channel_index);
             fields.string(6, self.cid.as_deref());
             fields.string(7, self.country_selector.as_deref());
+            fields.integer(21, self.dedup_key);
             fields.integer(8, self.discovery_surface.map(|v| v.wire()));
             fields.boolean(16, self.is_sub_impression);
             fields.integer(11, self.pill_selected.map(|v| v.wire()));
@@ -72803,6 +82362,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct NativeContactsNuxEvent {
+        /// `dedupKey` (id 4).
+        pub dedup_key: Option<i64>,
         /// `nativeContactsNuxEntryPoint` (id 3).
         pub native_contacts_nux_entry_point: Option<enums::NativeContactsNuxEntryPoint>,
         /// `nativeContactsNuxEventType` (id 1).
@@ -72817,6 +82378,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(4, self.dedup_key);
             fields.integer(3, self.native_contacts_nux_entry_point.map(|v| v.wire()));
             fields.integer(1, self.native_contacts_nux_event_type.map(|v| v.wire()));
         }
@@ -72832,6 +82394,8 @@ pub mod events {
         pub db_storing_t: Option<i64>,
         /// `decryptionT` (id 1).
         pub decryption_t: Option<i64>,
+        /// `dedupKey` (id 10).
+        pub dedup_key: Option<i64>,
         /// `isOffline` (id 2).
         pub is_offline: Option<bool>,
         /// `lidProcessingT` (id 8).
@@ -72858,6 +82422,7 @@ pub mod events {
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(7, self.db_storing_t);
             fields.integer(1, self.decryption_t);
+            fields.integer(10, self.dedup_key);
             fields.boolean(2, self.is_offline);
             fields.integer(8, self.lid_processing_t);
             fields.integer(3, self.parsing_t);
@@ -72874,6 +82439,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ListUpdate {
+        /// `dedupKey` (id 16).
+        pub dedup_key: Option<i64>,
         /// `groupsAdded` (id 9).
         pub groups_added: Option<i64>,
         /// `groupsAfterUpdate` (id 10).
@@ -72884,6 +82451,10 @@ pub mod events {
         pub list_id: Option<i64>,
         /// `listType` (id 3).
         pub list_type: Option<enums::ListType>,
+        /// `mentionsAndRepliesCacheBuildChatCount` (id 14).
+        pub mentions_and_replies_cache_build_chat_count: Option<i64>,
+        /// `mentionsAndRepliesCacheBuildDurationMs` (id 15).
+        pub mentions_and_replies_cache_build_duration_ms: Option<i64>,
         /// `predefinedId` (id 13).
         pub predefined_id: Option<i64>,
         /// `updateEntryPoint` (id 8).
@@ -72902,11 +82473,14 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(16, self.dedup_key);
             fields.integer(9, self.groups_added);
             fields.integer(10, self.groups_after_update);
             fields.integer(1, self.list_action.map(|v| v.wire()));
             fields.integer(2, self.list_id);
             fields.integer(3, self.list_type.map(|v| v.wire()));
+            fields.integer(14, self.mentions_and_replies_cache_build_chat_count);
+            fields.integer(15, self.mentions_and_replies_cache_build_duration_ms);
             fields.integer(13, self.predefined_id);
             fields.integer(8, self.update_entry_point.map(|v| v.wire()));
             fields.integer(11, self.users_added);
@@ -72922,6 +82496,8 @@ pub mod events {
     pub struct LidMigrationDaily {
         /// `completedMigrations` (id 1).
         pub completed_migrations: Option<String>,
+        /// `dedupKey` (id 24).
+        pub dedup_key: Option<i64>,
         /// `lidMigrationSource` (id 7).
         pub lid_migration_source: Option<enums::LidMigrationSourceType>,
         /// `numberOfCagGroups` (id 15).
@@ -72930,6 +82506,8 @@ pub mod events {
         pub number_of_cag_lid_groups: Option<i64>,
         /// `numberOfChatsWithClientAssignedLid` (id 8).
         pub number_of_chats_with_client_assigned_lid: Option<i64>,
+        /// `numberOfChatsWithInvalidPnMapping` (id 25).
+        pub number_of_chats_with_invalid_pn_mapping: Option<i64>,
         /// `numberOfDeprecatedChats` (id 9).
         pub number_of_deprecated_chats: Option<i64>,
         /// `numberOfLidBroadcastLists` (id 10).
@@ -72977,10 +82555,12 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.string(1, self.completed_migrations.as_deref());
+            fields.integer(24, self.dedup_key);
             fields.integer(7, self.lid_migration_source.map(|v| v.wire()));
             fields.integer(15, self.number_of_cag_groups);
             fields.integer(16, self.number_of_cag_lid_groups);
             fields.integer(8, self.number_of_chats_with_client_assigned_lid);
+            fields.integer(25, self.number_of_chats_with_invalid_pn_mapping);
             fields.integer(9, self.number_of_deprecated_chats);
             fields.integer(10, self.number_of_lid_broadcast_lists);
             fields.integer(11, self.number_of_lid_groups);
@@ -73018,6 +82598,8 @@ pub mod events {
         pub current_migration_bucket: Option<i64>,
         /// `customListCount` (id 7).
         pub custom_list_count: Option<i64>,
+        /// `dedupKey` (id 13).
+        pub dedup_key: Option<i64>,
         /// `listAction` (id 1).
         pub list_action: Option<enums::ListAction>,
         /// `listId` (id 2).
@@ -73026,6 +82608,8 @@ pub mod events {
         pub list_type: Option<enums::ListType>,
         /// `listUpdateUserJourneyAction` (id 4).
         pub list_update_user_journey_action: Option<enums::ListUpdateUserJourneyAction>,
+        /// `mentionsAndRepliesFilterChatCount` (id 12).
+        pub mentions_and_replies_filter_chat_count: Option<i64>,
         /// `predefinedId` (id 5).
         pub predefined_id: Option<i64>,
         /// `presetListCount` (id 8).
@@ -73048,10 +82632,12 @@ pub mod events {
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(9, self.current_migration_bucket);
             fields.integer(7, self.custom_list_count);
+            fields.integer(13, self.dedup_key);
             fields.integer(1, self.list_action.map(|v| v.wire()));
             fields.integer(2, self.list_id);
             fields.integer(3, self.list_type.map(|v| v.wire()));
             fields.integer(4, self.list_update_user_journey_action.map(|v| v.wire()));
+            fields.integer(12, self.mentions_and_replies_filter_chat_count);
             fields.integer(5, self.predefined_id);
             fields.integer(8, self.preset_list_count);
             fields.integer(10, self.previous_migration_bucket);
@@ -73074,6 +82660,8 @@ pub mod events {
         pub companion_session_ids: Option<String>,
         /// `computedLthash` (id 4).
         pub computed_lthash: Option<String>,
+        /// `dedupKey` (id 18).
+        pub dedup_key: Option<i64>,
         /// `expectedMac` (id 5).
         pub expected_mac: Option<String>,
         /// `kmpSyncdFlow` (id 17).
@@ -73114,6 +82702,7 @@ pub mod events {
             fields.integer(2, self.bundle_version);
             fields.string(3, self.companion_session_ids.as_deref());
             fields.string(4, self.computed_lthash.as_deref());
+            fields.integer(18, self.dedup_key);
             fields.string(5, self.expected_mac.as_deref());
             fields.integer(17, self.kmp_syncd_flow.map(|v| v.wire()));
             fields.integer(6, self.mutation_bundle.map(|v| v.wire()));
@@ -73142,6 +82731,8 @@ pub mod events {
         pub companion_session_ids: Option<String>,
         /// `contentLength` (id 3).
         pub content_length: Option<i64>,
+        /// `dedupKey` (id 16).
+        pub dedup_key: Option<i64>,
         /// `isInBootstrap` (id 4).
         pub is_in_bootstrap: Option<bool>,
         /// `isUsingLid` (id 5).
@@ -73179,6 +82770,7 @@ pub mod events {
             fields.string(1, self.app_session_id.as_deref());
             fields.string(2, self.companion_session_ids.as_deref());
             fields.integer(3, self.content_length);
+            fields.integer(16, self.dedup_key);
             fields.boolean(4, self.is_in_bootstrap);
             fields.boolean(5, self.is_using_lid);
             fields.integer(6, self.mutation_bundle.map(|v| v.wire()));
@@ -73208,22 +82800,30 @@ pub mod events {
         pub body_url_unique_count_int: Option<i64>,
         /// `buttonValueJsonArray` (id 16).
         pub button_value_json_array: Option<String>,
+        /// `chatsFolderType` (id 40).
+        pub chats_folder_type: Option<enums::ChatsFolderType>,
         /// `contactType` (id 2).
         pub contact_type: Option<enums::ContactType>,
         /// `ctaUrlUniqueCountInt` (id 25).
         pub cta_url_unique_count_int: Option<i64>,
         /// `decisionId` (id 13).
         pub decision_id: Option<String>,
+        /// `dedupKey` (id 36).
+        pub dedup_key: Option<i64>,
         /// `deltaTimeReceived` (id 3).
         pub delta_time_received: Option<i64>,
         /// `entSourceSubplatform` (id 12).
         pub ent_source_subplatform: Option<String>,
+        /// `hsmTagStr` (id 37).
+        pub hsm_tag_str: Option<String>,
         /// `iasEntryPoint` (id 29).
         pub ias_entry_point: Option<enums::SignupEntryPoint>,
         /// `iasOptinDs` (id 30).
         pub ias_optin_ds: Option<String>,
         /// `isBizIntent` (id 10).
         pub is_biz_intent: Option<bool>,
+        /// `isBizMetaVerified` (id 38).
+        pub is_biz_meta_verified: Option<bool>,
         /// `isBroadcastMessage` (id 11).
         pub is_broadcast_message: Option<bool>,
         /// `isCoex` (id 27).
@@ -73248,14 +82848,20 @@ pub mod events {
         pub message_id_hmac: Option<String>,
         /// `messageLevelAction` (id 8).
         pub message_level_action: Option<enums::MessageLevelAction>,
+        /// `mmThreadSessionId` (id 34).
+        pub mm_thread_session_id: Option<String>,
         /// `pillEntryPoint` (id 33).
         pub pill_entry_point: Option<enums::PillEntryPoint>,
+        /// `qbmFlag` (id 39).
+        pub qbm_flag: Option<enums::QbmFlag>,
         /// `submessageFieldJsonArray` (id 18).
         pub submessage_field_json_array: Option<String>,
         /// `threadIdHmac` (id 9).
         pub thread_id_hmac: Option<String>,
         /// `threadLidHmac` (id 14).
         pub thread_lid_hmac: Option<String>,
+        /// `unifiedSessionId` (id 35).
+        pub unified_session_id: Option<String>,
         /// `urlUniqueCountInt` (id 26).
         pub url_unique_count_int: Option<i64>,
     }
@@ -73272,14 +82878,18 @@ pub mod events {
             fields.integer(23, self.body_url_count_int);
             fields.integer(24, self.body_url_unique_count_int);
             fields.string(16, self.button_value_json_array.as_deref());
+            fields.integer(40, self.chats_folder_type.map(|v| v.wire()));
             fields.integer(2, self.contact_type.map(|v| v.wire()));
             fields.integer(25, self.cta_url_unique_count_int);
             fields.string(13, self.decision_id.as_deref());
+            fields.integer(36, self.dedup_key);
             fields.integer(3, self.delta_time_received);
             fields.string(12, self.ent_source_subplatform.as_deref());
+            fields.string(37, self.hsm_tag_str.as_deref());
             fields.integer(29, self.ias_entry_point.map(|v| v.wire()));
             fields.string(30, self.ias_optin_ds.as_deref());
             fields.boolean(10, self.is_biz_intent);
+            fields.boolean(38, self.is_biz_meta_verified);
             fields.boolean(11, self.is_broadcast_message);
             fields.boolean(27, self.is_coex);
             fields.boolean(32, self.is_from_pill);
@@ -73292,10 +82902,13 @@ pub mod events {
             fields.boolean(6, self.message_has_url);
             fields.string(7, self.message_id_hmac.as_deref());
             fields.integer(8, self.message_level_action.map(|v| v.wire()));
+            fields.string(34, self.mm_thread_session_id.as_deref());
             fields.integer(33, self.pill_entry_point.map(|v| v.wire()));
+            fields.integer(39, self.qbm_flag.map(|v| v.wire()));
             fields.string(18, self.submessage_field_json_array.as_deref());
             fields.string(9, self.thread_id_hmac.as_deref());
             fields.string(14, self.thread_lid_hmac.as_deref());
+            fields.string(35, self.unified_session_id.as_deref());
             fields.integer(26, self.url_unique_count_int);
         }
     }
@@ -73318,6 +82931,8 @@ pub mod events {
         pub ctwa_biz_user_journey_metadata: Option<String>,
         /// `ctwaBizUserJourneyOperation` (id 2).
         pub ctwa_biz_user_journey_operation: Option<enums::CtwaBizUserJourneyOperation>,
+        /// `dedupKey` (id 8).
+        pub dedup_key: Option<i64>,
     }
 
     impl WamEvent for CtwaBizUserJourney {
@@ -73334,9 +82949,12 @@ pub mod events {
             fields.string(6, self.ctwa_biz_user_jounery_entry_point.as_deref());
             fields.string(1, self.ctwa_biz_user_journey_metadata.as_deref());
             fields.integer(2, self.ctwa_biz_user_journey_operation.map(|v| v.wire()));
+            fields.integer(8, self.dedup_key);
         }
     }
 
+    /// Includes historical optional fields retained for SDK compatibility;
+    /// their provenance is recorded in `wam-retained-fields.json`, not the current capture.
     /// `ChannelMessageVisibilityTracking`: WAM event 5998 on the `regular` channel.
     ///
     /// Declared in `WAWebChannelMessageVisibilityTrackingWamEvent`. Sampling weights `[1, 1, 1]` as the catalog lists them;
@@ -73353,6 +82971,8 @@ pub mod events {
         pub cid: Option<String>,
         /// `containsMusic` (id 9).
         pub contains_music: Option<bool>,
+        /// `dedupKey` (id 15).
+        pub dedup_key: Option<i64>,
         /// `isOriginalAuthor` (id 12).
         pub is_original_author: Option<bool>,
         /// `isStarredPost` (id 8).
@@ -73380,6 +83000,7 @@ pub mod events {
             fields.integer(10, self.channel_user_type.map(|v| v.wire()));
             fields.string(1, self.cid.as_deref());
             fields.boolean(9, self.contains_music);
+            fields.integer(15, self.dedup_key);
             fields.boolean(12, self.is_original_author);
             fields.boolean(8, self.is_starred_post);
             fields.boolean(7, self.is_vpv_impression);
@@ -73403,6 +83024,8 @@ pub mod events {
         pub call_size_type: Option<enums::CallSizeType>,
         /// `callType` (id 4).
         pub call_type: Option<enums::CallType>,
+        /// `dedupKey` (id 12).
+        pub dedup_key: Option<i64>,
         /// `genaiBots` (id 11).
         pub genai_bots: Option<String>,
         /// `numParticipantsShown` (id 9).
@@ -73431,6 +83054,7 @@ pub mod events {
             fields.integer(2, self.call_group_size_bucket.map(|v| v.wire()));
             fields.integer(3, self.call_size_type.map(|v| v.wire()));
             fields.integer(4, self.call_type.map(|v| v.wire()));
+            fields.integer(12, self.dedup_key);
             fields.string(11, self.genai_bots.as_deref());
             fields.integer(9, self.num_participants_shown);
             fields.integer(10, self.participant_action_source.map(|v| v.wire()));
@@ -73459,6 +83083,10 @@ pub mod events {
         pub chat_wallpaper_type: Option<enums::ChatWallpaperType>,
         /// `colorSchemeId` (id 6).
         pub color_scheme_id: Option<String>,
+        /// `dedupKey` (id 8).
+        pub dedup_key: Option<i64>,
+        /// `sharingResult` (id 9).
+        pub sharing_result: Option<enums::SharedChatThemeSharingResult>,
         /// `wallpaperId` (id 7).
         pub wallpaper_id: Option<String>,
     }
@@ -73477,6 +83105,8 @@ pub mod events {
             fields.integer(4, self.chat_theme_source.map(|v| v.wire()));
             fields.integer(5, self.chat_wallpaper_type.map(|v| v.wire()));
             fields.string(6, self.color_scheme_id.as_deref());
+            fields.integer(8, self.dedup_key);
+            fields.integer(9, self.sharing_result.map(|v| v.wire()));
             fields.string(7, self.wallpaper_id.as_deref());
         }
     }
@@ -73499,6 +83129,8 @@ pub mod events {
         pub mm_user_controls_error_type: Option<String>,
         /// `mmUserControlsRolloutVariant` (id 5).
         pub mm_user_controls_rollout_variant: Option<i64>,
+        /// `psIdNewSot` (id 11).
+        pub ps_id_new_sot: Option<String>,
         /// `sequenceNumber` (id 6).
         pub sequence_number: Option<i64>,
         /// `stopDuration` (id 10). A duration in milliseconds.
@@ -73523,6 +83155,7 @@ pub mod events {
             fields.integer(3, self.mm_user_controls_entry_point.map(|v| v.wire()));
             fields.string(4, self.mm_user_controls_error_type.as_deref());
             fields.integer(5, self.mm_user_controls_rollout_variant);
+            fields.string(11, self.ps_id_new_sot.as_deref());
             fields.integer(6, self.sequence_number);
             fields.integer(10, self.stop_duration);
             fields.string(7, self.template_id.as_deref());
@@ -73602,12 +83235,75 @@ pub mod events {
         }
     }
 
+    /// `MusicJourney`: WAM event 6102 on the `regular` channel.
+    ///
+    /// Declared in `WAWebMusicJourneyWamEvent`. Sampling weights `[1, 1, 1]` as the catalog lists them;
+    /// the weight a buffer carries can be overridden at runtime.
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct MusicJourney {
+        /// `cid` (id 9).
+        pub cid: Option<String>,
+        /// `dedupKey` (id 13).
+        pub dedup_key: Option<i64>,
+        /// `maxMusicIndexViewed` (id 7).
+        pub max_music_index_viewed: Option<i64>,
+        /// `musicAction` (id 1).
+        pub music_action: Option<enums::MusicAction>,
+        /// `musicCategory` (id 2).
+        pub music_category: Option<enums::MusicCategory>,
+        /// `musicIndex` (id 3).
+        pub music_index: Option<i64>,
+        /// `musicProduct` (id 10).
+        pub music_product: Option<enums::MusicProduct>,
+        /// `musicPromoBannerSwipeDirection` (id 11).
+        pub music_promo_banner_swipe_direction: Option<enums::MusicPromoBannerSwipeDirection>,
+        /// `musicSegmentEdited` (id 4).
+        pub music_segment_edited: Option<bool>,
+        /// `musicSessionId` (id 5).
+        pub music_session_id: Option<i64>,
+        /// `musicStatusPostingSessionId` (id 8).
+        pub music_status_posting_session_id: Option<i64>,
+        /// `selectedDurationSeconds` (id 12).
+        pub selected_duration_seconds: Option<i64>,
+        /// `sequenceNum` (id 6).
+        pub sequence_num: Option<i64>,
+    }
+
+    impl WamEvent for MusicJourney {
+        const NAME: &'static str = "MusicJourney";
+        const CODE: u32 = 6102;
+        const CHANNEL: Channel = Channel::Regular;
+        const WEIGHTS: [u32; 3] = [1, 1, 1];
+        const PRIVATE_STATS_ID: Option<i64> = None;
+
+        fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.string(9, self.cid.as_deref());
+            fields.integer(13, self.dedup_key);
+            fields.integer(7, self.max_music_index_viewed);
+            fields.integer(1, self.music_action.map(|v| v.wire()));
+            fields.integer(2, self.music_category.map(|v| v.wire()));
+            fields.integer(3, self.music_index);
+            fields.integer(10, self.music_product.map(|v| v.wire()));
+            fields.integer(
+                11,
+                self.music_promo_banner_swipe_direction.map(|v| v.wire()),
+            );
+            fields.boolean(4, self.music_segment_edited);
+            fields.integer(5, self.music_session_id);
+            fields.integer(8, self.music_status_posting_session_id);
+            fields.integer(12, self.selected_duration_seconds);
+            fields.integer(6, self.sequence_num);
+        }
+    }
+
     /// `ProtobufValidationError`: WAM event 6110 on the `regular` channel.
     ///
     /// Declared in `WAWebProtobufValidationErrorWamEvent`. Sampling weights `[1, 1, 1]` as the catalog lists them;
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ProtobufValidationError {
+        /// `dedupKey` (id 11).
+        pub dedup_key: Option<i64>,
         /// `protobufCorrelationOutcome` (id 8).
         pub protobuf_correlation_outcome: Option<enums::ProtobufCorrelationOutcome>,
         /// `protobufLegacyValidationDropped` (id 7).
@@ -73638,6 +83334,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(11, self.dedup_key);
             fields.integer(8, self.protobuf_correlation_outcome.map(|v| v.wire()));
             fields.boolean(7, self.protobuf_legacy_validation_dropped);
             fields.integer(9, self.protobuf_validation_context);
@@ -73659,6 +83356,8 @@ pub mod events {
     pub struct WebcChatCreate {
         /// `creationMethod` (id 1).
         pub creation_method: Option<enums::WebcChatCreateCreationMethod>,
+        /// `dedupKey` (id 3).
+        pub dedup_key: Option<i64>,
         /// `noCreated` (id 2).
         pub no_created: Option<i64>,
     }
@@ -73672,6 +83371,7 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(1, self.creation_method.map(|v| v.wire()));
+            fields.integer(3, self.dedup_key);
             fields.integer(2, self.no_created);
         }
     }
@@ -73688,6 +83388,8 @@ pub mod events {
         pub companion_has_a_different_mapping_count: Option<i64>,
         /// `currentLocalTimeSeconds` (id 10).
         pub current_local_time_seconds: Option<i64>,
+        /// `dedupKey` (id 16).
+        pub dedup_key: Option<i64>,
         /// `fakeLidCount` (id 3).
         pub fake_lid_count: Option<i64>,
         /// `isLocally1x1MigratedFromDb` (id 14).
@@ -73725,6 +83427,7 @@ pub mod events {
             fields.integer(1, self.chat_not_in_mapping_count);
             fields.integer(2, self.companion_has_a_different_mapping_count);
             fields.integer(10, self.current_local_time_seconds);
+            fields.integer(16, self.dedup_key);
             fields.integer(3, self.fake_lid_count);
             fields.boolean(14, self.is_locally1x1_migrated_from_db);
             fields.boolean(11, self.is_stage_in_offline_resume);
@@ -73901,6 +83604,8 @@ pub mod events {
         pub app_session_id: Option<String>,
         /// `companionSessionIds` (id 2).
         pub companion_session_ids: Option<String>,
+        /// `dedupKey` (id 14).
+        pub dedup_key: Option<i64>,
         /// `isInBootstrap` (id 3).
         pub is_in_bootstrap: Option<bool>,
         /// `lidMutations` (id 4).
@@ -73935,6 +83640,7 @@ pub mod events {
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.string(1, self.app_session_id.as_deref());
             fields.string(2, self.companion_session_ids.as_deref());
+            fields.integer(14, self.dedup_key);
             fields.boolean(3, self.is_in_bootstrap);
             fields.string(4, self.lid_mutations.as_deref());
             fields.integer(5, self.mutation_bundle.map(|v| v.wire()));
@@ -73946,6 +83652,46 @@ pub mod events {
             fields.string(11, self.snapshot_mac.as_deref());
             fields.integer(12, self.syncd_collection.map(|v| v.wire()));
             fields.string(13, self.syncd_keyid_keyhash.as_deref());
+        }
+    }
+
+    /// `SpamReportPerf`: WAM event 6310 on the `regular` channel.
+    ///
+    /// Declared in `WAWebSpamReportPerfWamEvent`. Sampling weights `[1, 1, 1]` as the catalog lists them;
+    /// the weight a buffer carries can be overridden at runtime.
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct SpamReportPerf {
+        /// `dedupKey` (id 6).
+        pub dedup_key: Option<i64>,
+        /// `reportAttemptCount` (id 3).
+        pub report_attempt_count: Option<i64>,
+        /// `reportDurationMs` (id 1). A duration in milliseconds.
+        pub report_duration_ms: Option<i64>,
+        /// `reportErrorCode` (id 4).
+        pub report_error_code: Option<i64>,
+        /// `reportSpamFlow` (id 5).
+        pub report_spam_flow: Option<String>,
+        /// `reportStatus` (id 2).
+        pub report_status: Option<enums::ReportStatus>,
+        /// `wiTraceId` (id 7).
+        pub wi_trace_id: Option<String>,
+    }
+
+    impl WamEvent for SpamReportPerf {
+        const NAME: &'static str = "SpamReportPerf";
+        const CODE: u32 = 6310;
+        const CHANNEL: Channel = Channel::Regular;
+        const WEIGHTS: [u32; 3] = [1, 1, 1];
+        const PRIVATE_STATS_ID: Option<i64> = None;
+
+        fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(6, self.dedup_key);
+            fields.integer(3, self.report_attempt_count);
+            fields.integer(1, self.report_duration_ms);
+            fields.integer(4, self.report_error_code);
+            fields.string(5, self.report_spam_flow.as_deref());
+            fields.integer(2, self.report_status.map(|v| v.wire()));
+            fields.string(7, self.wi_trace_id.as_deref());
         }
     }
 
@@ -74067,6 +83813,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SearchUserJourney {
+        /// `dedupKey` (id 35).
+        pub dedup_key: Option<i64>,
         /// `searchDsSendContentType` (id 32).
         pub search_ds_send_content_type: Option<enums::SearchDsSendContentType>,
         /// `searchDsTimeSpentMs` (id 33).
@@ -74145,6 +83893,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(35, self.dedup_key);
             fields.integer(32, self.search_ds_send_content_type.map(|v| v.wire()));
             fields.integer(33, self.search_ds_time_spent_ms);
             fields.integer(21, self.search_fts_and_semantic_messages_count);
@@ -74204,6 +83953,8 @@ pub mod events {
         pub calls_result_missed: Option<i64>,
         /// `callsResultRejected` (id 8).
         pub calls_result_rejected: Option<i64>,
+        /// `dedupKey` (id 17).
+        pub dedup_key: Option<i64>,
         /// `threadCreationDate` (id 16).
         pub thread_creation_date: Option<String>,
         /// `threadDs` (id 9).
@@ -74236,6 +83987,7 @@ pub mod events {
             fields.integer(6, self.calls_result_error);
             fields.integer(7, self.calls_result_missed);
             fields.integer(8, self.calls_result_rejected);
+            fields.integer(17, self.dedup_key);
             fields.string(16, self.thread_creation_date.as_deref());
             fields.string(9, self.thread_ds.as_deref());
             fields.string(14, self.thread_id.as_deref());
@@ -74262,6 +84014,8 @@ pub mod events {
         pub channel_user_type: Option<enums::ChannelUserType>,
         /// `cid` (id 48).
         pub cid: Option<String>,
+        /// `dedupKey` (id 57).
+        pub dedup_key: Option<i64>,
         /// `entryMethod` (id 29).
         pub entry_method: Option<enums::StatusViewEntryMethod>,
         /// `externalSourceDomainType` (id 1).
@@ -74324,8 +84078,12 @@ pub mod events {
         pub status_item_view_result: Option<enums::StatusItemViewResult>,
         /// `statusLoadTime` (id 12). A duration in milliseconds.
         pub status_load_time: Option<i64>,
+        /// `statusMediaHeight` (id 60).
+        pub status_media_height: Option<i64>,
         /// `statusMediaType` (id 13).
         pub status_media_type: Option<enums::MediaType>,
+        /// `statusMediaWidth` (id 61).
+        pub status_media_width: Option<i64>,
         /// `statusPogIndex` (id 15).
         pub status_pog_index: Option<i64>,
         /// `statusPostIndex` (id 16).
@@ -74338,6 +84096,10 @@ pub mod events {
         pub status_poster_hash_id: Option<String>,
         /// `statusPosterId` (id 40).
         pub status_poster_id: Option<String>,
+        /// `statusSpeedUpCount` (id 58).
+        pub status_speed_up_count: Option<i64>,
+        /// `statusSpeedUpTime` (id 59). A duration in milliseconds.
+        pub status_speed_up_time: Option<i64>,
         /// `statusViewEntrypoint` (id 18).
         pub status_view_entrypoint: Option<enums::StatusRowSection>,
         /// `statusViewExitMethod` (id 44).
@@ -74371,6 +84133,7 @@ pub mod events {
             fields.integer(46, self.channel_status_id);
             fields.integer(47, self.channel_user_type.map(|v| v.wire()));
             fields.string(48, self.cid.as_deref());
+            fields.integer(57, self.dedup_key);
             fields.integer(29, self.entry_method.map(|v| v.wire()));
             fields.integer(1, self.external_source_domain_type.map(|v| v.wire()));
             fields.integer(41, self.group_status_size_bucket.map(|v| v.wire()));
@@ -74402,13 +84165,17 @@ pub mod events {
             fields.string(11, self.status_id.as_deref());
             fields.integer(31, self.status_item_view_result.map(|v| v.wire()));
             fields.integer(12, self.status_load_time);
+            fields.integer(60, self.status_media_height);
             fields.integer(13, self.status_media_type.map(|v| v.wire()));
+            fields.integer(61, self.status_media_width);
             fields.integer(15, self.status_pog_index);
             fields.integer(16, self.status_post_index);
             fields.integer(17, self.status_post_playback_duration);
             fields.integer(35, self.status_poster_contact_type.map(|v| v.wire()));
             fields.string(26, self.status_poster_hash_id.as_deref());
             fields.string(40, self.status_poster_id.as_deref());
+            fields.integer(58, self.status_speed_up_count);
+            fields.integer(59, self.status_speed_up_time);
             fields.integer(18, self.status_view_entrypoint.map(|v| v.wire()));
             fields.integer(44, self.status_view_exit_method.map(|v| v.wire()));
             fields.integer(19, self.status_view_time);
@@ -74427,6 +84194,14 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct LimitSharingSettingUpdate {
+        /// `acpInteractionType` (id 5).
+        pub acp_interaction_type: Option<enums::AcpInteractionType>,
+        /// `acpSurface` (id 6).
+        pub acp_surface: Option<enums::AcpSurfaceType>,
+        /// `acpVersion` (id 7).
+        pub acp_version: Option<enums::AcpVersionType>,
+        /// `dedupKey` (id 4).
+        pub dedup_key: Option<i64>,
         /// `opusAction` (id 3).
         pub opus_action: Option<enums::OpusAction>,
         /// `threadId` (id 1).
@@ -74443,6 +84218,10 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(5, self.acp_interaction_type.map(|v| v.wire()));
+            fields.integer(6, self.acp_surface.map(|v| v.wire()));
+            fields.integer(7, self.acp_version.map(|v| v.wire()));
+            fields.integer(4, self.dedup_key);
             fields.integer(3, self.opus_action.map(|v| v.wire()));
             fields.string(1, self.thread_id.as_deref());
             fields.integer(2, self.toggle_update_action.map(|v| v.wire()));
@@ -74457,6 +84236,8 @@ pub mod events {
     pub struct SettingsChange {
         /// `currentSettingValue` (id 4).
         pub current_setting_value: Option<String>,
+        /// `dedupKey` (id 5).
+        pub dedup_key: Option<i64>,
         /// `previousSettingValue` (id 2).
         pub previous_setting_value: Option<String>,
         /// `settingType` (id 3).
@@ -74472,6 +84253,7 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.string(4, self.current_setting_value.as_deref());
+            fields.integer(5, self.dedup_key);
             fields.string(2, self.previous_setting_value.as_deref());
             fields.integer(3, self.setting_type.map(|v| v.wire()));
         }
@@ -74507,12 +84289,16 @@ pub mod events {
         pub bottom_sheet_regenerated_sent: Option<i64>,
         /// `commandSheetShow` (id 11).
         pub command_sheet_show: Option<i64>,
+        /// `dedupKey` (id 30).
+        pub dedup_key: Option<i64>,
         /// `imagineCommandClick` (id 14).
         pub imagine_command_click: Option<i64>,
         /// `imagineMeMessagesSent` (id 15).
         pub imagine_me_messages_sent: Option<i64>,
         /// `imagineMePromptsInitiatedCount` (id 16).
         pub imagine_me_prompts_initiated_count: Option<i64>,
+        /// `imagineMediaEdit` (id 31).
+        pub imagine_media_edit: Option<bool>,
         /// `metaAiMentionClick` (id 19).
         pub meta_ai_mention_click: Option<i64>,
         /// `metaAiMentionShow` (id 20).
@@ -74555,9 +84341,11 @@ pub mod events {
             fields.integer(9, self.bottom_sheet_prompts_initiated);
             fields.integer(10, self.bottom_sheet_regenerated_sent);
             fields.integer(11, self.command_sheet_show);
+            fields.integer(30, self.dedup_key);
             fields.integer(14, self.imagine_command_click);
             fields.integer(15, self.imagine_me_messages_sent);
             fields.integer(16, self.imagine_me_prompts_initiated_count);
+            fields.boolean(31, self.imagine_media_edit);
             fields.integer(19, self.meta_ai_mention_click);
             fields.integer(20, self.meta_ai_mention_show);
             fields.integer(21, self.suggestion_prompts_click);
@@ -74577,6 +84365,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ThreadInteractionDataNotification {
+        /// `dedupKey` (id 27).
+        pub dedup_key: Option<i64>,
         /// `groupSizeBucket` (id 1).
         pub group_size_bucket: Option<enums::ClientGroupSizeBucket>,
         /// `groupTypeClient` (id 2).
@@ -74637,6 +84427,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(27, self.dedup_key);
             fields.integer(1, self.group_size_bucket.map(|v| v.wire()));
             fields.integer(2, self.group_type_client.map(|v| v.wire()));
             fields.boolean(3, self.is_a_group);
@@ -74675,6 +84466,8 @@ pub mod events {
         pub app_session_id: Option<String>,
         /// `chatbarInitialState` (id 12).
         pub chatbar_initial_state: Option<enums::ChatbarInitialState>,
+        /// `dedupKey` (id 14).
+        pub dedup_key: Option<i64>,
         /// `messageMediaType` (id 2).
         pub message_media_type: Option<enums::MediaType>,
         /// `messageType` (id 3).
@@ -74711,6 +84504,7 @@ pub mod events {
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.string(1, self.app_session_id.as_deref());
             fields.integer(12, self.chatbar_initial_state.map(|v| v.wire()));
+            fields.integer(14, self.dedup_key);
             fields.integer(2, self.message_media_type.map(|v| v.wire()));
             fields.integer(3, self.message_type.map(|v| v.wire()));
             fields.integer(4, self.quoted_media_type.map(|v| v.wire()));
@@ -74763,6 +84557,8 @@ pub mod events {
         pub commerce_msgs_received: Option<i64>,
         /// `commerceMsgsSent` (id 8).
         pub commerce_msgs_sent: Option<i64>,
+        /// `dedupKey` (id 55).
+        pub dedup_key: Option<i64>,
         /// `entryPointConversionApp` (id 9).
         pub entry_point_conversion_app: Option<String>,
         /// `entryPointConversionSource` (id 10).
@@ -74865,6 +84661,7 @@ pub mod events {
             fields.integer(6, self.collection_inquiries_sent);
             fields.integer(7, self.commerce_msgs_received);
             fields.integer(8, self.commerce_msgs_sent);
+            fields.integer(55, self.dedup_key);
             fields.string(9, self.entry_point_conversion_app.as_deref());
             fields.string(10, self.entry_point_conversion_source.as_deref());
             fields.integer(11, self.first_response_time);
@@ -74918,6 +84715,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct ThreadInteractionDataCoreConsumer {
+        /// `acpVersion` (id 160).
+        pub acp_version: Option<enums::AcpVersionType>,
         /// `afterReadDuration` (id 138).
         pub after_read_duration: Option<i64>,
         /// `afterReadMessagesExpired` (id 139).
@@ -74932,6 +84731,38 @@ pub mod events {
         pub after_read_turned_off: Option<bool>,
         /// `afterReadTurnedOn` (id 143).
         pub after_read_turned_on: Option<bool>,
+        /// `ar12hMediaMessagesExpired` (id 163).
+        pub ar12h_media_messages_expired: Option<i64>,
+        /// `ar12hMediaMessagesReceived` (id 164).
+        pub ar12h_media_messages_received: Option<i64>,
+        /// `ar12hMediaMessagesSent` (id 165).
+        pub ar12h_media_messages_sent: Option<i64>,
+        /// `ar12hMediaMessagesUnreadExpired` (id 166).
+        pub ar12h_media_messages_unread_expired: Option<i64>,
+        /// `ar12hTextMessagesExpired` (id 167).
+        pub ar12h_text_messages_expired: Option<i64>,
+        /// `ar12hTextMessagesReceived` (id 168).
+        pub ar12h_text_messages_received: Option<i64>,
+        /// `ar12hTextMessagesSent` (id 169).
+        pub ar12h_text_messages_sent: Option<i64>,
+        /// `ar12hTextMessagesUnreadExpired` (id 170).
+        pub ar12h_text_messages_unread_expired: Option<i64>,
+        /// `ar6hMediaMessagesExpired` (id 171).
+        pub ar6h_media_messages_expired: Option<i64>,
+        /// `ar6hMediaMessagesReceived` (id 172).
+        pub ar6h_media_messages_received: Option<i64>,
+        /// `ar6hMediaMessagesSent` (id 173).
+        pub ar6h_media_messages_sent: Option<i64>,
+        /// `ar6hMediaMessagesUnreadExpired` (id 174).
+        pub ar6h_media_messages_unread_expired: Option<i64>,
+        /// `ar6hTextMessagesExpired` (id 175).
+        pub ar6h_text_messages_expired: Option<i64>,
+        /// `ar6hTextMessagesReceived` (id 176).
+        pub ar6h_text_messages_received: Option<i64>,
+        /// `ar6hTextMessagesSent` (id 177).
+        pub ar6h_text_messages_sent: Option<i64>,
+        /// `ar6hTextMessagesUnreadExpired` (id 178).
+        pub ar6h_text_messages_unread_expired: Option<i64>,
         /// `audioMessagesReceived` (id 1).
         pub audio_messages_received: Option<i64>,
         /// `audioMessagesSent` (id 2).
@@ -74950,6 +84781,58 @@ pub mod events {
         pub chat_type_ind: Option<enums::ChatType>,
         /// `commentsReceived` (id 10).
         pub comments_received: Option<i64>,
+        /// `dedupKey` (id 159).
+        pub dedup_key: Option<i64>,
+        /// `dm24hMediaMessagesExpired` (id 179).
+        pub dm24h_media_messages_expired: Option<i64>,
+        /// `dm24hMediaMessagesReceived` (id 180).
+        pub dm24h_media_messages_received: Option<i64>,
+        /// `dm24hMediaMessagesSent` (id 181).
+        pub dm24h_media_messages_sent: Option<i64>,
+        /// `dm24hMediaMessagesUnreadExpired` (id 182).
+        pub dm24h_media_messages_unread_expired: Option<i64>,
+        /// `dm24hTextMessagesExpired` (id 183).
+        pub dm24h_text_messages_expired: Option<i64>,
+        /// `dm24hTextMessagesReceived` (id 184).
+        pub dm24h_text_messages_received: Option<i64>,
+        /// `dm24hTextMessagesSent` (id 185).
+        pub dm24h_text_messages_sent: Option<i64>,
+        /// `dm24hTextMessagesUnreadExpired` (id 186).
+        pub dm24h_text_messages_unread_expired: Option<i64>,
+        /// `dm7dMediaMessagesExpired` (id 187).
+        pub dm7d_media_messages_expired: Option<i64>,
+        /// `dm7dMediaMessagesReceived` (id 188).
+        pub dm7d_media_messages_received: Option<i64>,
+        /// `dm7dMediaMessagesSent` (id 189).
+        pub dm7d_media_messages_sent: Option<i64>,
+        /// `dm7dMediaMessagesUnreadExpired` (id 190).
+        pub dm7d_media_messages_unread_expired: Option<i64>,
+        /// `dm7dTextMessagesExpired` (id 191).
+        pub dm7d_text_messages_expired: Option<i64>,
+        /// `dm7dTextMessagesReceived` (id 192).
+        pub dm7d_text_messages_received: Option<i64>,
+        /// `dm7dTextMessagesSent` (id 193).
+        pub dm7d_text_messages_sent: Option<i64>,
+        /// `dm7dTextMessagesUnreadExpired` (id 194).
+        pub dm7d_text_messages_unread_expired: Option<i64>,
+        /// `dm90dMediaMessagesExpired` (id 195).
+        pub dm90d_media_messages_expired: Option<i64>,
+        /// `dm90dMediaMessagesReceived` (id 196).
+        pub dm90d_media_messages_received: Option<i64>,
+        /// `dm90dMediaMessagesSent` (id 197).
+        pub dm90d_media_messages_sent: Option<i64>,
+        /// `dm90dMediaMessagesUnreadExpired` (id 198).
+        pub dm90d_media_messages_unread_expired: Option<i64>,
+        /// `dm90dTextMessagesExpired` (id 199).
+        pub dm90d_text_messages_expired: Option<i64>,
+        /// `dm90dTextMessagesReceived` (id 200).
+        pub dm90d_text_messages_received: Option<i64>,
+        /// `dm90dTextMessagesSent` (id 201).
+        pub dm90d_text_messages_sent: Option<i64>,
+        /// `dm90dTextMessagesUnreadExpired` (id 202).
+        pub dm90d_text_messages_unread_expired: Option<i64>,
+        /// `dmSettingChangeCount` (id 162).
+        pub dm_setting_change_count: Option<i64>,
         /// `documentMessagesReceived` (id 13).
         pub document_messages_received: Option<i64>,
         /// `documentMessagesSent` (id 14).
@@ -74964,6 +84847,10 @@ pub mod events {
         pub ephemeral_messages_sent: Option<i64>,
         /// `ephemeralMessagesUnreadExpired` (id 18).
         pub ephemeral_messages_unread_expired: Option<i64>,
+        /// `ephemeralityInitiator` (id 19).
+        pub ephemerality_initiator: Option<enums::EphemeralityInitiatorType>,
+        /// `ephemeralityTriggerAction` (id 20).
+        pub ephemerality_trigger_action: Option<enums::EphemeralityTriggerActionType>,
         /// `eventCreationMessagesReceived` (id 21).
         pub event_creation_messages_received: Option<i64>,
         /// `eventCreationMessagesSent` (id 22).
@@ -75096,6 +84983,10 @@ pub mod events {
         pub messages_sent: Option<i64>,
         /// `messagesUnread` (id 68).
         pub messages_unread: Option<i64>,
+        /// `mutedUnreadMsgCount` (id 203).
+        pub muted_unread_msg_count: Option<i64>,
+        /// `mutedUnreadThreadCount` (id 204).
+        pub muted_unread_thread_count: Option<i64>,
         /// `oppositePartyHasProfilePhoto` (id 146).
         pub opposite_party_has_profile_photo: Option<bool>,
         /// `oppositePartyLimitSharingOption` (id 125).
@@ -75166,12 +85057,18 @@ pub mod events {
         pub thread_id: Option<String>,
         /// `threadIdByLid` (id 109).
         pub thread_id_by_lid: Option<String>,
+        /// `threadType` (id 161).
+        pub thread_type: Option<enums::ThreadType>,
         /// `tombstoneAiFutureproofedMessagesReceived` (id 130).
         pub tombstone_ai_futureproofed_messages_received: Option<i64>,
         /// `tombstoneEphemeralMessagesReceived` (id 128).
         pub tombstone_ephemeral_messages_received: Option<i64>,
         /// `tombstoneViewOnceMessagesReceived` (id 129).
         pub tombstone_view_once_messages_received: Option<i64>,
+        /// `totalUnreadMsgCount` (id 205).
+        pub total_unread_msg_count: Option<i64>,
+        /// `totalUnreadThreadCount` (id 206).
+        pub total_unread_thread_count: Option<i64>,
         /// `typeOfGroup` (id 108).
         pub type_of_group: Option<enums::TypeOfGroupEnum>,
         /// `urlMessagesReceived` (id 99).
@@ -75222,6 +85119,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(160, self.acp_version.map(|v| v.wire()));
             fields.integer(138, self.after_read_duration);
             fields.integer(139, self.after_read_messages_expired);
             fields.integer(144, self.after_read_messages_received);
@@ -75229,6 +85127,22 @@ pub mod events {
             fields.integer(141, self.after_read_messages_unread_expired);
             fields.boolean(142, self.after_read_turned_off);
             fields.boolean(143, self.after_read_turned_on);
+            fields.integer(163, self.ar12h_media_messages_expired);
+            fields.integer(164, self.ar12h_media_messages_received);
+            fields.integer(165, self.ar12h_media_messages_sent);
+            fields.integer(166, self.ar12h_media_messages_unread_expired);
+            fields.integer(167, self.ar12h_text_messages_expired);
+            fields.integer(168, self.ar12h_text_messages_received);
+            fields.integer(169, self.ar12h_text_messages_sent);
+            fields.integer(170, self.ar12h_text_messages_unread_expired);
+            fields.integer(171, self.ar6h_media_messages_expired);
+            fields.integer(172, self.ar6h_media_messages_received);
+            fields.integer(173, self.ar6h_media_messages_sent);
+            fields.integer(174, self.ar6h_media_messages_unread_expired);
+            fields.integer(175, self.ar6h_text_messages_expired);
+            fields.integer(176, self.ar6h_text_messages_received);
+            fields.integer(177, self.ar6h_text_messages_sent);
+            fields.integer(178, self.ar6h_text_messages_unread_expired);
             fields.integer(1, self.audio_messages_received);
             fields.integer(2, self.audio_messages_sent);
             fields.integer(3, self.broadcast_msgs_received);
@@ -75238,6 +85152,32 @@ pub mod events {
             fields.integer(8, self.chat_overflow_clicks);
             fields.integer(9, self.chat_type_ind.map(|v| v.wire()));
             fields.integer(10, self.comments_received);
+            fields.integer(159, self.dedup_key);
+            fields.integer(179, self.dm24h_media_messages_expired);
+            fields.integer(180, self.dm24h_media_messages_received);
+            fields.integer(181, self.dm24h_media_messages_sent);
+            fields.integer(182, self.dm24h_media_messages_unread_expired);
+            fields.integer(183, self.dm24h_text_messages_expired);
+            fields.integer(184, self.dm24h_text_messages_received);
+            fields.integer(185, self.dm24h_text_messages_sent);
+            fields.integer(186, self.dm24h_text_messages_unread_expired);
+            fields.integer(187, self.dm7d_media_messages_expired);
+            fields.integer(188, self.dm7d_media_messages_received);
+            fields.integer(189, self.dm7d_media_messages_sent);
+            fields.integer(190, self.dm7d_media_messages_unread_expired);
+            fields.integer(191, self.dm7d_text_messages_expired);
+            fields.integer(192, self.dm7d_text_messages_received);
+            fields.integer(193, self.dm7d_text_messages_sent);
+            fields.integer(194, self.dm7d_text_messages_unread_expired);
+            fields.integer(195, self.dm90d_media_messages_expired);
+            fields.integer(196, self.dm90d_media_messages_received);
+            fields.integer(197, self.dm90d_media_messages_sent);
+            fields.integer(198, self.dm90d_media_messages_unread_expired);
+            fields.integer(199, self.dm90d_text_messages_expired);
+            fields.integer(200, self.dm90d_text_messages_received);
+            fields.integer(201, self.dm90d_text_messages_sent);
+            fields.integer(202, self.dm90d_text_messages_unread_expired);
+            fields.integer(162, self.dm_setting_change_count);
             fields.integer(13, self.document_messages_received);
             fields.integer(14, self.document_messages_sent);
             fields.integer(15, self.edited_msgs_sent);
@@ -75245,6 +85185,8 @@ pub mod events {
             fields.integer(16, self.ephemeral_messages_received);
             fields.integer(17, self.ephemeral_messages_sent);
             fields.integer(18, self.ephemeral_messages_unread_expired);
+            fields.integer(19, self.ephemerality_initiator.map(|v| v.wire()));
+            fields.integer(20, self.ephemerality_trigger_action.map(|v| v.wire()));
             fields.integer(21, self.event_creation_messages_received);
             fields.integer(22, self.event_creation_messages_sent);
             fields.integer(23, self.event_response_messages_received);
@@ -75315,6 +85257,8 @@ pub mod events {
             fields.integer(133, self.messages_received_with_enabled_read_receipt);
             fields.integer(66, self.messages_sent);
             fields.integer(68, self.messages_unread);
+            fields.integer(203, self.muted_unread_msg_count);
+            fields.integer(204, self.muted_unread_thread_count);
             fields.boolean(146, self.opposite_party_has_profile_photo);
             fields.boolean(125, self.opposite_party_limit_sharing_option);
             fields.integer(69, self.opposite_visible_identification.map(|v| v.wire()));
@@ -75350,9 +85294,12 @@ pub mod events {
             fields.string(97, self.thread_ds.as_deref());
             fields.string(98, self.thread_id.as_deref());
             fields.string(109, self.thread_id_by_lid.as_deref());
+            fields.integer(161, self.thread_type.map(|v| v.wire()));
             fields.integer(130, self.tombstone_ai_futureproofed_messages_received);
             fields.integer(128, self.tombstone_ephemeral_messages_received);
             fields.integer(129, self.tombstone_view_once_messages_received);
+            fields.integer(205, self.total_unread_msg_count);
+            fields.integer(206, self.total_unread_thread_count);
             fields.integer(108, self.type_of_group.map(|v| v.wire()));
             fields.integer(99, self.url_messages_received);
             fields.integer(100, self.url_messages_sent);
@@ -75384,6 +85331,8 @@ pub mod events {
     pub struct ThreadInteractionDataIntegrity {
         /// `blockReason` (id 1).
         pub block_reason: Option<enums::BlockReason>,
+        /// `dedupKey` (id 10).
+        pub dedup_key: Option<i64>,
         /// `isBlocked` (id 2).
         pub is_blocked: Option<bool>,
         /// `isReported` (id 3).
@@ -75411,6 +85360,7 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(1, self.block_reason.map(|v| v.wire()));
+            fields.integer(10, self.dedup_key);
             fields.boolean(2, self.is_blocked);
             fields.boolean(3, self.is_reported);
             fields.integer(4, self.smb_marketing_messages_spam_reports);
@@ -75430,6 +85380,8 @@ pub mod events {
     pub struct ForwardActionUserJourney {
         /// `appSessionId` (id 1).
         pub app_session_id: Option<String>,
+        /// `dedupKey` (id 13).
+        pub dedup_key: Option<i64>,
         /// `forwardActionUserJourneyAction` (id 2).
         pub forward_action_user_journey_action: Option<enums::ForwardActionUserJourneyAction>,
         /// `forwardUserJourneyFunnelId` (id 11).
@@ -75461,6 +85413,7 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.string(1, self.app_session_id.as_deref());
+            fields.integer(13, self.dedup_key);
             fields.integer(2, self.forward_action_user_journey_action.map(|v| v.wire()));
             fields.string(11, self.forward_user_journey_funnel_id.as_deref());
             fields.boolean(3, self.message_is_from_me);
@@ -75474,16 +85427,63 @@ pub mod events {
         }
     }
 
+    /// `BizAiHandoffNotification`: WAM event 6528 on the `regular` channel.
+    ///
+    /// Declared in `WAWebBizAiHandoffNotificationWamEvent`. Sampling weights `[1, 1, 1]` as the catalog lists them;
+    /// the weight a buffer carries can be overridden at runtime.
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct BizAiHandoffNotification {
+        /// `dedupKey` (id 6).
+        pub dedup_key: Option<i64>,
+        /// `handoffNotifAction` (id 1).
+        pub handoff_notif_action: Option<enums::HandoffNotifActionType>,
+        /// `handoffNotifVersion` (id 2).
+        pub handoff_notif_version: Option<i64>,
+        /// `handoffReason` (id 3).
+        pub handoff_reason: Option<i64>,
+        /// `notificationId` (id 4).
+        pub notification_id: Option<String>,
+        /// `threadId` (id 5).
+        pub thread_id: Option<String>,
+    }
+
+    impl WamEvent for BizAiHandoffNotification {
+        const NAME: &'static str = "BizAiHandoffNotification";
+        const CODE: u32 = 6528;
+        const CHANNEL: Channel = Channel::Regular;
+        const WEIGHTS: [u32; 3] = [1, 1, 1];
+        const PRIVATE_STATS_ID: Option<i64> = None;
+
+        fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(6, self.dedup_key);
+            fields.integer(1, self.handoff_notif_action.map(|v| v.wire()));
+            fields.integer(2, self.handoff_notif_version);
+            fields.integer(3, self.handoff_reason);
+            fields.string(4, self.notification_id.as_deref());
+            fields.string(5, self.thread_id.as_deref());
+        }
+    }
+
     /// `MetaAiUpsellCta`: WAM event 6532 on the `regular` channel.
     ///
     /// Declared in `WAWebMetaAiUpsellCtaWamEvent`. Sampling weights `[1, 1, 1]` as the catalog lists them;
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct MetaAiUpsellCta {
+        /// `dedupKey` (id 3).
+        pub dedup_key: Option<i64>,
+        /// `metaAiReadOnlyReason` (id 5).
+        pub meta_ai_read_only_reason: Option<enums::MetaAiReadOnlyReasonType>,
         /// `metaAiUpsellCtaOperation` (id 1).
         pub meta_ai_upsell_cta_operation: Option<enums::MetaAiUpsellCtaOperationType>,
         /// `metaAiUpsellCtaSource` (id 2).
         pub meta_ai_upsell_cta_source: Option<enums::MetaAiUpsellCtaSourceType>,
+        /// `onboardingJourneyId` (id 7).
+        pub onboarding_journey_id: Option<String>,
+        /// `proactiveMessageCampaignId` (id 6).
+        pub proactive_message_campaign_id: Option<String>,
+        /// `upsellBannerVariant` (id 4).
+        pub upsell_banner_variant: Option<i64>,
     }
 
     impl WamEvent for MetaAiUpsellCta {
@@ -75494,8 +85494,13 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(3, self.dedup_key);
+            fields.integer(5, self.meta_ai_read_only_reason.map(|v| v.wire()));
             fields.integer(1, self.meta_ai_upsell_cta_operation.map(|v| v.wire()));
             fields.integer(2, self.meta_ai_upsell_cta_source.map(|v| v.wire()));
+            fields.string(7, self.onboarding_journey_id.as_deref());
+            fields.string(6, self.proactive_message_campaign_id.as_deref());
+            fields.integer(4, self.upsell_banner_variant);
         }
     }
 
@@ -75580,10 +85585,14 @@ pub mod events {
         pub collection_window_id: Option<String>,
         /// `consentSource` (id 29).
         pub consent_source: Option<enums::ConsentSource>,
+        /// `containsFirstMm` (id 31).
+        pub contains_first_mm: Option<bool>,
         /// `deltaTimeReceived` (id 18).
         pub delta_time_received: Option<i64>,
         /// `entSourceSubplatform` (id 17).
         pub ent_source_subplatform: Option<String>,
+        /// `firstMmPosition` (id 32).
+        pub first_mm_position: Option<i64>,
         /// `isCompanionDevice` (id 16).
         pub is_companion_device: Option<bool>,
         /// `isIabRestore` (id 22).
@@ -75610,6 +85619,8 @@ pub mod events {
         pub signal_message_state: Option<enums::SignalMessageState>,
         /// `signalMessageType` (id 8).
         pub signal_message_type: Option<enums::SignalMessageType>,
+        /// `signalNativeMessageType` (id 30).
+        pub signal_native_message_type: Option<String>,
         /// `signalOrigin` (id 9).
         pub signal_origin: Option<enums::SignalOrigin>,
         /// `signalSharingStatus` (id 10).
@@ -75638,8 +85649,10 @@ pub mod events {
             fields.string(1, self.business_lid_or_jid.as_deref());
             fields.string(3, self.collection_window_id.as_deref());
             fields.integer(29, self.consent_source.map(|v| v.wire()));
+            fields.boolean(31, self.contains_first_mm);
             fields.integer(18, self.delta_time_received);
             fields.string(17, self.ent_source_subplatform.as_deref());
+            fields.integer(32, self.first_mm_position);
             fields.boolean(16, self.is_companion_device);
             fields.boolean(22, self.is_iab_restore);
             fields.boolean(24, self.is_latest_conversion_token);
@@ -75653,6 +85666,7 @@ pub mod events {
             fields.integer(6, self.signal_canceled_reason.map(|v| v.wire()));
             fields.integer(7, self.signal_message_state.map(|v| v.wire()));
             fields.integer(8, self.signal_message_type.map(|v| v.wire()));
+            fields.string(30, self.signal_native_message_type.as_deref());
             fields.integer(9, self.signal_origin.map(|v| v.wire()));
             fields.integer(10, self.signal_sharing_status.map(|v| v.wire()));
             fields.integer(11, self.signal_surface.map(|v| v.wire()));
@@ -75660,67 +85674,6 @@ pub mod events {
             fields.string(23, self.signal_type_origin.as_deref());
             fields.integer(13, self.sp_signal_not_shared_reason.map(|v| v.wire()));
             fields.string(14, self.template_id.as_deref());
-        }
-    }
-
-    /// `ChannelsVideoPlay`: WAM event 6556 on the `regular` channel.
-    ///
-    /// Declared in `WAWebChannelsVideoPlayWamEvent`. Sampling weights `[1, 1, 1]` as the catalog lists them;
-    /// the weight a buffer carries can be overridden at runtime.
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct ChannelsVideoPlay {
-        /// `autoPlayT` (id 1).
-        pub auto_play_t: Option<i64>,
-        /// `cid` (id 2).
-        pub cid: Option<String>,
-        /// `finishCount` (id 13).
-        pub finish_count: Option<i64>,
-        /// `height` (id 3).
-        pub height: Option<i64>,
-        /// `postId` (id 4).
-        pub post_id: Option<String>,
-        /// `videoDuration` (id 5).
-        pub video_duration: Option<i64>,
-        /// `videoInitialBufferingT` (id 6). A duration in milliseconds.
-        pub video_initial_buffering_t: Option<i64>,
-        /// `videoPlayOrigin` (id 7).
-        pub video_play_origin: Option<enums::VideoPlayOrigin>,
-        /// `videoPlayResult` (id 8).
-        pub video_play_result: Option<enums::VideoPlayResult>,
-        /// `videoPlayT` (id 9).
-        pub video_play_t: Option<i64>,
-        /// `videoPlayType` (id 10).
-        pub video_play_type: Option<enums::VideoPlayType>,
-        /// `videoSize` (id 11).
-        pub video_size: Option<f64>,
-        /// `watchingModule` (id 14).
-        pub watching_module: Option<String>,
-        /// `width` (id 12).
-        pub width: Option<i64>,
-    }
-
-    impl WamEvent for ChannelsVideoPlay {
-        const NAME: &'static str = "ChannelsVideoPlay";
-        const CODE: u32 = 6556;
-        const CHANNEL: Channel = Channel::Regular;
-        const WEIGHTS: [u32; 3] = [1, 1, 1];
-        const PRIVATE_STATS_ID: Option<i64> = None;
-
-        fn encode(&self, fields: &mut EventFields<'_>) {
-            fields.integer(1, self.auto_play_t);
-            fields.string(2, self.cid.as_deref());
-            fields.integer(13, self.finish_count);
-            fields.integer(3, self.height);
-            fields.string(4, self.post_id.as_deref());
-            fields.integer(5, self.video_duration);
-            fields.integer(6, self.video_initial_buffering_t);
-            fields.integer(7, self.video_play_origin.map(|v| v.wire()));
-            fields.integer(8, self.video_play_result.map(|v| v.wire()));
-            fields.integer(9, self.video_play_t);
-            fields.integer(10, self.video_play_type.map(|v| v.wire()));
-            fields.number(11, self.video_size);
-            fields.string(14, self.watching_module.as_deref());
-            fields.integer(12, self.width);
         }
     }
 
@@ -75732,6 +85685,8 @@ pub mod events {
     pub struct CtwaAdCreationAndManagementJourney {
         /// `ctwaAdAccountType` (id 1).
         pub ctwa_ad_account_type: Option<enums::CtwaAdAccountType>,
+        /// `dedupKey` (id 13).
+        pub dedup_key: Option<i64>,
         /// `extraAttributes` (id 2).
         pub extra_attributes: Option<String>,
         /// `lwiActionType` (id 3).
@@ -75765,6 +85720,7 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(1, self.ctwa_ad_account_type.map(|v| v.wire()));
+            fields.integer(13, self.dedup_key);
             fields.string(2, self.extra_attributes.as_deref());
             fields.integer(3, self.lwi_action_type.map(|v| v.wire()));
             fields.integer(4, self.lwi_entry_point.map(|v| v.wire()));
@@ -75787,10 +85743,14 @@ pub mod events {
     pub struct ContactSearchExperience {
         /// `contactSearchEntrypoint` (id 5).
         pub contact_search_entrypoint: Option<enums::ContactSearchEntrypoint>,
+        /// `dedupKey` (id 7).
+        pub dedup_key: Option<i64>,
         /// `isSearchTargetBusiness` (id 6).
         pub is_search_target_business: Option<bool>,
         /// `isUsernameSearch` (id 1).
         pub is_username_search: Option<bool>,
+        /// `keyEntryErrorType` (id 8).
+        pub key_entry_error_type: Option<enums::KeyEntryErrorType>,
         /// `searchActionName` (id 2).
         pub search_action_name: Option<enums::SearchActionName>,
         /// `searchStartsWithAt` (id 4).
@@ -75806,8 +85766,10 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(5, self.contact_search_entrypoint.map(|v| v.wire()));
+            fields.integer(7, self.dedup_key);
             fields.boolean(6, self.is_search_target_business);
             fields.boolean(1, self.is_username_search);
+            fields.integer(8, self.key_entry_error_type.map(|v| v.wire()));
             fields.integer(2, self.search_action_name.map(|v| v.wire()));
             fields.boolean(4, self.search_starts_with_at);
         }
@@ -75819,8 +85781,12 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct AutomaticEventsUserJourney {
+        /// `aeOffboardingSurveyOtherText` (id 6).
+        pub ae_offboarding_survey_other_text: Option<String>,
         /// `automaticEventsTargetComponent` (id 1).
         pub automatic_events_target_component: Option<enums::AutomaticEventsTargetComponentEnum>,
+        /// `dedupKey` (id 5).
+        pub dedup_key: Option<i64>,
         /// `extraAttributes` (id 4).
         pub extra_attributes: Option<String>,
         /// `smbUserActionType` (id 2).
@@ -75837,7 +85803,9 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.string(6, self.ae_offboarding_survey_other_text.as_deref());
             fields.integer(1, self.automatic_events_target_component.map(|v| v.wire()));
+            fields.integer(5, self.dedup_key);
             fields.string(4, self.extra_attributes.as_deref());
             fields.integer(2, self.smb_user_action_type.map(|v| v.wire()));
             fields.integer(3, self.surface.map(|v| v.wire()));
@@ -75850,6 +85818,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct WefrGroupClientExposure {
+        /// `dedupKey` (id 4).
+        pub dedup_key: Option<i64>,
         /// `exposureKey` (id 1).
         pub exposure_key: Option<String>,
         /// `groupJid` (id 2).
@@ -75866,6 +85836,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(4, self.dedup_key);
             fields.string(1, self.exposure_key.as_deref());
             fields.string(2, self.group_jid.as_deref());
             fields.boolean(3, self.sent_with_daily);
@@ -75882,14 +85853,20 @@ pub mod events {
         pub attribution_type: Option<enums::TopBarAttributionType>,
         /// `attributionTypes` (id 3).
         pub attribution_types: Option<String>,
+        /// `dedupKey` (id 14).
+        pub dedup_key: Option<i64>,
         /// `externalSourceDomainType` (id 5).
         pub external_source_domain_type: Option<enums::InlineVideoType>,
         /// `psaCampaignId` (id 11).
         pub psa_campaign_id: Option<String>,
+        /// `replyEntryMethod` (id 15).
+        pub reply_entry_method: Option<enums::ReplyEntryMethod>,
         /// `statusCategory` (id 4).
         pub status_category: Option<enums::StatusCategory>,
         /// `statusId` (id 12).
         pub status_id: Option<String>,
+        /// `statusSpeedUpHoldTime` (id 16). A duration in milliseconds.
+        pub status_speed_up_hold_time: Option<i64>,
         /// `statusViewerSessionId` (id 13).
         pub status_viewer_session_id: Option<i64>,
         /// `urlStatusClicked` (id 6).
@@ -75910,49 +85887,17 @@ pub mod events {
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(1, self.attribution_type.map(|v| v.wire()));
             fields.string(3, self.attribution_types.as_deref());
+            fields.integer(14, self.dedup_key);
             fields.integer(5, self.external_source_domain_type.map(|v| v.wire()));
             fields.string(11, self.psa_campaign_id.as_deref());
+            fields.integer(15, self.reply_entry_method.map(|v| v.wire()));
             fields.integer(4, self.status_category.map(|v| v.wire()));
             fields.string(12, self.status_id.as_deref());
+            fields.integer(16, self.status_speed_up_hold_time);
             fields.integer(13, self.status_viewer_session_id);
             fields.integer(6, self.url_status_clicked.map(|v| v.wire()));
             fields.integer(7, self.url_status_type.map(|v| v.wire()));
             fields.integer(2, self.viewer_action_type.map(|v| v.wire()));
-        }
-    }
-
-    /// `DangerousFileOpenStatsV2`: WAM event 6708 on the `private` channel.
-    ///
-    /// Declared in `WAWebDangerousFileOpenStatsV2WamEvent`. Sampling weights `[1, 1, 1]` as the catalog lists them;
-    /// the weight a buffer carries can be overridden at runtime.
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct DangerousFileOpenStatsV2 {
-        /// `harmfulFileWarningClickthroughAction` (id 1).
-        pub harmful_file_warning_clickthrough_action:
-            Option<enums::HarmfulFileWarningClickthroughAction>,
-        /// `harmfulFileWarningSenderRelationship` (id 2).
-        pub harmful_file_warning_sender_relationship:
-            Option<enums::HarmfulFileWarningSenderRelationship>,
-    }
-
-    impl WamEvent for DangerousFileOpenStatsV2 {
-        const NAME: &'static str = "DangerousFileOpenStatsV2";
-        const CODE: u32 = 6708;
-        const CHANNEL: Channel = Channel::Private;
-        const WEIGHTS: [u32; 3] = [1, 1, 1];
-        const PRIVATE_STATS_ID: Option<i64> = Some(0);
-
-        fn encode(&self, fields: &mut EventFields<'_>) {
-            fields.integer(
-                1,
-                self.harmful_file_warning_clickthrough_action
-                    .map(|v| v.wire()),
-            );
-            fields.integer(
-                2,
-                self.harmful_file_warning_sender_relationship
-                    .map(|v| v.wire()),
-            );
         }
     }
 
@@ -76008,6 +85953,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SmbQpCallHealth {
+        /// `dedupKey` (id 4).
+        pub dedup_key: Option<i64>,
         /// `fetchExceptionMessage` (id 1).
         pub fetch_exception_message: Option<String>,
         /// `fetchMechanism` (id 2).
@@ -76024,6 +85971,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(4, self.dedup_key);
             fields.string(1, self.fetch_exception_message.as_deref());
             fields.integer(2, self.fetch_mechanism.map(|v| v.wire()));
             fields.integer(3, self.fetch_result.map(|v| v.wire()));
@@ -76036,6 +85984,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct MmDisclosureStateFsEvent {
+        /// `dedupKey` (id 13).
+        pub dedup_key: Option<i64>,
         /// `disclosureEventType` (id 1).
         pub disclosure_event_type: Option<enums::DisclosureEventType>,
         /// `disclosureInteraction` (id 2).
@@ -76070,6 +86020,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(13, self.dedup_key);
             fields.integer(1, self.disclosure_event_type.map(|v| v.wire()));
             fields.integer(2, self.disclosure_interaction.map(|v| v.wire()));
             fields.integer(3, self.disclosure_source.map(|v| v.wire()));
@@ -76095,6 +86046,12 @@ pub mod events {
         pub account_linked: Option<bool>,
         /// `consentSource` (id 20).
         pub consent_source: Option<enums::ConsentSource>,
+        /// `containsFirstMm` (id 22).
+        pub contains_first_mm: Option<bool>,
+        /// `dedupKey` (id 21).
+        pub dedup_key: Option<i64>,
+        /// `firstMmPosition` (id 23).
+        pub first_mm_position: Option<i64>,
         /// `isCompanionDevice` (id 1).
         pub is_companion_device: Option<bool>,
         /// `isLatestConversionToken` (id 15).
@@ -76143,6 +86100,9 @@ pub mod events {
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.boolean(19, self.account_linked);
             fields.integer(20, self.consent_source.map(|v| v.wire()));
+            fields.boolean(22, self.contains_first_mm);
+            fields.integer(21, self.dedup_key);
+            fields.integer(23, self.first_mm_position);
             fields.boolean(1, self.is_companion_device);
             fields.boolean(15, self.is_latest_conversion_token);
             fields.boolean(13, self.is_shimming_signal);
@@ -76174,6 +86134,8 @@ pub mod events {
         pub channel_status_id: Option<i64>,
         /// `cid` (id 8).
         pub cid: Option<String>,
+        /// `dedupKey` (id 10).
+        pub dedup_key: Option<i64>,
         /// `statusId` (id 1).
         pub status_id: Option<String>,
         /// `statusInteractionActors` (id 6).
@@ -76184,6 +86146,8 @@ pub mod events {
         pub status_interaction_result_type: Option<enums::StatusInteractionResultType>,
         /// `statusInteractionType` (id 2).
         pub status_interaction_type: Option<enums::StatusInteractionType>,
+        /// `statusInteractorHashId` (id 9).
+        pub status_interactor_hash_id: Option<String>,
         /// `unifiedSessionId` (id 3).
         pub unified_session_id: Option<String>,
     }
@@ -76198,11 +86162,13 @@ pub mod events {
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(7, self.channel_status_id);
             fields.string(8, self.cid.as_deref());
+            fields.integer(10, self.dedup_key);
             fields.string(1, self.status_id.as_deref());
             fields.integer(6, self.status_interaction_actors.map(|v| v.wire()));
             fields.integer(4, self.status_interaction_message_type.map(|v| v.wire()));
             fields.integer(5, self.status_interaction_result_type.map(|v| v.wire()));
             fields.integer(2, self.status_interaction_type.map(|v| v.wire()));
+            fields.string(9, self.status_interactor_hash_id.as_deref());
             fields.string(3, self.unified_session_id.as_deref());
         }
     }
@@ -76219,6 +86185,8 @@ pub mod events {
         pub channel_user_type: Option<enums::ChannelUserType>,
         /// `cid` (id 12).
         pub cid: Option<String>,
+        /// `dedupKey` (id 13).
+        pub dedup_key: Option<i64>,
         /// `statusId` (id 1).
         pub status_id: Option<String>,
         /// `statusInteractionActors` (id 9).
@@ -76250,6 +86218,7 @@ pub mod events {
             fields.integer(10, self.channel_status_id);
             fields.integer(11, self.channel_user_type.map(|v| v.wire()));
             fields.string(12, self.cid.as_deref());
+            fields.integer(13, self.dedup_key);
             fields.string(1, self.status_id.as_deref());
             fields.integer(9, self.status_interaction_actors.map(|v| v.wire()));
             fields.integer(6, self.status_interaction_message_type.map(|v| v.wire()));
@@ -76270,6 +86239,8 @@ pub mod events {
     pub struct AboutConsumption {
         /// `aboutConsumptionSurface` (id 1).
         pub about_consumption_surface: Option<enums::AboutConsumptionSurfaceType>,
+        /// `dedupKey` (id 3).
+        pub dedup_key: Option<i64>,
     }
 
     impl WamEvent for AboutConsumption {
@@ -76281,6 +86252,7 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(1, self.about_consumption_surface.map(|v| v.wire()));
+            fields.integer(3, self.dedup_key);
         }
     }
 
@@ -76298,6 +86270,8 @@ pub mod events {
         pub about_locale: Option<String>,
         /// `aboutMessageSendCount` (id 4).
         pub about_message_send_count: Option<i64>,
+        /// `dedupKey` (id 5).
+        pub dedup_key: Option<i64>,
     }
 
     impl WamEvent for AboutConsumptionDaily {
@@ -76312,6 +86286,7 @@ pub mod events {
             fields.integer(2, self.about_chat_consumption_count);
             fields.string(3, self.about_locale.as_deref());
             fields.integer(4, self.about_message_send_count);
+            fields.integer(5, self.dedup_key);
         }
     }
 
@@ -76341,6 +86316,8 @@ pub mod events {
         pub about_save_error_code: Option<i64>,
         /// `aboutSaveOutcome` (id 11).
         pub about_save_outcome: Option<enums::AboutSaveOutcome>,
+        /// `dedupKey` (id 12).
+        pub dedup_key: Option<i64>,
         /// `preset` (id 8).
         pub preset: Option<enums::PresetType>,
     }
@@ -76363,6 +86340,7 @@ pub mod events {
             fields.integer(7, self.about_request_type.map(|v| v.wire()));
             fields.integer(10, self.about_save_error_code);
             fields.integer(11, self.about_save_outcome.map(|v| v.wire()));
+            fields.integer(12, self.dedup_key);
             fields.integer(8, self.preset.map(|v| v.wire()));
         }
     }
@@ -76385,6 +86363,8 @@ pub mod events {
         pub about_locale: Option<String>,
         /// `aboutSuccessCount` (id 6).
         pub about_success_count: Option<i64>,
+        /// `dedupKey` (id 7).
+        pub dedup_key: Option<i64>,
     }
 
     impl WamEvent for AboutCreationDaily {
@@ -76401,6 +86381,7 @@ pub mod events {
             fields.integer(4, self.about_failure_count);
             fields.string(5, self.about_locale.as_deref());
             fields.integer(6, self.about_success_count);
+            fields.integer(7, self.dedup_key);
         }
     }
 
@@ -76410,6 +86391,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct MessageCapping {
+        /// `dedupKey` (id 10).
+        pub dedup_key: Option<i64>,
         /// `extraAttributes` (id 2).
         pub extra_attributes: Option<String>,
         /// `messageCappingActionType` (id 6).
@@ -76434,6 +86417,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(10, self.dedup_key);
             fields.string(2, self.extra_attributes.as_deref());
             fields.integer(6, self.message_capping_action_type.map(|v| v.wire()));
             fields.integer(9, self.message_capping_entry_point.map(|v| v.wire()));
@@ -76454,8 +86438,12 @@ pub mod events {
         pub account_linked: Option<bool>,
         /// `consentSource` (id 24).
         pub consent_source: Option<enums::ConsentSource>,
+        /// `containsFirstMm` (id 25).
+        pub contains_first_mm: Option<bool>,
         /// `entSourceSubplatform` (id 1).
         pub ent_source_subplatform: Option<String>,
+        /// `firstMmPosition` (id 26).
+        pub first_mm_position: Option<i64>,
         /// `isCompanionDevice` (id 2).
         pub is_companion_device: Option<bool>,
         /// `isLatestConversionToken` (id 19).
@@ -76508,7 +86496,9 @@ pub mod events {
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.boolean(23, self.account_linked);
             fields.integer(24, self.consent_source.map(|v| v.wire()));
+            fields.boolean(25, self.contains_first_mm);
             fields.string(1, self.ent_source_subplatform.as_deref());
+            fields.integer(26, self.first_mm_position);
             fields.boolean(2, self.is_companion_device);
             fields.boolean(19, self.is_latest_conversion_token);
             fields.boolean(16, self.is_network_available);
@@ -76592,6 +86582,8 @@ pub mod events {
         pub contact_type: Option<enums::ContactType>,
         /// `decisionId` (id 4).
         pub decision_id: Option<String>,
+        /// `dedupKey` (id 18).
+        pub dedup_key: Option<i64>,
         /// `deltaTime` (id 5).
         pub delta_time: Option<i64>,
         /// `deltaTimeReceived` (id 6).
@@ -76632,6 +86624,7 @@ pub mod events {
             fields.integer(2, self.chats_folder_type.map(|v| v.wire()));
             fields.integer(3, self.contact_type.map(|v| v.wire()));
             fields.string(4, self.decision_id.as_deref());
+            fields.integer(18, self.dedup_key);
             fields.integer(5, self.delta_time);
             fields.integer(6, self.delta_time_received);
             fields.integer(7, self.entry_point.map(|v| v.wire()));
@@ -76654,6 +86647,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GroupMemberTagUpdate {
+        /// `dedupKey` (id 8).
+        pub dedup_key: Option<i64>,
         /// `groupId` (id 1).
         pub group_id: Option<String>,
         /// `groupMemberTagUpdateAction` (id 2).
@@ -76678,6 +86673,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(8, self.dedup_key);
             fields.string(1, self.group_id.as_deref());
             fields.integer(2, self.group_member_tag_update_action.map(|v| v.wire()));
             fields.boolean(3, self.has_member_tag_at_start);
@@ -76685,6 +86681,71 @@ pub mod events {
             fields.integer(5, self.ui_surface.map(|v| v.wire()));
             fields.string(6, self.unified_session_id.as_deref());
             fields.integer(7, self.user_journey_event_ms);
+        }
+    }
+
+    /// `StartChatContextDidNotShow`: WAM event 7020 on the `regular` channel.
+    ///
+    /// Declared in `WAWebStartChatContextDidNotShowWamEvent`. Sampling weights `[1, 1, 1]` as the catalog lists them;
+    /// the weight a buffer carries can be overridden at runtime.
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct StartChatContextDidNotShow {
+        /// `dedupKey` (id 5).
+        pub dedup_key: Option<i64>,
+        /// `isNonEmptyChat` (id 1).
+        pub is_non_empty_chat: Option<bool>,
+        /// `otherUserIsContact` (id 2).
+        pub other_user_is_contact: Option<bool>,
+        /// `serverDecisionNotNeeded` (id 3).
+        pub server_decision_not_needed: Option<bool>,
+        /// `startChatContextEntryPoint` (id 4).
+        pub start_chat_context_entry_point: Option<enums::StartChatContextEntryPoint>,
+    }
+
+    impl WamEvent for StartChatContextDidNotShow {
+        const NAME: &'static str = "StartChatContextDidNotShow";
+        const CODE: u32 = 7020;
+        const CHANNEL: Channel = Channel::Regular;
+        const WEIGHTS: [u32; 3] = [1, 1, 1];
+        const PRIVATE_STATS_ID: Option<i64> = None;
+
+        fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(5, self.dedup_key);
+            fields.boolean(1, self.is_non_empty_chat);
+            fields.boolean(2, self.other_user_is_contact);
+            fields.boolean(3, self.server_decision_not_needed);
+            fields.integer(4, self.start_chat_context_entry_point.map(|v| v.wire()));
+        }
+    }
+
+    /// `StartChatContextUiInteraction`: WAM event 7022 on the `regular` channel.
+    ///
+    /// Declared in `WAWebStartChatContextUiInteractionWamEvent`. Sampling weights `[1, 1, 1]` as the catalog lists them;
+    /// the weight a buffer carries can be overridden at runtime.
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct StartChatContextUiInteraction {
+        /// `dedupKey` (id 4).
+        pub dedup_key: Option<i64>,
+        /// `isBusiness` (id 3).
+        pub is_business: Option<bool>,
+        /// `startChatContextEntryPoint` (id 1).
+        pub start_chat_context_entry_point: Option<enums::StartChatContextEntryPoint>,
+        /// `startChatContextUiAction` (id 2).
+        pub start_chat_context_ui_action: Option<enums::StartChatContextUiAction>,
+    }
+
+    impl WamEvent for StartChatContextUiInteraction {
+        const NAME: &'static str = "StartChatContextUiInteraction";
+        const CODE: u32 = 7022;
+        const CHANNEL: Channel = Channel::Regular;
+        const WEIGHTS: [u32; 3] = [1, 1, 1];
+        const PRIVATE_STATS_ID: Option<i64> = None;
+
+        fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(4, self.dedup_key);
+            fields.boolean(3, self.is_business);
+            fields.integer(1, self.start_chat_context_entry_point.map(|v| v.wire()));
+            fields.integer(2, self.start_chat_context_ui_action.map(|v| v.wire()));
         }
     }
 
@@ -76698,14 +86759,26 @@ pub mod events {
         pub common_group_num: Option<i64>,
         /// `countryShown` (id 2).
         pub country_shown: Option<bool>,
+        /// `fmxBusinessHoldoutGroup` (id 11).
+        pub fmx_business_holdout_group: Option<enums::FmxBusinessHoldoutGroup>,
         /// `fmxEntryPoint` (id 3).
         pub fmx_entry_point: Option<enums::FmxEntryPoint>,
         /// `fmxEvent` (id 4).
         pub fmx_event: Option<enums::FmxEvent>,
+        /// `foaMutualsCount` (id 14).
+        pub foa_mutuals_count: Option<i64>,
+        /// `foaMutualsFbCount` (id 15).
+        pub foa_mutuals_fb_count: Option<i64>,
+        /// `foaMutualsIgCount` (id 16).
+        pub foa_mutuals_ig_count: Option<i64>,
+        /// `foaMutualsShown` (id 13).
+        pub foa_mutuals_shown: Option<bool>,
         /// `highlightGroupType` (id 5).
         pub highlight_group_type: Option<enums::HighlightGroupType>,
         /// `isDifferentCountry` (id 10).
         pub is_different_country: Option<bool>,
+        /// `isSenderBiz` (id 12).
+        pub is_sender_biz: Option<bool>,
         /// `isSenderSmb` (id 6).
         pub is_sender_smb: Option<bool>,
         /// `isSuspiciousFmx` (id 8).
@@ -76726,10 +86799,16 @@ pub mod events {
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(1, self.common_group_num);
             fields.boolean(2, self.country_shown);
+            fields.integer(11, self.fmx_business_holdout_group.map(|v| v.wire()));
             fields.integer(3, self.fmx_entry_point.map(|v| v.wire()));
             fields.integer(4, self.fmx_event.map(|v| v.wire()));
+            fields.integer(14, self.foa_mutuals_count);
+            fields.integer(15, self.foa_mutuals_fb_count);
+            fields.integer(16, self.foa_mutuals_ig_count);
+            fields.boolean(13, self.foa_mutuals_shown);
             fields.integer(5, self.highlight_group_type.map(|v| v.wire()));
             fields.boolean(10, self.is_different_country);
+            fields.boolean(12, self.is_sender_biz);
             fields.boolean(6, self.is_sender_smb);
             fields.boolean(8, self.is_suspicious_fmx);
             fields.boolean(9, self.new_account_shown);
@@ -76743,6 +86822,10 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GroupHistoryReceiverUserJourney {
+        /// `dedupKey` (id 15).
+        pub dedup_key: Option<i64>,
+        /// `groupHistoryBundleApplyDurationMs` (id 16).
+        pub group_history_bundle_apply_duration_ms: Option<i64>,
         /// `groupHistoryDbIgnoredOlderMessages` (id 9).
         pub group_history_db_ignored_older_messages: Option<bool>,
         /// `groupHistoryMessagesCount` (id 1).
@@ -76756,8 +86839,12 @@ pub mod events {
             Option<enums::GroupHistoryReceiverUserJourneyActionType>,
         /// `groupHistoryReceiverGroupId` (id 3).
         pub group_history_receiver_group_id: Option<String>,
+        /// `groupHistoryReceiverTruncatedMessagesCount` (id 18).
+        pub group_history_receiver_truncated_messages_count: Option<i64>,
         /// `groupHistoryUncountedMessagesCount` (id 14).
         pub group_history_uncounted_messages_count: Option<i64>,
+        /// `hasChatThemeMessage` (id 17).
+        pub has_chat_theme_message: Option<bool>,
         /// `isAutoProcess` (id 4).
         pub is_auto_process: Option<bool>,
         /// `messageKeyHash` (id 10).
@@ -76782,13 +86869,17 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(15, self.dedup_key);
+            fields.integer(16, self.group_history_bundle_apply_duration_ms);
             fields.boolean(9, self.group_history_db_ignored_older_messages);
             fields.integer(1, self.group_history_messages_count);
             fields.integer(12, self.group_history_out_window_pins_count);
             fields.integer(13, self.group_history_pins_count);
             fields.integer(2, self.group_history_receiver_action_type.map(|v| v.wire()));
             fields.string(3, self.group_history_receiver_group_id.as_deref());
+            fields.integer(18, self.group_history_receiver_truncated_messages_count);
             fields.integer(14, self.group_history_uncounted_messages_count);
+            fields.boolean(17, self.has_chat_theme_message);
             fields.boolean(4, self.is_auto_process);
             fields.string(10, self.message_key_hash.as_deref());
             fields.integer(5, self.message_received_ts);
@@ -76805,6 +86896,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct DialogEvent {
+        /// `dedupKey` (id 4).
+        pub dedup_key: Option<i64>,
         /// `dialogEventSource` (id 1).
         pub dialog_event_source: Option<String>,
         /// `dialogEventType` (id 2).
@@ -76821,6 +86914,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(4, self.dedup_key);
             fields.string(1, self.dialog_event_source.as_deref());
             fields.integer(2, self.dialog_event_type.map(|v| v.wire()));
             fields.integer(3, self.dialog_name.map(|v| v.wire()));
@@ -76879,6 +86973,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct MentionPickerAction {
+        /// `dedupKey` (id 7).
+        pub dedup_key: Option<i64>,
         /// `groupSize` (id 1).
         pub group_size: Option<i64>,
         /// `groupTypeClient` (id 2).
@@ -76901,6 +86997,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(7, self.dedup_key);
             fields.integer(1, self.group_size);
             fields.integer(2, self.group_type_client.map(|v| v.wire()));
             fields.boolean(3, self.is_a_group);
@@ -76920,6 +87017,8 @@ pub mod events {
         pub about_consumption_surface: Option<enums::AboutConsumptionSurfaceType>,
         /// `aboutLocale` (id 2).
         pub about_locale: Option<String>,
+        /// `dedupKey` (id 3).
+        pub dedup_key: Option<i64>,
     }
 
     impl WamEvent for AboutInteraction {
@@ -76932,6 +87031,7 @@ pub mod events {
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(1, self.about_consumption_surface.map(|v| v.wire()));
             fields.string(2, self.about_locale.as_deref());
+            fields.integer(3, self.dedup_key);
         }
     }
 
@@ -76943,6 +87043,8 @@ pub mod events {
     pub struct MediaHubUserJourney {
         /// `customFields` (id 1).
         pub custom_fields: Option<String>,
+        /// `dedupKey` (id 8).
+        pub dedup_key: Option<i64>,
         /// `mediaHubAction` (id 2).
         pub media_hub_action: Option<enums::ActionCode>,
         /// `mediaHubEntryPoint` (id 3).
@@ -76966,6 +87068,7 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.string(1, self.custom_fields.as_deref());
+            fields.integer(8, self.dedup_key);
             fields.integer(2, self.media_hub_action.map(|v| v.wire()));
             fields.integer(3, self.media_hub_entry_point.map(|v| v.wire()));
             fields.integer(4, self.media_hub_sequence_number);
@@ -76983,6 +87086,8 @@ pub mod events {
     pub struct DefenseModeClick {
         /// `controlName` (id 1).
         pub control_name: Option<enums::DefenseModeClickControlName>,
+        /// `dedupKey` (id 4).
+        pub dedup_key: Option<i64>,
         /// `defenseModeClickAccepted` (id 2).
         pub defense_mode_click_accepted: Option<bool>,
         /// `desiredState` (id 3).
@@ -76998,6 +87103,7 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(1, self.control_name.map(|v| v.wire()));
+            fields.integer(4, self.dedup_key);
             fields.boolean(2, self.defense_mode_click_accepted);
             fields.integer(3, self.desired_state.map(|v| v.wire()));
         }
@@ -77009,6 +87115,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct DefenseModeQuarantine {
+        /// `dedupKey` (id 5).
+        pub dedup_key: Option<i64>,
         /// `defenseModeQuarantineEventCount` (id 2).
         pub defense_mode_quarantine_event_count: Option<i64>,
         /// `defenseModeQuarantineIsCapi` (id 3).
@@ -77027,6 +87135,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(5, self.dedup_key);
             fields.integer(2, self.defense_mode_quarantine_event_count);
             fields.boolean(3, self.defense_mode_quarantine_is_capi);
             fields.integer(4, self.jid_domain.map(|v| v.wire()));
@@ -77048,6 +87157,8 @@ pub mod events {
         pub current_list_state: Option<String>,
         /// `customListTitle` (id 1).
         pub custom_list_title: Option<String>,
+        /// `dedupKey` (id 22).
+        pub dedup_key: Option<i64>,
         /// `entryPointConversionSource` (id 2).
         pub entry_point_conversion_source: Option<String>,
         /// `extraAttributes` (id 18).
@@ -77096,6 +87207,7 @@ pub mod events {
             fields.boolean(12, self.bulk_labeling);
             fields.string(13, self.current_list_state.as_deref());
             fields.string(1, self.custom_list_title.as_deref());
+            fields.integer(22, self.dedup_key);
             fields.string(2, self.entry_point_conversion_source.as_deref());
             fields.string(18, self.extra_attributes.as_deref());
             fields.integer(3, self.label_operation.map(|v| v.wire()));
@@ -77124,6 +87236,8 @@ pub mod events {
     pub struct NewsletterEnforcementEvents {
         /// `cid` (id 1).
         pub cid: Option<String>,
+        /// `dedupKey` (id 8).
+        pub dedup_key: Option<i64>,
         /// `enforcementInteractionEvent` (id 2).
         pub enforcement_interaction_event: Option<enums::EnforcementInteractionEvent>,
         /// `enforcementType` (id 3).
@@ -77147,6 +87261,7 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.string(1, self.cid.as_deref());
+            fields.integer(8, self.dedup_key);
             fields.integer(2, self.enforcement_interaction_event.map(|v| v.wire()));
             fields.integer(3, self.enforcement_type.map(|v| v.wire()));
             fields.integer(4, self.interaction_entry_point.map(|v| v.wire()));
@@ -77166,6 +87281,8 @@ pub mod events {
         pub cert_chain_length: Option<i64>,
         /// `certVerificationResult` (id 2).
         pub cert_verification_result: Option<enums::CertVerificationResultType>,
+        /// `dedupKey` (id 9).
+        pub dedup_key: Option<i64>,
         /// `leafCertCommonName` (id 3).
         pub leaf_cert_common_name: Option<String>,
         /// `leafCertId` (id 4).
@@ -77190,6 +87307,7 @@ pub mod events {
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(1, self.cert_chain_length);
             fields.integer(2, self.cert_verification_result.map(|v| v.wire()));
+            fields.integer(9, self.dedup_key);
             fields.string(3, self.leaf_cert_common_name.as_deref());
             fields.string(4, self.leaf_cert_id.as_deref());
             fields.integer(5, self.leaf_cert_ttl_days);
@@ -77236,6 +87354,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GuestUpsellInteraction {
+        /// `dedupKey` (id 3).
+        pub dedup_key: Option<i64>,
         /// `guestUpsellAction` (id 1).
         pub guest_upsell_action: Option<enums::GuestUpsellActionType>,
         /// `guestUpsellEntryPoint` (id 2).
@@ -77250,6 +87370,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(3, self.dedup_key);
             fields.integer(1, self.guest_upsell_action.map(|v| v.wire()));
             fields.integer(2, self.guest_upsell_entry_point.map(|v| v.wire()));
         }
@@ -77261,6 +87382,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct DyiReportDownload {
+        /// `dedupKey` (id 4).
+        pub dedup_key: Option<i64>,
         /// `dyiDownloadErrorMessage` (id 3).
         pub dyi_download_error_message: Option<String>,
         /// `dyiDownloadSucceeded` (id 1).
@@ -77277,6 +87400,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(4, self.dedup_key);
             fields.string(3, self.dyi_download_error_message.as_deref());
             fields.boolean(1, self.dyi_download_succeeded);
             fields.integer(2, self.dyi_report_type.map(|v| v.wire()));
@@ -77289,6 +87413,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct DyiReportRequest {
+        /// `dedupKey` (id 5).
+        pub dedup_key: Option<i64>,
         /// `dyiReportType` (id 1).
         pub dyi_report_type: Option<enums::DyiReportTypeCode>,
         /// `dyiRequestErrorMessage` (id 3).
@@ -77307,6 +87433,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(5, self.dedup_key);
             fields.integer(1, self.dyi_report_type.map(|v| v.wire()));
             fields.string(3, self.dyi_request_error_message.as_deref());
             fields.boolean(4, self.dyi_request_success);
@@ -77324,6 +87451,8 @@ pub mod events {
         pub app_session_id: Option<String>,
         /// `bulkRemovalGroupId` (id 2).
         pub bulk_removal_group_id: Option<String>,
+        /// `dedupKey` (id 6).
+        pub dedup_key: Option<i64>,
         /// `groupBulkRemovalAction` (id 3).
         pub group_bulk_removal_action: Option<enums::GroupBulkRemovalAction>,
         /// `groupBulkRemovalEntryPoint` (id 4).
@@ -77342,6 +87471,7 @@ pub mod events {
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.string(1, self.app_session_id.as_deref());
             fields.string(2, self.bulk_removal_group_id.as_deref());
+            fields.integer(6, self.dedup_key);
             fields.integer(3, self.group_bulk_removal_action.map(|v| v.wire()));
             fields.integer(4, self.group_bulk_removal_entry_point.map(|v| v.wire()));
             fields.integer(5, self.removed_members_count);
@@ -77362,6 +87492,12 @@ pub mod events {
         pub conversation_thread_creation_ts: Option<String>,
         /// `conversationThreadId` (id 4).
         pub conversation_thread_id: Option<String>,
+        /// `creationFailureReason` (id 12).
+        pub creation_failure_reason: Option<enums::CreationFailureReason>,
+        /// `creationStatus` (id 13).
+        pub creation_status: Option<enums::CreationStatus>,
+        /// `dedupKey` (id 11).
+        pub dedup_key: Option<i64>,
         /// `eventTsMs` (id 5).
         pub event_ts_ms: Option<i64>,
         /// `isCanonicalThread` (id 10).
@@ -77374,6 +87510,8 @@ pub mod events {
         pub raw_bot_entry_point: Option<String>,
         /// `threadActionType` (id 8).
         pub thread_action_type: Option<enums::ThreadActionTypes>,
+        /// `threadInboxPosition` (id 14).
+        pub thread_inbox_position: Option<i64>,
     }
 
     impl WamEvent for AiThreadsUserJourney {
@@ -77388,12 +87526,16 @@ pub mod events {
             fields.string(2, self.app_session_id.as_deref());
             fields.string(3, self.conversation_thread_creation_ts.as_deref());
             fields.string(4, self.conversation_thread_id.as_deref());
+            fields.integer(12, self.creation_failure_reason.map(|v| v.wire()));
+            fields.integer(13, self.creation_status.map(|v| v.wire()));
+            fields.integer(11, self.dedup_key);
             fields.integer(5, self.event_ts_ms);
             fields.boolean(10, self.is_canonical_thread);
             fields.boolean(6, self.is_incognito_mode);
             fields.integer(9, self.meta_ai_action_entry_point.map(|v| v.wire()));
             fields.string(7, self.raw_bot_entry_point.as_deref());
             fields.integer(8, self.thread_action_type.map(|v| v.wire()));
+            fields.integer(14, self.thread_inbox_position);
         }
     }
 
@@ -77419,12 +87561,124 @@ pub mod events {
         }
     }
 
+    /// `BusinessTemplatePaymentReminder`: WAM event 7358 on the `private` channel.
+    ///
+    /// Declared in `WAWebBusinessTemplatePaymentReminderWamEvent`. Sampling weights `[1, 1, 1]` as the catalog lists them;
+    /// the weight a buffer carries can be overridden at runtime.
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct BusinessTemplatePaymentReminder {
+        /// `actionTypePaymentReminder` (id 1).
+        pub action_type_payment_reminder: Option<String>,
+        /// `businessJid` (id 2).
+        pub business_jid: Option<String>,
+        /// `chatsFolderType` (id 3).
+        pub chats_folder_type: Option<enums::ChatsFolderType>,
+        /// `contactType` (id 4).
+        pub contact_type: Option<enums::ContactType>,
+        /// `isBizIntent` (id 5).
+        pub is_biz_intent: Option<bool>,
+        /// `isInsubContact` (id 6).
+        pub is_insub_contact: Option<bool>,
+        /// `isMuted` (id 7).
+        pub is_muted: Option<bool>,
+        /// `isPaymentOverdue` (id 8).
+        pub is_payment_overdue: Option<bool>,
+        /// `readReceiptsEnabled` (id 9).
+        pub read_receipts_enabled: Option<bool>,
+        /// `templateId` (id 10).
+        pub template_id: Option<String>,
+    }
+
+    impl WamEvent for BusinessTemplatePaymentReminder {
+        const NAME: &'static str = "BusinessTemplatePaymentReminder";
+        const CODE: u32 = 7358;
+        const CHANNEL: Channel = Channel::Private;
+        const WEIGHTS: [u32; 3] = [1, 1, 1];
+        const PRIVATE_STATS_ID: Option<i64> = Some(113760892);
+
+        fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.string(1, self.action_type_payment_reminder.as_deref());
+            fields.string(2, self.business_jid.as_deref());
+            fields.integer(3, self.chats_folder_type.map(|v| v.wire()));
+            fields.integer(4, self.contact_type.map(|v| v.wire()));
+            fields.boolean(5, self.is_biz_intent);
+            fields.boolean(6, self.is_insub_contact);
+            fields.boolean(7, self.is_muted);
+            fields.boolean(8, self.is_payment_overdue);
+            fields.boolean(9, self.read_receipts_enabled);
+            fields.string(10, self.template_id.as_deref());
+        }
+    }
+
+    /// `QbmPaymentReminderInteraction`: WAM event 7360 on the `regular` channel.
+    ///
+    /// Declared in `WAWebQbmPaymentReminderInteractionWamEvent`. Sampling weights `[1, 1, 1]` as the catalog lists them;
+    /// the weight a buffer carries can be overridden at runtime.
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct QbmPaymentReminderInteraction {
+        /// `actionTypePaymentReminder` (id 1).
+        pub action_type_payment_reminder: Option<String>,
+        /// `chatsFolderType` (id 2).
+        pub chats_folder_type: Option<enums::ChatsFolderType>,
+        /// `contactType` (id 3).
+        pub contact_type: Option<enums::ContactType>,
+        /// `dedupKey` (id 14).
+        pub dedup_key: Option<i64>,
+        /// `deltaTime` (id 4).
+        pub delta_time: Option<i64>,
+        /// `deltaTimeReceived` (id 5).
+        pub delta_time_received: Option<i64>,
+        /// `isBizIntent` (id 6).
+        pub is_biz_intent: Option<bool>,
+        /// `isInsubContact` (id 7).
+        pub is_insub_contact: Option<bool>,
+        /// `isMuted` (id 8).
+        pub is_muted: Option<bool>,
+        /// `isPaymentOverdue` (id 9).
+        pub is_payment_overdue: Option<bool>,
+        /// `messageIdHmac` (id 10).
+        pub message_id_hmac: Option<String>,
+        /// `readReceiptsEnabled` (id 11).
+        pub read_receipts_enabled: Option<bool>,
+        /// `threadIdHmac` (id 12).
+        pub thread_id_hmac: Option<String>,
+        /// `unifiedSessionId` (id 13).
+        pub unified_session_id: Option<String>,
+    }
+
+    impl WamEvent for QbmPaymentReminderInteraction {
+        const NAME: &'static str = "QbmPaymentReminderInteraction";
+        const CODE: u32 = 7360;
+        const CHANNEL: Channel = Channel::Regular;
+        const WEIGHTS: [u32; 3] = [1, 1, 1];
+        const PRIVATE_STATS_ID: Option<i64> = None;
+
+        fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.string(1, self.action_type_payment_reminder.as_deref());
+            fields.integer(2, self.chats_folder_type.map(|v| v.wire()));
+            fields.integer(3, self.contact_type.map(|v| v.wire()));
+            fields.integer(14, self.dedup_key);
+            fields.integer(4, self.delta_time);
+            fields.integer(5, self.delta_time_received);
+            fields.boolean(6, self.is_biz_intent);
+            fields.boolean(7, self.is_insub_contact);
+            fields.boolean(8, self.is_muted);
+            fields.boolean(9, self.is_payment_overdue);
+            fields.string(10, self.message_id_hmac.as_deref());
+            fields.boolean(11, self.read_receipts_enabled);
+            fields.string(12, self.thread_id_hmac.as_deref());
+            fields.string(13, self.unified_session_id.as_deref());
+        }
+    }
+
     /// `CanonicalEntRecoveryCompanion`: WAM event 7434 on the `regular` channel.
     ///
     /// Declared in `WAWebCanonicalEntRecoveryCompanionWamEvent`. Sampling weights `[1, 1, 1]` as the catalog lists them;
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CanonicalEntRecoveryCompanion {
+        /// `canonicalEntAuthVersion` (id 14).
+        pub canonical_ent_auth_version: Option<i64>,
         /// `canonicalEntEventCompanionMarker` (id 1).
         pub canonical_ent_event_companion_marker: Option<enums::CanonicalEntEventMarker>,
         /// `canonicalEntFeatureName` (id 8).
@@ -77444,6 +87698,8 @@ pub mod events {
         pub canonical_ent_sequence_number_since_last_registration: Option<i64>,
         /// `canonicalEntStorageSource` (id 10).
         pub canonical_ent_storage_source: Option<String>,
+        /// `dedupKey` (id 13).
+        pub dedup_key: Option<i64>,
         /// `deviceId` (id 5).
         pub device_id: Option<String>,
         /// `familyDeviceId` (id 6).
@@ -77460,6 +87716,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(14, self.canonical_ent_auth_version);
             fields.integer(
                 1,
                 self.canonical_ent_event_companion_marker.map(|v| v.wire()),
@@ -77479,6 +87736,7 @@ pub mod events {
                 self.canonical_ent_sequence_number_since_last_registration,
             );
             fields.string(10, self.canonical_ent_storage_source.as_deref());
+            fields.integer(13, self.dedup_key);
             fields.string(5, self.device_id.as_deref());
             fields.string(6, self.family_device_id.as_deref());
             fields.integer(11, self.trace_id_int);
@@ -77491,6 +87749,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct CanonicalEntRecoveryCriticalEvent {
+        /// `canonicalEntAuthVersion` (id 10).
+        pub canonical_ent_auth_version: Option<i64>,
         /// `canonicalEntRecoveryCriticalEventMetadata` (id 1).
         pub canonical_ent_recovery_critical_event_metadata: Option<String>,
         /// `canonicalEntRecoveryCriticalEventName` (id 2).
@@ -77501,6 +87761,8 @@ pub mod events {
         pub canonical_ent_request_id: Option<String>,
         /// `canonicalEntSequenceNumberSinceLastRegistration` (id 7).
         pub canonical_ent_sequence_number_since_last_registration: Option<i64>,
+        /// `dedupKey` (id 9).
+        pub dedup_key: Option<i64>,
         /// `deviceId` (id 5).
         pub device_id: Option<String>,
         /// `familyDeviceId` (id 6).
@@ -77517,6 +87779,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(10, self.canonical_ent_auth_version);
             fields.string(
                 1,
                 self.canonical_ent_recovery_critical_event_metadata
@@ -77532,6 +87795,7 @@ pub mod events {
                 7,
                 self.canonical_ent_sequence_number_since_last_registration,
             );
+            fields.integer(9, self.dedup_key);
             fields.string(5, self.device_id.as_deref());
             fields.string(6, self.family_device_id.as_deref());
             fields.integer(8, self.trace_id_int);
@@ -77544,6 +87808,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SubscriptionUserAction {
+        /// `dedupKey` (id 14).
+        pub dedup_key: Option<i64>,
         /// `wsuaAction` (id 1).
         pub wsua_action: Option<enums::WsuaAction>,
         /// `wsuaActionTarget` (id 2).
@@ -77554,6 +87820,8 @@ pub mod events {
         pub wsua_benefit_group: Option<String>,
         /// `wsuaBenefitsShown` (id 9).
         pub wsua_benefits_shown: Option<String>,
+        /// `wsuaEligibleSubscriptions` (id 13).
+        pub wsua_eligible_subscriptions: Option<String>,
         /// `wsuaProductType` (id 3).
         pub wsua_product_type: Option<enums::WsuaProductType>,
         /// `wsuaQuickPromotionId` (id 4).
@@ -77578,11 +87846,13 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(14, self.dedup_key);
             fields.integer(1, self.wsua_action.map(|v| v.wire()));
             fields.integer(2, self.wsua_action_target.map(|v| v.wire()));
             fields.string(10, self.wsua_active_subscriptions.as_deref());
             fields.string(11, self.wsua_benefit_group.as_deref());
             fields.string(9, self.wsua_benefits_shown.as_deref());
+            fields.string(13, self.wsua_eligible_subscriptions.as_deref());
             fields.integer(3, self.wsua_product_type.map(|v| v.wire()));
             fields.string(4, self.wsua_quick_promotion_id.as_deref());
             fields.integer(5, self.wsua_referral.map(|v| v.wire()));
@@ -77599,6 +87869,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct WebcWebtpPdfViewer {
+        /// `dedupKey` (id 11).
+        pub dedup_key: Option<i64>,
         /// `webtpErrorCode` (id 1).
         pub webtp_error_code: Option<String>,
         /// `webtpErrorMessage` (id 2).
@@ -77629,6 +87901,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(11, self.dedup_key);
             fields.string(1, self.webtp_error_code.as_deref());
             fields.string(2, self.webtp_error_message.as_deref());
             fields.string(3, self.webtp_error_stack.as_deref());
@@ -77650,6 +87923,8 @@ pub mod events {
     pub struct StructuredMessageBuyerInteraction {
         /// `bizPlatform` (id 1).
         pub biz_platform: Option<enums::BizPlatform>,
+        /// `dedupKey` (id 6).
+        pub dedup_key: Option<i64>,
         /// `messageClass` (id 2).
         pub message_class: Option<enums::StructuredMessageClass>,
         /// `messageClassAttributes` (id 3).
@@ -77669,6 +87944,7 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(1, self.biz_platform.map(|v| v.wire()));
+            fields.integer(6, self.dedup_key);
             fields.integer(2, self.message_class.map(|v| v.wire()));
             fields.string(3, self.message_class_attributes.as_deref());
             fields.integer(4, self.message_interaction.map(|v| v.wire()));
@@ -77684,6 +87960,8 @@ pub mod events {
     pub struct StructuredMessageBuyerReceive {
         /// `bizPlatform` (id 1).
         pub biz_platform: Option<enums::BizPlatform>,
+        /// `dedupKey` (id 6).
+        pub dedup_key: Option<i64>,
         /// `messageClass` (id 2).
         pub message_class: Option<enums::StructuredMessageClass>,
         /// `messageClassAttributes` (id 3).
@@ -77703,10 +87981,130 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(1, self.biz_platform.map(|v| v.wire()));
+            fields.integer(6, self.dedup_key);
             fields.integer(2, self.message_class.map(|v| v.wire()));
             fields.string(3, self.message_class_attributes.as_deref());
             fields.integer(4, self.message_interaction.map(|v| v.wire()));
             fields.integer(5, self.message_media_type.map(|v| v.wire()));
+        }
+    }
+
+    /// `BusinessTemplateBookingStatus`: WAM event 7528 on the `private` channel.
+    ///
+    /// Declared in `WAWebBusinessTemplateBookingStatusWamEvent`. Sampling weights `[1, 1, 1]` as the catalog lists them;
+    /// the weight a buffer carries can be overridden at runtime.
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct BusinessTemplateBookingStatus {
+        /// `actionTypeBookingStatus` (id 1).
+        pub action_type_booking_status: Option<String>,
+        /// `businessJid` (id 2).
+        pub business_jid: Option<String>,
+        /// `chatsFolderType` (id 3).
+        pub chats_folder_type: Option<enums::ChatsFolderType>,
+        /// `contactType` (id 4).
+        pub contact_type: Option<enums::ContactType>,
+        /// `isBizIntent` (id 5).
+        pub is_biz_intent: Option<bool>,
+        /// `isInsubContact` (id 6).
+        pub is_insub_contact: Option<bool>,
+        /// `isMuted` (id 7).
+        pub is_muted: Option<bool>,
+        /// `readReceiptsEnabled` (id 8).
+        pub read_receipts_enabled: Option<bool>,
+        /// `templateId` (id 9).
+        pub template_id: Option<String>,
+    }
+
+    impl WamEvent for BusinessTemplateBookingStatus {
+        const NAME: &'static str = "BusinessTemplateBookingStatus";
+        const CODE: u32 = 7528;
+        const CHANNEL: Channel = Channel::Private;
+        const WEIGHTS: [u32; 3] = [1, 1, 1];
+        const PRIVATE_STATS_ID: Option<i64> = Some(113760892);
+
+        fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.string(1, self.action_type_booking_status.as_deref());
+            fields.string(2, self.business_jid.as_deref());
+            fields.integer(3, self.chats_folder_type.map(|v| v.wire()));
+            fields.integer(4, self.contact_type.map(|v| v.wire()));
+            fields.boolean(5, self.is_biz_intent);
+            fields.boolean(6, self.is_insub_contact);
+            fields.boolean(7, self.is_muted);
+            fields.boolean(8, self.read_receipts_enabled);
+            fields.string(9, self.template_id.as_deref());
+        }
+    }
+
+    /// `QbmBookingStatusInteraction`: WAM event 7530 on the `regular` channel.
+    ///
+    /// Declared in `WAWebQbmBookingStatusInteractionWamEvent`. Sampling weights `[1, 1, 1]` as the catalog lists them;
+    /// the weight a buffer carries can be overridden at runtime.
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct QbmBookingStatusInteraction {
+        /// `actionTypeBookingStatus` (id 1).
+        pub action_type_booking_status: Option<String>,
+        /// `chatsFolderType` (id 2).
+        pub chats_folder_type: Option<enums::ChatsFolderType>,
+        /// `contactType` (id 3).
+        pub contact_type: Option<enums::ContactType>,
+        /// `decisionId` (id 4).
+        pub decision_id: Option<String>,
+        /// `dedupKey` (id 18).
+        pub dedup_key: Option<i64>,
+        /// `deltaTime` (id 5).
+        pub delta_time: Option<i64>,
+        /// `deltaTimeReceived` (id 6).
+        pub delta_time_received: Option<i64>,
+        /// `entryPoint` (id 7).
+        pub entry_point: Option<enums::EntryPoint>,
+        /// `hsmTagStr` (id 8).
+        pub hsm_tag_str: Option<String>,
+        /// `isBizIntent` (id 9).
+        pub is_biz_intent: Option<bool>,
+        /// `isBroadcastMessage` (id 10).
+        pub is_broadcast_message: Option<bool>,
+        /// `isInsubContact` (id 11).
+        pub is_insub_contact: Option<bool>,
+        /// `isMuted` (id 12).
+        pub is_muted: Option<bool>,
+        /// `messageIdHmac` (id 13).
+        pub message_id_hmac: Option<String>,
+        /// `qbmFlag` (id 14).
+        pub qbm_flag: Option<enums::QbmFlag>,
+        /// `readReceiptsEnabled` (id 15).
+        pub read_receipts_enabled: Option<bool>,
+        /// `threadIdHmac` (id 16).
+        pub thread_id_hmac: Option<String>,
+        /// `unifiedSessionId` (id 17).
+        pub unified_session_id: Option<String>,
+    }
+
+    impl WamEvent for QbmBookingStatusInteraction {
+        const NAME: &'static str = "QbmBookingStatusInteraction";
+        const CODE: u32 = 7530;
+        const CHANNEL: Channel = Channel::Regular;
+        const WEIGHTS: [u32; 3] = [1, 1, 1];
+        const PRIVATE_STATS_ID: Option<i64> = None;
+
+        fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.string(1, self.action_type_booking_status.as_deref());
+            fields.integer(2, self.chats_folder_type.map(|v| v.wire()));
+            fields.integer(3, self.contact_type.map(|v| v.wire()));
+            fields.string(4, self.decision_id.as_deref());
+            fields.integer(18, self.dedup_key);
+            fields.integer(5, self.delta_time);
+            fields.integer(6, self.delta_time_received);
+            fields.integer(7, self.entry_point.map(|v| v.wire()));
+            fields.string(8, self.hsm_tag_str.as_deref());
+            fields.boolean(9, self.is_biz_intent);
+            fields.boolean(10, self.is_broadcast_message);
+            fields.boolean(11, self.is_insub_contact);
+            fields.boolean(12, self.is_muted);
+            fields.string(13, self.message_id_hmac.as_deref());
+            fields.integer(14, self.qbm_flag.map(|v| v.wire()));
+            fields.boolean(15, self.read_receipts_enabled);
+            fields.string(16, self.thread_id_hmac.as_deref());
+            fields.string(17, self.unified_session_id.as_deref());
         }
     }
 
@@ -77716,6 +88114,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GroupSuspensionAppealEvents {
+        /// `dedupKey` (id 8).
+        pub dedup_key: Option<i64>,
         /// `groupJid` (id 5).
         pub group_jid: Option<String>,
         /// `groupSuspensionAppealEntryPoint` (id 7).
@@ -77740,6 +88140,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(8, self.dedup_key);
             fields.string(5, self.group_jid.as_deref());
             fields.integer(
                 7,
@@ -77761,6 +88162,8 @@ pub mod events {
     pub struct PinnedChatsMaxAlert {
         /// `addToListSelected` (id 1).
         pub add_to_list_selected: Option<bool>,
+        /// `dedupKey` (id 4).
+        pub dedup_key: Option<i64>,
         /// `premiumStatus` (id 2).
         pub premium_status: Option<enums::PremiumStatusType>,
         /// `subscribeSelected` (id 3).
@@ -77776,48 +88179,9 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.boolean(1, self.add_to_list_selected);
+            fields.integer(4, self.dedup_key);
             fields.integer(2, self.premium_status.map(|v| v.wire()));
             fields.boolean(3, self.subscribe_selected);
-        }
-    }
-
-    /// `RingtoneScreen`: WAM event 7608 on the `regular` channel.
-    ///
-    /// Declared in `WAWebRingtoneScreenWamEvent`. Sampling weights `[1, 1, 1]` as the catalog lists them;
-    /// the weight a buffer carries can be overridden at runtime.
-    #[derive(Debug, Clone, Default, PartialEq)]
-    pub struct RingtoneScreen {
-        /// `premiumRingtonesDownloadedCount` (id 1).
-        pub premium_ringtones_downloaded_count: Option<i64>,
-        /// `ringtoneChangeApplied` (id 2).
-        pub ringtone_change_applied: Option<bool>,
-        /// `ringtoneId` (id 3).
-        pub ringtone_id: Option<String>,
-        /// `ringtoneReset` (id 7).
-        pub ringtone_reset: Option<bool>,
-        /// `ringtoneSelectionCancelled` (id 4).
-        pub ringtone_selection_cancelled: Option<bool>,
-        /// `ringtoneSource` (id 5).
-        pub ringtone_source: Option<enums::RingtoneEntryType>,
-        /// `ringtoneSubscribeSelected` (id 6).
-        pub ringtone_subscribe_selected: Option<bool>,
-    }
-
-    impl WamEvent for RingtoneScreen {
-        const NAME: &'static str = "RingtoneScreen";
-        const CODE: u32 = 7608;
-        const CHANNEL: Channel = Channel::Regular;
-        const WEIGHTS: [u32; 3] = [1, 1, 1];
-        const PRIVATE_STATS_ID: Option<i64> = None;
-
-        fn encode(&self, fields: &mut EventFields<'_>) {
-            fields.integer(1, self.premium_ringtones_downloaded_count);
-            fields.boolean(2, self.ringtone_change_applied);
-            fields.string(3, self.ringtone_id.as_deref());
-            fields.boolean(7, self.ringtone_reset);
-            fields.boolean(4, self.ringtone_selection_cancelled);
-            fields.integer(5, self.ringtone_source.map(|v| v.wire()));
-            fields.boolean(6, self.ringtone_subscribe_selected);
         }
     }
 
@@ -77827,6 +88191,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct UsernameExposed {
+        /// `dedupKey` (id 2).
+        pub dedup_key: Option<i64>,
         /// `usernameExposureContext` (id 1).
         pub username_exposure_context: Option<String>,
     }
@@ -77839,6 +88205,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(2, self.dedup_key);
             fields.string(1, self.username_exposure_context.as_deref());
         }
     }
@@ -77886,6 +88253,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct PinnedChats {
+        /// `dedupKey` (id 3).
+        pub dedup_key: Option<i64>,
         /// `pinnedChatNumber` (id 1).
         pub pinned_chat_number: Option<i64>,
         /// `pinnedChatsPremiumStatus` (id 2).
@@ -77900,6 +88269,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(3, self.dedup_key);
             fields.integer(1, self.pinned_chat_number);
             fields.integer(2, self.pinned_chats_premium_status.map(|v| v.wire()));
         }
@@ -77911,6 +88281,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct MdLabelSyncTracking {
+        /// `dedupKey` (id 11).
+        pub dedup_key: Option<i64>,
         /// `labelSyncDeviceRole` (id 1).
         pub label_sync_device_role: Option<enums::LabelSyncDeviceRoleType>,
         /// `labelSyncDirection` (id 2).
@@ -77941,6 +88313,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(11, self.dedup_key);
             fields.integer(1, self.label_sync_device_role.map(|v| v.wire()));
             fields.integer(2, self.label_sync_direction.map(|v| v.wire()));
             fields.boolean(3, self.label_sync_has_pending);
@@ -77966,6 +88339,10 @@ pub mod events {
         pub body_url_unique_count_int: Option<i64>,
         /// `buttonValueJsonArray` (id 3).
         pub button_value_json_array: Option<String>,
+        /// `capiPairBusinessChannel` (id 31).
+        pub capi_pair_business_channel: Option<enums::CapiPairBusinessChannelType>,
+        /// `capiPairBusinessLid` (id 32).
+        pub capi_pair_business_lid: Option<String>,
         /// `chatsFolderType` (id 4).
         pub chats_folder_type: Option<enums::ChatsFolderType>,
         /// `contactType` (id 5).
@@ -77974,6 +88351,8 @@ pub mod events {
         pub cta_url_unique_count_int: Option<i64>,
         /// `decisionId` (id 7).
         pub decision_id: Option<String>,
+        /// `dedupKey` (id 30).
+        pub dedup_key: Option<i64>,
         /// `deltaTime` (id 8).
         pub delta_time: Option<i64>,
         /// `deltaTimeReceived` (id 9).
@@ -78000,6 +88379,8 @@ pub mod events {
         pub message_id_hmac: Option<String>,
         /// `mmCarouselCardIndex` (id 26).
         pub mm_carousel_card_index: Option<i64>,
+        /// `mmThreadSessionId` (id 29).
+        pub mm_thread_session_id: Option<String>,
         /// `qbmFlag` (id 17).
         pub qbm_flag: Option<enums::QbmFlag>,
         /// `readReceiptsEnabled` (id 18).
@@ -78029,10 +88410,13 @@ pub mod events {
             fields.integer(1, self.body_url_count_int);
             fields.integer(2, self.body_url_unique_count_int);
             fields.string(3, self.button_value_json_array.as_deref());
+            fields.integer(31, self.capi_pair_business_channel.map(|v| v.wire()));
+            fields.string(32, self.capi_pair_business_lid.as_deref());
             fields.integer(4, self.chats_folder_type.map(|v| v.wire()));
             fields.integer(5, self.contact_type.map(|v| v.wire()));
             fields.integer(6, self.cta_url_unique_count_int);
             fields.string(7, self.decision_id.as_deref());
+            fields.integer(30, self.dedup_key);
             fields.integer(8, self.delta_time);
             fields.integer(9, self.delta_time_received);
             fields.string(10, self.hsm_tag_str.as_deref());
@@ -78046,6 +88430,7 @@ pub mod events {
             fields.string(15, self.message_field_json_array.as_deref());
             fields.string(16, self.message_id_hmac.as_deref());
             fields.integer(26, self.mm_carousel_card_index);
+            fields.string(29, self.mm_thread_session_id.as_deref());
             fields.integer(17, self.qbm_flag.map(|v| v.wire()));
             fields.boolean(18, self.read_receipts_enabled);
             fields.string(19, self.submessage_field_json_array.as_deref());
@@ -78063,6 +88448,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct PathfinderFrameworkHealth {
+        /// `dedupKey` (id 3).
+        pub dedup_key: Option<i64>,
         /// `pathfinderHealthEventData` (id 1).
         pub pathfinder_health_event_data: Option<String>,
         /// `pathfinderHealthEventType` (id 2).
@@ -78077,6 +88464,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(3, self.dedup_key);
             fields.string(1, self.pathfinder_health_event_data.as_deref());
             fields.integer(2, self.pathfinder_health_event_type.map(|v| v.wire()));
         }
@@ -78090,6 +88478,8 @@ pub mod events {
     pub struct ChatExport {
         /// `chatType` (id 1).
         pub chat_type: Option<enums::MessageChatType>,
+        /// `dedupKey` (id 10).
+        pub dedup_key: Option<i64>,
         /// `exportDateRangeUsed` (id 2).
         pub export_date_range_used: Option<i64>,
         /// `exportDurationMs` (id 3).
@@ -78117,6 +88507,7 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(1, self.chat_type.map(|v| v.wire()));
+            fields.integer(10, self.dedup_key);
             fields.integer(2, self.export_date_range_used);
             fields.integer(3, self.export_duration_ms);
             fields.string(4, self.export_error_reason.as_deref());
@@ -78183,6 +88574,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GroupMemberUpdates {
+        /// `dedupKey` (id 6).
+        pub dedup_key: Option<i64>,
         /// `fetchedMessageCount` (id 1).
         pub fetched_message_count: Option<i64>,
         /// `fetchedMessageLatency` (id 5).
@@ -78203,6 +88596,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(6, self.dedup_key);
             fields.integer(1, self.fetched_message_count);
             fields.integer(5, self.fetched_message_latency);
             fields.integer(2, self.group_member_updates_action_name.map(|v| v.wire()));
@@ -78220,6 +88614,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct MdLinkedDevicesWindowsXdr {
+        /// `dedupKey` (id 7).
+        pub dedup_key: Option<i64>,
         /// `mdLinkedDevicesWindowsXdrStage` (id 1).
         pub md_linked_devices_windows_xdr_stage: Option<enums::MdLinkedDevicesWindowsXdrStage>,
         /// `mdXdrDebounceTimeoutInMs` (id 2).
@@ -78242,6 +88638,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(7, self.dedup_key);
             fields.integer(
                 1,
                 self.md_linked_devices_windows_xdr_stage.map(|v| v.wire()),
@@ -78262,8 +88659,28 @@ pub mod events {
     pub struct HatchUserJourney {
         /// `aiSessionId` (id 1).
         pub ai_session_id: Option<String>,
+        /// `connectorId` (id 12).
+        pub connector_id: Option<String>,
+        /// `connectorPermissionDecisionType` (id 13).
+        pub connector_permission_decision_type: Option<String>,
+        /// `connectorPermissionFlow` (id 14).
+        pub connector_permission_flow: Option<enums::ConnectorPermissionFlow>,
+        /// `connectorPermissionType` (id 15).
+        pub connector_permission_type: Option<String>,
+        /// `connectorType` (id 16).
+        pub connector_type: Option<enums::ConnectorType>,
+        /// `dedupKey` (id 11).
+        pub dedup_key: Option<i64>,
+        /// `featureEntryPoint` (id 17).
+        pub feature_entry_point: Option<enums::FeatureEntryPoint>,
         /// `hatchActionType` (id 3).
         pub hatch_action_type: Option<enums::HatchActionType>,
+        /// `hatchSubSurface` (id 18).
+        pub hatch_sub_surface: Option<enums::TsSurface>,
+        /// `hatchSurface` (id 19).
+        pub hatch_surface: Option<enums::TsSurface>,
+        /// `hatchUserJourneyMetadata` (id 20).
+        pub hatch_user_journey_metadata: Option<String>,
         /// `hitlIsMulti` (id 6).
         pub hitl_is_multi: Option<bool>,
         /// `hitlLegalLink` (id 7).
@@ -78289,7 +88706,17 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.string(1, self.ai_session_id.as_deref());
+            fields.string(12, self.connector_id.as_deref());
+            fields.string(13, self.connector_permission_decision_type.as_deref());
+            fields.integer(14, self.connector_permission_flow.map(|v| v.wire()));
+            fields.string(15, self.connector_permission_type.as_deref());
+            fields.integer(16, self.connector_type.map(|v| v.wire()));
+            fields.integer(11, self.dedup_key);
+            fields.integer(17, self.feature_entry_point.map(|v| v.wire()));
             fields.integer(3, self.hatch_action_type.map(|v| v.wire()));
+            fields.integer(18, self.hatch_sub_surface.map(|v| v.wire()));
+            fields.integer(19, self.hatch_surface.map(|v| v.wire()));
+            fields.string(20, self.hatch_user_journey_metadata.as_deref());
             fields.boolean(6, self.hitl_is_multi);
             fields.integer(7, self.hitl_legal_link.map(|v| v.wire()));
             fields.string(8, self.hitl_types.as_deref());
@@ -78372,6 +88799,8 @@ pub mod events {
         pub account_after_read_duration: Option<i64>,
         /// `afterReadScreenEntryPoint` (id 2).
         pub after_read_screen_entry_point: Option<enums::AfterReadScreenEntryPointType>,
+        /// `dedupKey` (id 4).
+        pub dedup_key: Option<i64>,
         /// `nuxVersion` (id 3).
         pub nux_version: Option<i64>,
     }
@@ -78386,6 +88815,7 @@ pub mod events {
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(1, self.account_after_read_duration);
             fields.integer(2, self.after_read_screen_entry_point.map(|v| v.wire()));
+            fields.integer(4, self.dedup_key);
             fields.integer(3, self.nux_version);
         }
     }
@@ -78396,6 +88826,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct WaPlusBenefitUserJourney {
+        /// `dedupKey` (id 12).
+        pub dedup_key: Option<i64>,
         /// `wpbujAction` (id 1).
         pub wpbuj_action: Option<enums::WpbujAction>,
         /// `wpbujActionTarget` (id 11).
@@ -78428,6 +88860,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(12, self.dedup_key);
             fields.integer(1, self.wpbuj_action.map(|v| v.wire()));
             fields.string(11, self.wpbuj_action_target.as_deref());
             fields.integer(2, self.wpbuj_benefit_status.map(|v| v.wire()));
@@ -78458,6 +88891,8 @@ pub mod events {
         pub audience_predicate_type: Option<enums::AudiencePredicateTypeEnum>,
         /// `audienceResolutionTrigger` (id 5).
         pub audience_resolution_trigger: Option<enums::AudienceResolutionTriggerType>,
+        /// `dedupKey` (id 6).
+        pub dedup_key: Option<i64>,
     }
 
     impl WamEvent for AudienceManagement {
@@ -78473,6 +88908,7 @@ pub mod events {
             fields.integer(3, self.audience_management_action.map(|v| v.wire()));
             fields.integer(4, self.audience_predicate_type.map(|v| v.wire()));
             fields.integer(5, self.audience_resolution_trigger.map(|v| v.wire()));
+            fields.integer(6, self.dedup_key);
         }
     }
 
@@ -78482,6 +88918,10 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct FsApiSignupFlow {
+        /// `businessJid` (id 7).
+        pub business_jid: Option<String>,
+        /// `dedupKey` (id 6).
+        pub dedup_key: Option<i64>,
         /// `signupEntryPoint` (id 1).
         pub signup_entry_point: Option<enums::SignupEntryPoint>,
         /// `signupUserJourneyOperation` (id 2).
@@ -78502,11 +88942,74 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.string(7, self.business_jid.as_deref());
+            fields.integer(6, self.dedup_key);
             fields.integer(1, self.signup_entry_point.map(|v| v.wire()));
             fields.integer(2, self.signup_user_journey_operation.map(|v| v.wire()));
             fields.integer(3, self.thread_creation_time.map(|v| v.wire()));
             fields.string(4, self.thread_id_hmac.as_deref());
             fields.string(5, self.unified_session_id.as_deref());
+        }
+    }
+
+    /// `AccountEncryptionAttestation`: WAM event 8164 on the `regular` channel.
+    ///
+    /// Declared in `WAWebAccountEncryptionAttestationWamEvent`. Sampling weights `[1, 1, 1]` as the catalog lists them;
+    /// the weight a buffer carries can be overridden at runtime.
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct AccountEncryptionAttestation {
+        /// `advAccountType` (id 1).
+        pub adv_account_type: Option<enums::AttestationAccountTypeEnum>,
+        /// `aeaEventType` (id 2).
+        pub aea_event_type: Option<enums::AeaEventType>,
+        /// `aeaFailureReason` (id 3).
+        pub aea_failure_reason: Option<enums::AeaFailureReasonType>,
+        /// `attestationAccountType` (id 4).
+        pub attestation_account_type: Option<enums::AttestationAccountTypeEnum>,
+        /// `cooldownState` (id 5).
+        pub cooldown_state: Option<enums::AttestationAccountTypeEnum>,
+        /// `currentAttestationAccountType` (id 11).
+        pub current_attestation_account_type: Option<enums::AttestationAccountTypeEnum>,
+        /// `currentChatEncryptionState` (id 10).
+        pub current_chat_encryption_state: Option<enums::AeaChatEncryptionState>,
+        /// `dedupKey` (id 9).
+        pub dedup_key: Option<i64>,
+        /// `gossipedState` (id 8).
+        pub gossiped_state: Option<enums::AttestationAccountTypeEnum>,
+        /// `secondsRemaining` (id 6).
+        pub seconds_remaining: Option<i64>,
+        /// `stateUpdateReason` (id 12).
+        pub state_update_reason: Option<enums::AeaStateUpdateReason>,
+        /// `stateUpdateRowCount` (id 13).
+        pub state_update_row_count: Option<i64>,
+        /// `stateUpdateSource` (id 14).
+        pub state_update_source: Option<enums::AeaStateUpdateSource>,
+        /// `usyncState` (id 7).
+        pub usync_state: Option<enums::AttestationAccountTypeEnum>,
+    }
+
+    impl WamEvent for AccountEncryptionAttestation {
+        const NAME: &'static str = "AccountEncryptionAttestation";
+        const CODE: u32 = 8164;
+        const CHANNEL: Channel = Channel::Regular;
+        const WEIGHTS: [u32; 3] = [1, 1, 1];
+        const PRIVATE_STATS_ID: Option<i64> = None;
+
+        fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(1, self.adv_account_type.map(|v| v.wire()));
+            fields.integer(2, self.aea_event_type.map(|v| v.wire()));
+            fields.integer(3, self.aea_failure_reason.map(|v| v.wire()));
+            fields.integer(4, self.attestation_account_type.map(|v| v.wire()));
+            fields.integer(5, self.cooldown_state.map(|v| v.wire()));
+            fields.integer(11, self.current_attestation_account_type.map(|v| v.wire()));
+            fields.integer(10, self.current_chat_encryption_state.map(|v| v.wire()));
+            fields.integer(9, self.dedup_key);
+            fields.integer(8, self.gossiped_state.map(|v| v.wire()));
+            fields.integer(6, self.seconds_remaining);
+            fields.integer(12, self.state_update_reason.map(|v| v.wire()));
+            fields.integer(13, self.state_update_row_count);
+            fields.integer(14, self.state_update_source.map(|v| v.wire()));
+            fields.integer(7, self.usync_state.map(|v| v.wire()));
         }
     }
 
@@ -78516,6 +89019,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct WebcWhatsNewImpression {
+        /// `dedupKey` (id 5).
+        pub dedup_key: Option<i64>,
         /// `webcWhatsNewAction` (id 1).
         pub webc_whats_new_action: Option<enums::WebcWhatsNewActionType>,
         /// `webcWhatsNewSurface` (id 2).
@@ -78534,10 +89039,91 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(5, self.dedup_key);
             fields.integer(1, self.webc_whats_new_action.map(|v| v.wire()));
             fields.integer(2, self.webc_whats_new_surface.map(|v| v.wire()));
             fields.integer(3, self.webc_whats_new_time_spent);
             fields.integer(4, self.webc_whats_new_variant);
+        }
+    }
+
+    /// `RichTextFormatMessageSend`: WAM event 8206 on the `regular` channel.
+    ///
+    /// Declared in `WAWebRichTextFormatMessageSendWamEvent`. Sampling weights `[1, 1, 1]` as the catalog lists them;
+    /// the weight a buffer carries can be overridden at runtime.
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct RichTextFormatMessageSend {
+        /// `chatType` (id 1).
+        pub chat_type: Option<enums::MessageChatType>,
+        /// `dedupKey` (id 8).
+        pub dedup_key: Option<i64>,
+        /// `hasBlockQuote` (id 9).
+        pub has_block_quote: Option<bool>,
+        /// `hasBold` (id 2).
+        pub has_bold: Option<bool>,
+        /// `hasBulletedList` (id 10).
+        pub has_bulleted_list: Option<bool>,
+        /// `hasCodeBlock` (id 3).
+        pub has_code_block: Option<bool>,
+        /// `hasItalic` (id 4).
+        pub has_italic: Option<bool>,
+        /// `hasMonospace` (id 5).
+        pub has_monospace: Option<bool>,
+        /// `hasNumberedList` (id 11).
+        pub has_numbered_list: Option<bool>,
+        /// `hasSpoiler` (id 6).
+        pub has_spoiler: Option<bool>,
+        /// `hasStrikethrough` (id 7).
+        pub has_strikethrough: Option<bool>,
+    }
+
+    impl WamEvent for RichTextFormatMessageSend {
+        const NAME: &'static str = "RichTextFormatMessageSend";
+        const CODE: u32 = 8206;
+        const CHANNEL: Channel = Channel::Regular;
+        const WEIGHTS: [u32; 3] = [1, 1, 1];
+        const PRIVATE_STATS_ID: Option<i64> = None;
+
+        fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(1, self.chat_type.map(|v| v.wire()));
+            fields.integer(8, self.dedup_key);
+            fields.boolean(9, self.has_block_quote);
+            fields.boolean(2, self.has_bold);
+            fields.boolean(10, self.has_bulleted_list);
+            fields.boolean(3, self.has_code_block);
+            fields.boolean(4, self.has_italic);
+            fields.boolean(5, self.has_monospace);
+            fields.boolean(11, self.has_numbered_list);
+            fields.boolean(6, self.has_spoiler);
+            fields.boolean(7, self.has_strikethrough);
+        }
+    }
+
+    /// `SpoilerReveal`: WAM event 8208 on the `regular` channel.
+    ///
+    /// Declared in `WAWebSpoilerRevealWamEvent`. Sampling weights `[1, 1, 1]` as the catalog lists them;
+    /// the weight a buffer carries can be overridden at runtime.
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct SpoilerReveal {
+        /// `chatType` (id 1).
+        pub chat_type: Option<enums::MessageChatType>,
+        /// `dedupKey` (id 3).
+        pub dedup_key: Option<i64>,
+        /// `isOwnMessage` (id 2).
+        pub is_own_message: Option<bool>,
+    }
+
+    impl WamEvent for SpoilerReveal {
+        const NAME: &'static str = "SpoilerReveal";
+        const CODE: u32 = 8208;
+        const CHANNEL: Channel = Channel::Regular;
+        const WEIGHTS: [u32; 3] = [1, 1, 1];
+        const PRIVATE_STATS_ID: Option<i64> = None;
+
+        fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(1, self.chat_type.map(|v| v.wire()));
+            fields.integer(3, self.dedup_key);
+            fields.boolean(2, self.is_own_message);
         }
     }
 
@@ -78567,6 +89153,8 @@ pub mod events {
         pub ctwa_direction_from: Option<enums::CtwaDirectionFrom>,
         /// `ctwaSignals` (id 10).
         pub ctwa_signals: Option<String>,
+        /// `dedupKey` (id 12).
+        pub dedup_key: Option<i64>,
         /// `threadIdHmac` (id 11).
         pub thread_id_hmac: Option<String>,
     }
@@ -78589,7 +89177,54 @@ pub mod events {
             fields.integer(8, self.ctwa_conversation_repeat);
             fields.integer(9, self.ctwa_direction_from.map(|v| v.wire()));
             fields.string(10, self.ctwa_signals.as_deref());
+            fields.integer(12, self.dedup_key);
             fields.string(11, self.thread_id_hmac.as_deref());
+        }
+    }
+
+    /// `AiSubsBenefitUj`: WAM event 8220 on the `regular` channel.
+    ///
+    /// Declared in `WAWebAiSubsBenefitUjWamEvent`. Sampling weights `[1, 1, 1]` as the catalog lists them;
+    /// the weight a buffer carries can be overridden at runtime.
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct AiSubsBenefitUj {
+        /// `aiSubBlockSource` (id 8).
+        pub ai_sub_block_source: Option<enums::AiSubBlockSource>,
+        /// `aiSubComponent` (id 1).
+        pub ai_sub_component: Option<enums::AiSubComponent>,
+        /// `aiSubEntrypoint` (id 2).
+        pub ai_sub_entrypoint: Option<enums::AiSubEntrypoint>,
+        /// `aiSubScreen` (id 3).
+        pub ai_sub_screen: Option<enums::AiSubScreen>,
+        /// `aiSubSessionId` (id 6).
+        pub ai_sub_session_id: Option<String>,
+        /// `aiSubUserAction` (id 4).
+        pub ai_sub_user_action: Option<enums::AiSubUserAction>,
+        /// `aiSubWaffleLinked` (id 9).
+        pub ai_sub_waffle_linked: Option<bool>,
+        /// `aiSubscriptionTier` (id 5).
+        pub ai_subscription_tier: Option<String>,
+        /// `dedupKey` (id 7).
+        pub dedup_key: Option<i64>,
+    }
+
+    impl WamEvent for AiSubsBenefitUj {
+        const NAME: &'static str = "AiSubsBenefitUj";
+        const CODE: u32 = 8220;
+        const CHANNEL: Channel = Channel::Regular;
+        const WEIGHTS: [u32; 3] = [1, 1, 1];
+        const PRIVATE_STATS_ID: Option<i64> = None;
+
+        fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(8, self.ai_sub_block_source.map(|v| v.wire()));
+            fields.integer(1, self.ai_sub_component.map(|v| v.wire()));
+            fields.integer(2, self.ai_sub_entrypoint.map(|v| v.wire()));
+            fields.integer(3, self.ai_sub_screen.map(|v| v.wire()));
+            fields.string(6, self.ai_sub_session_id.as_deref());
+            fields.integer(4, self.ai_sub_user_action.map(|v| v.wire()));
+            fields.boolean(9, self.ai_sub_waffle_linked);
+            fields.string(5, self.ai_subscription_tier.as_deref());
+            fields.integer(7, self.dedup_key);
         }
     }
 
@@ -78615,6 +89250,8 @@ pub mod events {
         pub companion_invite_session_id: Option<i64>,
         /// `companionValidInviteCode` (id 7).
         pub companion_valid_invite_code: Option<bool>,
+        /// `dedupKey` (id 9).
+        pub dedup_key: Option<i64>,
     }
 
     impl WamEvent for CompanionInviteContact {
@@ -78633,6 +89270,7 @@ pub mod events {
             fields.integer(5, self.companion_invite_origin.map(|v| v.wire()));
             fields.integer(6, self.companion_invite_session_id);
             fields.boolean(7, self.companion_valid_invite_code);
+            fields.integer(9, self.dedup_key);
         }
     }
 
@@ -78642,6 +89280,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct SmbPerCustomerDataSharingControl {
+        /// `dedupKey` (id 8).
+        pub dedup_key: Option<i64>,
         /// `smbPerCustomerDataSharingControlAction` (id 1).
         pub smb_per_customer_data_sharing_control_action:
             Option<enums::SmbPerCustomerDataSharingControlAction>,
@@ -78669,6 +89309,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(8, self.dedup_key);
             fields.integer(
                 1,
                 self.smb_per_customer_data_sharing_control_action
@@ -78706,6 +89347,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct WaffleCompanionStateLifecycle {
+        /// `dedupKey` (id 11).
+        pub dedup_key: Option<i64>,
         /// `waffleLifecycleElapsedMs` (id 1).
         pub waffle_lifecycle_elapsed_ms: Option<i64>,
         /// `waffleLifecycleErrorAction` (id 2).
@@ -78718,6 +89361,8 @@ pub mod events {
         pub waffle_lifecycle_has_existing_row: Option<bool>,
         /// `waffleLifecycleLinkState` (id 6).
         pub waffle_lifecycle_link_state: Option<enums::WaffleLifecycleLinkStateType>,
+        /// `waffleLifecyclePkiVersion` (id 12).
+        pub waffle_lifecycle_pki_version: Option<enums::WaffleLifecyclePkiVersionType>,
         /// `waffleLifecycleRetryCount` (id 7).
         pub waffle_lifecycle_retry_count: Option<i64>,
         /// `waffleLifecycleTraceAction` (id 8).
@@ -78736,12 +89381,14 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(11, self.dedup_key);
             fields.integer(1, self.waffle_lifecycle_elapsed_ms);
             fields.integer(2, self.waffle_lifecycle_error_action.map(|v| v.wire()));
             fields.integer(3, self.waffle_lifecycle_error_code.map(|v| v.wire()));
             fields.boolean(4, self.waffle_lifecycle_has_access_token);
             fields.boolean(5, self.waffle_lifecycle_has_existing_row);
             fields.integer(6, self.waffle_lifecycle_link_state.map(|v| v.wire()));
+            fields.integer(12, self.waffle_lifecycle_pki_version.map(|v| v.wire()));
             fields.integer(7, self.waffle_lifecycle_retry_count);
             fields.integer(8, self.waffle_lifecycle_trace_action.map(|v| v.wire()));
             fields.integer(9, self.waffle_lifecycle_trace_source.map(|v| v.wire()));
@@ -78757,6 +89404,8 @@ pub mod events {
     pub struct StatusPogImpression {
         /// `cid` (id 1).
         pub cid: Option<String>,
+        /// `dedupKey` (id 9).
+        pub dedup_key: Option<i64>,
         /// `pogIndex` (id 2).
         pub pog_index: Option<i64>,
         /// `statusCategory` (id 3).
@@ -78782,6 +89431,7 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.string(1, self.cid.as_deref());
+            fields.integer(9, self.dedup_key);
             fields.integer(2, self.pog_index);
             fields.integer(3, self.status_category.map(|v| v.wire()));
             fields.string(4, self.status_group_id.as_deref());
@@ -78798,6 +89448,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct WebcQuickAction {
+        /// `dedupKey` (id 7).
+        pub dedup_key: Option<i64>,
         /// `webcQuickActionEventType` (id 1).
         pub webc_quick_action_event_type: Option<enums::WebcQuickActionEventType>,
         /// `webcQuickActionId` (id 2).
@@ -78820,6 +89472,7 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(7, self.dedup_key);
             fields.integer(1, self.webc_quick_action_event_type.map(|v| v.wire()));
             fields.integer(2, self.webc_quick_action_id.map(|v| v.wire()));
             fields.boolean(3, self.webc_quick_action_is_customized);
@@ -78835,8 +89488,20 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct GroupHistorySenderUserJourney {
+        /// `appSessionId` (id 21).
+        pub app_session_id: Option<String>,
         /// `bundleSendSource` (id 1).
         pub bundle_send_source: Option<enums::BundleSendSource>,
+        /// `dedupKey` (id 22).
+        pub dedup_key: Option<i64>,
+        /// `groupAddMemberEntryPoint` (id 17).
+        pub group_add_member_entry_point: Option<enums::AddMembersEntrypointType>,
+        /// `groupCreateEntryPoint` (id 20).
+        pub group_create_entry_point: Option<enums::GroupCreateEntryPoint>,
+        /// `groupHistoryBundleBuildDurationMs` (id 23).
+        pub group_history_bundle_build_duration_ms: Option<i64>,
+        /// `groupHistoryBundleDeflatedBytes` (id 24).
+        pub group_history_bundle_deflated_bytes: Option<i64>,
         /// `groupHistoryMessagesCount` (id 2).
         pub group_history_messages_count: Option<i64>,
         /// `groupHistoryOutWindowPinsCount` (id 3).
@@ -78847,22 +89512,38 @@ pub mod events {
         pub group_history_sender_action_type: Option<enums::GroupHistorySenderActionType>,
         /// `groupHistorySystemMessageType` (id 6).
         pub group_history_system_message_type: Option<enums::GroupHistorySystemMessageType>,
+        /// `groupHistoryToggleMode` (id 25).
+        pub group_history_toggle_mode: Option<enums::GroupHistoryToggleMode>,
         /// `groupHistoryUncountedMessagesCount` (id 7).
         pub group_history_uncounted_messages_count: Option<i64>,
         /// `groupSize` (id 8).
         pub group_size: Option<i64>,
+        /// `hasChatThemeMessage` (id 30).
+        pub has_chat_theme_message: Option<bool>,
         /// `ineligibleReason` (id 9).
         pub ineligible_reason: Option<enums::GroupHistoryIneligibilityReason>,
+        /// `isAdmin` (id 18).
+        pub is_admin: Option<bool>,
         /// `isGroupHistoryToggledOn` (id 15).
         pub is_group_history_toggled_on: Option<bool>,
         /// `isTeeBotNoticeOnly` (id 14).
         pub is_tee_bot_notice_only: Option<bool>,
         /// `recipientCount` (id 10).
         pub recipient_count: Option<i64>,
+        /// `toggleAdminActivated` (id 26).
+        pub toggle_admin_activated: Option<bool>,
+        /// `toggleDefaultOn` (id 27).
+        pub toggle_default_on: Option<bool>,
+        /// `togglePerGroupUsageActivated` (id 28).
+        pub toggle_per_group_usage_activated: Option<bool>,
+        /// `toggleUserActivated` (id 29).
+        pub toggle_user_activated: Option<bool>,
         /// `uiSurface` (id 11).
         pub ui_surface: Option<enums::TsSurface>,
         /// `unifiedSessionId` (id 12).
         pub unified_session_id: Option<String>,
+        /// `userJourneyFunnelId` (id 19).
+        pub user_journey_funnel_id: Option<String>,
         /// `userJourneyTs` (id 13).
         pub user_journey_ts: Option<i64>,
         /// `xIneligibleReasons` (id 16).
@@ -78877,22 +89558,91 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.string(21, self.app_session_id.as_deref());
             fields.integer(1, self.bundle_send_source.map(|v| v.wire()));
+            fields.integer(22, self.dedup_key);
+            fields.integer(17, self.group_add_member_entry_point.map(|v| v.wire()));
+            fields.integer(20, self.group_create_entry_point.map(|v| v.wire()));
+            fields.integer(23, self.group_history_bundle_build_duration_ms);
+            fields.integer(24, self.group_history_bundle_deflated_bytes);
             fields.integer(2, self.group_history_messages_count);
             fields.integer(3, self.group_history_out_window_pins_count);
             fields.integer(4, self.group_history_pins_count);
             fields.integer(5, self.group_history_sender_action_type.map(|v| v.wire()));
             fields.integer(6, self.group_history_system_message_type.map(|v| v.wire()));
+            fields.integer(25, self.group_history_toggle_mode.map(|v| v.wire()));
             fields.integer(7, self.group_history_uncounted_messages_count);
             fields.integer(8, self.group_size);
+            fields.boolean(30, self.has_chat_theme_message);
             fields.integer(9, self.ineligible_reason.map(|v| v.wire()));
+            fields.boolean(18, self.is_admin);
             fields.boolean(15, self.is_group_history_toggled_on);
             fields.boolean(14, self.is_tee_bot_notice_only);
             fields.integer(10, self.recipient_count);
+            fields.boolean(26, self.toggle_admin_activated);
+            fields.boolean(27, self.toggle_default_on);
+            fields.boolean(28, self.toggle_per_group_usage_activated);
+            fields.boolean(29, self.toggle_user_activated);
             fields.integer(11, self.ui_surface.map(|v| v.wire()));
             fields.string(12, self.unified_session_id.as_deref());
+            fields.string(19, self.user_journey_funnel_id.as_deref());
             fields.integer(13, self.user_journey_ts);
             fields.string(16, self.x_ineligible_reasons.as_deref());
+        }
+    }
+
+    /// `ChannelPostInteraction`: WAM event 8458 on the `regular` channel.
+    ///
+    /// Declared in `WAWebChannelPostInteractionWamEvent`. Sampling weights `[1, 1, 1]` as the catalog lists them;
+    /// the weight a buffer carries can be overridden at runtime.
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ChannelPostInteraction {
+        /// `channelDirectorySessionId` (id 1).
+        pub channel_directory_session_id: Option<i64>,
+        /// `channelEntryPoint` (id 2).
+        pub channel_entry_point: Option<enums::ChannelEntryPoint>,
+        /// `channelPostInteractionType` (id 3).
+        pub channel_post_interaction_type: Option<enums::ChannelPostInteractionType>,
+        /// `channelPostLinkPlacement` (id 10).
+        pub channel_post_link_placement: Option<enums::ChannelPostLinkPlacement>,
+        /// `channelUserType` (id 4).
+        pub channel_user_type: Option<enums::ChannelUserType>,
+        /// `cid` (id 5).
+        pub cid: Option<String>,
+        /// `dedupKey` (id 9).
+        pub dedup_key: Option<i64>,
+        /// `discoverySurface` (id 6).
+        pub discovery_surface: Option<enums::TsSurface>,
+        /// `postId` (id 7).
+        pub post_id: Option<String>,
+        /// `responseServerId` (id 11).
+        pub response_server_id: Option<String>,
+        /// `responseSheetSessionId` (id 12).
+        pub response_sheet_session_id: Option<i64>,
+        /// `updatesTabSessionId` (id 8).
+        pub updates_tab_session_id: Option<i64>,
+    }
+
+    impl WamEvent for ChannelPostInteraction {
+        const NAME: &'static str = "ChannelPostInteraction";
+        const CODE: u32 = 8458;
+        const CHANNEL: Channel = Channel::Regular;
+        const WEIGHTS: [u32; 3] = [1, 1, 1];
+        const PRIVATE_STATS_ID: Option<i64> = None;
+
+        fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(1, self.channel_directory_session_id);
+            fields.integer(2, self.channel_entry_point.map(|v| v.wire()));
+            fields.integer(3, self.channel_post_interaction_type.map(|v| v.wire()));
+            fields.integer(10, self.channel_post_link_placement.map(|v| v.wire()));
+            fields.integer(4, self.channel_user_type.map(|v| v.wire()));
+            fields.string(5, self.cid.as_deref());
+            fields.integer(9, self.dedup_key);
+            fields.integer(6, self.discovery_surface.map(|v| v.wire()));
+            fields.string(7, self.post_id.as_deref());
+            fields.string(11, self.response_server_id.as_deref());
+            fields.integer(12, self.response_sheet_session_id);
+            fields.integer(8, self.updates_tab_session_id);
         }
     }
 
@@ -78921,6 +89671,8 @@ pub mod events {
         pub biz_ai_message_uuid: Option<String>,
         /// `bizAiRenderOutcome` (id 4).
         pub biz_ai_render_outcome: Option<enums::BizAiRenderOutcomeType>,
+        /// `dedupKey` (id 12).
+        pub dedup_key: Option<i64>,
     }
 
     impl WamEvent for BizAiComponentInteraction {
@@ -78944,6 +89696,59 @@ pub mod events {
             fields.string(3, self.biz_ai_error_detail.as_deref());
             fields.string(8, self.biz_ai_message_uuid.as_deref());
             fields.integer(4, self.biz_ai_render_outcome.map(|v| v.wire()));
+            fields.integer(12, self.dedup_key);
+        }
+    }
+
+    /// `ScheduledMessageAction`: WAM event 8502 on the `regular` channel.
+    ///
+    /// Declared in `WAWebScheduledMessageActionWamEvent`. Sampling weights `[1, 1, 1]` as the catalog lists them;
+    /// the weight a buffer carries can be overridden at runtime.
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct ScheduledMessageAction {
+        /// `dedupKey` (id 11).
+        pub dedup_key: Option<i64>,
+        /// `groupRole` (id 1).
+        pub group_role: Option<enums::GroupRoleType>,
+        /// `groupTypeClient` (id 2).
+        pub group_type_client: Option<enums::GroupTypeClient>,
+        /// `messageType` (id 3).
+        pub message_type: Option<enums::MessageType>,
+        /// `scheduledMessageActionType` (id 4).
+        pub scheduled_message_action_type: Option<enums::ScheduledMessageActionType>,
+        /// `scheduledMessageCount` (id 5).
+        pub scheduled_message_count: Option<i64>,
+        /// `scheduledMessageEntrypoint` (id 6).
+        pub scheduled_message_entrypoint: Option<enums::ScheduledMessageEntrypoint>,
+        /// `scheduledMessageFutureDurationSecs` (id 7).
+        pub scheduled_message_future_duration_secs: Option<i64>,
+        /// `scheduledMessageToScheduledCount` (id 9).
+        pub scheduled_message_to_scheduled_count: Option<i64>,
+        /// `scheduledMessageToUnscheduleCount` (id 10).
+        pub scheduled_message_to_unschedule_count: Option<i64>,
+        /// `unifiedSessionId` (id 8).
+        pub unified_session_id: Option<String>,
+    }
+
+    impl WamEvent for ScheduledMessageAction {
+        const NAME: &'static str = "ScheduledMessageAction";
+        const CODE: u32 = 8502;
+        const CHANNEL: Channel = Channel::Regular;
+        const WEIGHTS: [u32; 3] = [1, 1, 1];
+        const PRIVATE_STATS_ID: Option<i64> = None;
+
+        fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(11, self.dedup_key);
+            fields.integer(1, self.group_role.map(|v| v.wire()));
+            fields.integer(2, self.group_type_client.map(|v| v.wire()));
+            fields.integer(3, self.message_type.map(|v| v.wire()));
+            fields.integer(4, self.scheduled_message_action_type.map(|v| v.wire()));
+            fields.integer(5, self.scheduled_message_count);
+            fields.integer(6, self.scheduled_message_entrypoint.map(|v| v.wire()));
+            fields.integer(7, self.scheduled_message_future_duration_secs);
+            fields.integer(9, self.scheduled_message_to_scheduled_count);
+            fields.integer(10, self.scheduled_message_to_unschedule_count);
+            fields.string(8, self.unified_session_id.as_deref());
         }
     }
 
@@ -78953,6 +89758,8 @@ pub mod events {
     /// the weight a buffer carries can be overridden at runtime.
     #[derive(Debug, Clone, Default, PartialEq)]
     pub struct WindowsDefaultProtocolActivation {
+        /// `dedupKey` (id 5).
+        pub dedup_key: Option<i64>,
         /// `defaultProtocolResult` (id 1).
         pub default_protocol_result: Option<enums::DefaultProtocolResultType>,
         /// `defaultProtocolScheme` (id 2).
@@ -78961,6 +89768,10 @@ pub mod events {
         pub default_protocol_target: Option<enums::DefaultProtocolTargetType>,
         /// `tsTimestampMs` (id 4).
         pub ts_timestamp_ms: Option<i64>,
+        /// `windowsActivationAppState` (id 6).
+        pub windows_activation_app_state: Option<enums::WindowsActivationAppStateType>,
+        /// `windowsActivationSource` (id 7).
+        pub windows_activation_source: Option<String>,
     }
 
     impl WamEvent for WindowsDefaultProtocolActivation {
@@ -78971,10 +89782,74 @@ pub mod events {
         const PRIVATE_STATS_ID: Option<i64> = None;
 
         fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(5, self.dedup_key);
             fields.integer(1, self.default_protocol_result.map(|v| v.wire()));
             fields.integer(2, self.default_protocol_scheme.map(|v| v.wire()));
             fields.integer(3, self.default_protocol_target.map(|v| v.wire()));
             fields.integer(4, self.ts_timestamp_ms);
+            fields.integer(6, self.windows_activation_app_state.map(|v| v.wire()));
+            fields.string(7, self.windows_activation_source.as_deref());
+        }
+    }
+
+    /// `EventV2CreationUserJourney`: WAM event 8514 on the `regular` channel.
+    ///
+    /// Declared in `WAWebEventV2CreationUserJourneyWamEvent`. Sampling weights `[1, 1, 1]` as the catalog lists them;
+    /// the weight a buffer carries can be overridden at runtime.
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct EventV2CreationUserJourney {
+        /// `actionTs` (id 1). A duration in milliseconds.
+        pub action_ts: Option<i64>,
+        /// `appSessionId` (id 2).
+        pub app_session_id: Option<String>,
+        /// `dedupKey` (id 14).
+        pub dedup_key: Option<i64>,
+        /// `eventV2CreationActionType` (id 3).
+        pub event_v2_creation_action_type: Option<enums::EventV2CreationActionType>,
+        /// `eventV2CreationEntryPoint` (id 4).
+        pub event_v2_creation_entry_point: Option<enums::EventV2CreationEntryPoint>,
+        /// `eventV2CreationFilledFields` (id 5).
+        pub event_v2_creation_filled_fields: Option<String>,
+        /// `eventV2CreationIsFrom1x1Chat` (id 6).
+        pub event_v2_creation_is_from1x1_chat: Option<bool>,
+        /// `eventV2CreationIsFromGroupChat` (id 7).
+        pub event_v2_creation_is_from_group_chat: Option<bool>,
+        /// `eventV2ErrorType` (id 13).
+        pub event_v2_error_type: Option<enums::EventV2ErrorType>,
+        /// `groupSize` (id 8).
+        pub group_size: Option<i64>,
+        /// `groupTypeClient` (id 9).
+        pub group_type_client: Option<enums::GroupTypeClient>,
+        /// `threadId` (id 10).
+        pub thread_id: Option<String>,
+        /// `userJourneyFunnelId` (id 11).
+        pub user_journey_funnel_id: Option<String>,
+        /// `waEventId` (id 12).
+        pub wa_event_id: Option<String>,
+    }
+
+    impl WamEvent for EventV2CreationUserJourney {
+        const NAME: &'static str = "EventV2CreationUserJourney";
+        const CODE: u32 = 8514;
+        const CHANNEL: Channel = Channel::Regular;
+        const WEIGHTS: [u32; 3] = [1, 1, 1];
+        const PRIVATE_STATS_ID: Option<i64> = None;
+
+        fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(1, self.action_ts);
+            fields.string(2, self.app_session_id.as_deref());
+            fields.integer(14, self.dedup_key);
+            fields.integer(3, self.event_v2_creation_action_type.map(|v| v.wire()));
+            fields.integer(4, self.event_v2_creation_entry_point.map(|v| v.wire()));
+            fields.string(5, self.event_v2_creation_filled_fields.as_deref());
+            fields.boolean(6, self.event_v2_creation_is_from1x1_chat);
+            fields.boolean(7, self.event_v2_creation_is_from_group_chat);
+            fields.integer(13, self.event_v2_error_type.map(|v| v.wire()));
+            fields.integer(8, self.group_size);
+            fields.integer(9, self.group_type_client.map(|v| v.wire()));
+            fields.string(10, self.thread_id.as_deref());
+            fields.string(11, self.user_journey_funnel_id.as_deref());
+            fields.string(12, self.wa_event_id.as_deref());
         }
     }
 
@@ -78986,6 +89861,8 @@ pub mod events {
     pub struct UsernameUnknownUserDisplayed {
         /// `clientTsMs` (id 2).
         pub client_ts_ms: Option<i64>,
+        /// `dedupKey` (id 12).
+        pub dedup_key: Option<i64>,
         /// `durationInSecs` (id 3).
         pub duration_in_secs: Option<i64>,
         /// `hasPn` (id 4).
@@ -79004,6 +89881,8 @@ pub mod events {
         pub unknown_user_display_context: Option<String>,
         /// `unknownUserDisplayLid` (id 9).
         pub unknown_user_display_lid: Option<String>,
+        /// `unknownUserRecoveryPath` (id 11).
+        pub unknown_user_recovery_path: Option<enums::UnknownUserRecoveryPath>,
     }
 
     impl WamEvent for UsernameUnknownUserDisplayed {
@@ -79015,6 +89894,7 @@ pub mod events {
 
         fn encode(&self, fields: &mut EventFields<'_>) {
             fields.integer(2, self.client_ts_ms);
+            fields.integer(12, self.dedup_key);
             fields.integer(3, self.duration_in_secs);
             fields.boolean(4, self.has_pn);
             fields.boolean(5, self.has_push);
@@ -79024,6 +89904,495 @@ pub mod events {
             fields.string(8, self.jid_type.as_deref());
             fields.string(1, self.unknown_user_display_context.as_deref());
             fields.string(9, self.unknown_user_display_lid.as_deref());
+            fields.integer(11, self.unknown_user_recovery_path.map(|v| v.wire()));
+        }
+    }
+
+    /// `EventV2DetailsInviteeUserJourney`: WAM event 8538 on the `regular` channel.
+    ///
+    /// Declared in `WAWebEventV2DetailsInviteeUserJourneyWamEvent`. Sampling weights `[1, 1, 1]` as the catalog lists them;
+    /// the weight a buffer carries can be overridden at runtime.
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct EventV2DetailsInviteeUserJourney {
+        /// `actionTs` (id 1). A duration in milliseconds.
+        pub action_ts: Option<i64>,
+        /// `appSessionId` (id 2).
+        pub app_session_id: Option<String>,
+        /// `dedupKey` (id 9).
+        pub dedup_key: Option<i64>,
+        /// `eventV2ErrorType` (id 8).
+        pub event_v2_error_type: Option<enums::EventV2ErrorType>,
+        /// `eventV2InviteeActionType` (id 3).
+        pub event_v2_invitee_action_type: Option<enums::EventV2InviteeActionType>,
+        /// `eventV2InviteeEntryPoint` (id 4).
+        pub event_v2_invitee_entry_point: Option<enums::EventV2InviteeEntryPoint>,
+        /// `eventV2InviteeRsvpValue` (id 5).
+        pub event_v2_invitee_rsvp_value: Option<enums::EventV2InviteeRsvpValue>,
+        /// `joinRequiresRsvp` (id 10).
+        pub join_requires_rsvp: Option<bool>,
+        /// `userJourneyFunnelId` (id 6).
+        pub user_journey_funnel_id: Option<String>,
+        /// `waEventId` (id 7).
+        pub wa_event_id: Option<String>,
+    }
+
+    impl WamEvent for EventV2DetailsInviteeUserJourney {
+        const NAME: &'static str = "EventV2DetailsInviteeUserJourney";
+        const CODE: u32 = 8538;
+        const CHANNEL: Channel = Channel::Regular;
+        const WEIGHTS: [u32; 3] = [1, 1, 1];
+        const PRIVATE_STATS_ID: Option<i64> = None;
+
+        fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(1, self.action_ts);
+            fields.string(2, self.app_session_id.as_deref());
+            fields.integer(9, self.dedup_key);
+            fields.integer(8, self.event_v2_error_type.map(|v| v.wire()));
+            fields.integer(3, self.event_v2_invitee_action_type.map(|v| v.wire()));
+            fields.integer(4, self.event_v2_invitee_entry_point.map(|v| v.wire()));
+            fields.integer(5, self.event_v2_invitee_rsvp_value.map(|v| v.wire()));
+            fields.boolean(10, self.join_requires_rsvp);
+            fields.string(6, self.user_journey_funnel_id.as_deref());
+            fields.string(7, self.wa_event_id.as_deref());
+        }
+    }
+
+    /// `EventV2ListUserJourney`: WAM event 8540 on the `regular` channel.
+    ///
+    /// Declared in `WAWebEventV2ListUserJourneyWamEvent`. Sampling weights `[1, 1, 1]` as the catalog lists them;
+    /// the weight a buffer carries can be overridden at runtime.
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct EventV2ListUserJourney {
+        /// `actionTs` (id 1). A duration in milliseconds.
+        pub action_ts: Option<i64>,
+        /// `appSessionId` (id 2).
+        pub app_session_id: Option<String>,
+        /// `dedupKey` (id 8).
+        pub dedup_key: Option<i64>,
+        /// `eventV2ErrorType` (id 7).
+        pub event_v2_error_type: Option<enums::EventV2ErrorType>,
+        /// `eventV2ListActionType` (id 3).
+        pub event_v2_list_action_type: Option<enums::EventV2ListActionType>,
+        /// `eventV2ListEntryPoint` (id 4).
+        pub event_v2_list_entry_point: Option<enums::EventV2ListEntryPoint>,
+        /// `eventV2ListIsNullState` (id 5).
+        pub event_v2_list_is_null_state: Option<bool>,
+        /// `userJourneyFunnelId` (id 6).
+        pub user_journey_funnel_id: Option<String>,
+    }
+
+    impl WamEvent for EventV2ListUserJourney {
+        const NAME: &'static str = "EventV2ListUserJourney";
+        const CODE: u32 = 8540;
+        const CHANNEL: Channel = Channel::Regular;
+        const WEIGHTS: [u32; 3] = [1, 1, 1];
+        const PRIVATE_STATS_ID: Option<i64> = None;
+
+        fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(1, self.action_ts);
+            fields.string(2, self.app_session_id.as_deref());
+            fields.integer(8, self.dedup_key);
+            fields.integer(7, self.event_v2_error_type.map(|v| v.wire()));
+            fields.integer(3, self.event_v2_list_action_type.map(|v| v.wire()));
+            fields.integer(4, self.event_v2_list_entry_point.map(|v| v.wire()));
+            fields.boolean(5, self.event_v2_list_is_null_state);
+            fields.string(6, self.user_journey_funnel_id.as_deref());
+        }
+    }
+
+    /// `EventV2AddToCalendarUserJourney`: WAM event 8544 on the `regular` channel.
+    ///
+    /// Declared in `WAWebEventV2AddToCalendarUserJourneyWamEvent`. Sampling weights `[1, 1, 1]` as the catalog lists them;
+    /// the weight a buffer carries can be overridden at runtime.
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct EventV2AddToCalendarUserJourney {
+        /// `actionTs` (id 1). A duration in milliseconds.
+        pub action_ts: Option<i64>,
+        /// `appSessionId` (id 2).
+        pub app_session_id: Option<String>,
+        /// `dedupKey` (id 6).
+        pub dedup_key: Option<i64>,
+        /// `eventV2AddToCalendarEntryPoint` (id 3).
+        pub event_v2_add_to_calendar_entry_point: Option<enums::EventV2AddToCalendarEntryPoint>,
+        /// `userJourneyFunnelId` (id 4).
+        pub user_journey_funnel_id: Option<String>,
+        /// `waEventId` (id 5).
+        pub wa_event_id: Option<String>,
+    }
+
+    impl WamEvent for EventV2AddToCalendarUserJourney {
+        const NAME: &'static str = "EventV2AddToCalendarUserJourney";
+        const CODE: u32 = 8544;
+        const CHANNEL: Channel = Channel::Regular;
+        const WEIGHTS: [u32; 3] = [1, 1, 1];
+        const PRIVATE_STATS_ID: Option<i64> = None;
+
+        fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(1, self.action_ts);
+            fields.string(2, self.app_session_id.as_deref());
+            fields.integer(6, self.dedup_key);
+            fields.integer(
+                3,
+                self.event_v2_add_to_calendar_entry_point.map(|v| v.wire()),
+            );
+            fields.string(4, self.user_journey_funnel_id.as_deref());
+            fields.string(5, self.wa_event_id.as_deref());
+        }
+    }
+
+    /// `EventV2DetailsHostUserJourney`: WAM event 8546 on the `regular` channel.
+    ///
+    /// Declared in `WAWebEventV2DetailsHostUserJourneyWamEvent`. Sampling weights `[1, 1, 1]` as the catalog lists them;
+    /// the weight a buffer carries can be overridden at runtime.
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct EventV2DetailsHostUserJourney {
+        /// `actionTs` (id 1). A duration in milliseconds.
+        pub action_ts: Option<i64>,
+        /// `appSessionId` (id 2).
+        pub app_session_id: Option<String>,
+        /// `dedupKey` (id 9).
+        pub dedup_key: Option<i64>,
+        /// `eventV2ErrorType` (id 8).
+        pub event_v2_error_type: Option<enums::EventV2ErrorType>,
+        /// `eventV2HostActionType` (id 3).
+        pub event_v2_host_action_type: Option<enums::EventV2HostActionType>,
+        /// `eventV2HostEntryPoint` (id 4).
+        pub event_v2_host_entry_point: Option<enums::EventV2HostEntryPoint>,
+        /// `eventV2HostUpdatedFields` (id 5).
+        pub event_v2_host_updated_fields: Option<String>,
+        /// `latencyMs` (id 10).
+        pub latency_ms: Option<i64>,
+        /// `memberCountAdded` (id 11).
+        pub member_count_added: Option<i64>,
+        /// `memberCountNotAdded` (id 12).
+        pub member_count_not_added: Option<i64>,
+        /// `memberCountSkipped` (id 13).
+        pub member_count_skipped: Option<i64>,
+        /// `memberCountSubmitted` (id 14).
+        pub member_count_submitted: Option<i64>,
+        /// `sendEventMessage` (id 15).
+        pub send_event_message: Option<bool>,
+        /// `userJourneyFunnelId` (id 6).
+        pub user_journey_funnel_id: Option<String>,
+        /// `waEventId` (id 7).
+        pub wa_event_id: Option<String>,
+    }
+
+    impl WamEvent for EventV2DetailsHostUserJourney {
+        const NAME: &'static str = "EventV2DetailsHostUserJourney";
+        const CODE: u32 = 8546;
+        const CHANNEL: Channel = Channel::Regular;
+        const WEIGHTS: [u32; 3] = [1, 1, 1];
+        const PRIVATE_STATS_ID: Option<i64> = None;
+
+        fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(1, self.action_ts);
+            fields.string(2, self.app_session_id.as_deref());
+            fields.integer(9, self.dedup_key);
+            fields.integer(8, self.event_v2_error_type.map(|v| v.wire()));
+            fields.integer(3, self.event_v2_host_action_type.map(|v| v.wire()));
+            fields.integer(4, self.event_v2_host_entry_point.map(|v| v.wire()));
+            fields.string(5, self.event_v2_host_updated_fields.as_deref());
+            fields.integer(10, self.latency_ms);
+            fields.integer(11, self.member_count_added);
+            fields.integer(12, self.member_count_not_added);
+            fields.integer(13, self.member_count_skipped);
+            fields.integer(14, self.member_count_submitted);
+            fields.boolean(15, self.send_event_message);
+            fields.string(6, self.user_journey_funnel_id.as_deref());
+            fields.string(7, self.wa_event_id.as_deref());
+        }
+    }
+
+    /// `EventV2ContactPickerUserJourney`: WAM event 8556 on the `regular` channel.
+    ///
+    /// Declared in `WAWebEventV2ContactPickerUserJourneyWamEvent`. Sampling weights `[1, 1, 1]` as the catalog lists them;
+    /// the weight a buffer carries can be overridden at runtime.
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct EventV2ContactPickerUserJourney {
+        /// `actionTs` (id 1). A duration in milliseconds.
+        pub action_ts: Option<i64>,
+        /// `appSessionId` (id 2).
+        pub app_session_id: Option<String>,
+        /// `dedupKey` (id 10).
+        pub dedup_key: Option<i64>,
+        /// `eventV2ContactPickerActionType` (id 3).
+        pub event_v2_contact_picker_action_type: Option<enums::EventV2ContactPickerActionType>,
+        /// `eventV2ContactPickerEntryPoint` (id 4).
+        pub event_v2_contact_picker_entry_point: Option<enums::EventV2ContactPickerEntryPoint>,
+        /// `eventV2ContactPickerNonWaUserCount` (id 5).
+        pub event_v2_contact_picker_non_wa_user_count: Option<i64>,
+        /// `eventV2ContactPickerWaUserCount` (id 6).
+        pub event_v2_contact_picker_wa_user_count: Option<i64>,
+        /// `eventV2ErrorType` (id 9).
+        pub event_v2_error_type: Option<enums::EventV2ErrorType>,
+        /// `userJourneyFunnelId` (id 7).
+        pub user_journey_funnel_id: Option<String>,
+        /// `waEventId` (id 8).
+        pub wa_event_id: Option<String>,
+    }
+
+    impl WamEvent for EventV2ContactPickerUserJourney {
+        const NAME: &'static str = "EventV2ContactPickerUserJourney";
+        const CODE: u32 = 8556;
+        const CHANNEL: Channel = Channel::Regular;
+        const WEIGHTS: [u32; 3] = [1, 1, 1];
+        const PRIVATE_STATS_ID: Option<i64> = None;
+
+        fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(1, self.action_ts);
+            fields.string(2, self.app_session_id.as_deref());
+            fields.integer(10, self.dedup_key);
+            fields.integer(
+                3,
+                self.event_v2_contact_picker_action_type.map(|v| v.wire()),
+            );
+            fields.integer(
+                4,
+                self.event_v2_contact_picker_entry_point.map(|v| v.wire()),
+            );
+            fields.integer(5, self.event_v2_contact_picker_non_wa_user_count);
+            fields.integer(6, self.event_v2_contact_picker_wa_user_count);
+            fields.integer(9, self.event_v2_error_type.map(|v| v.wire()));
+            fields.string(7, self.user_journey_funnel_id.as_deref());
+            fields.string(8, self.wa_event_id.as_deref());
+        }
+    }
+
+    /// `CloudApiSignalEvent`: WAM event 8572 on the `private` channel.
+    ///
+    /// Declared in `WAWebCloudApiSignalEventWamEvent`. Sampling weights `[1, 1, 1]` as the catalog lists them;
+    /// the weight a buffer carries can be overridden at runtime.
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct CloudApiSignalEvent {
+        /// `cloudApiSignalCarouselCardIndex` (id 1).
+        pub cloud_api_signal_carousel_card_index: Option<i64>,
+        /// `cloudApiSignalCtaAction` (id 2).
+        pub cloud_api_signal_cta_action: Option<enums::CloudApiSignalCtaAction>,
+        /// `cloudApiSignalCtaButtonIndex` (id 3).
+        pub cloud_api_signal_cta_button_index: Option<i64>,
+        /// `cloudApiSignalData` (id 4).
+        pub cloud_api_signal_data: Option<String>,
+        /// `cloudApiSignalTemplateType` (id 5).
+        pub cloud_api_signal_template_type: Option<enums::CloudApiSignalTemplateType>,
+        /// `cloudApiSignalType` (id 6).
+        pub cloud_api_signal_type: Option<enums::CloudApiSignalType>,
+    }
+
+    impl WamEvent for CloudApiSignalEvent {
+        const NAME: &'static str = "CloudApiSignalEvent";
+        const CODE: u32 = 8572;
+        const CHANNEL: Channel = Channel::Private;
+        const WEIGHTS: [u32; 3] = [1, 1, 1];
+        const PRIVATE_STATS_ID: Option<i64> = Some(0);
+
+        fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(1, self.cloud_api_signal_carousel_card_index);
+            fields.integer(2, self.cloud_api_signal_cta_action.map(|v| v.wire()));
+            fields.integer(3, self.cloud_api_signal_cta_button_index);
+            fields.string(4, self.cloud_api_signal_data.as_deref());
+            fields.integer(5, self.cloud_api_signal_template_type.map(|v| v.wire()));
+            fields.integer(6, self.cloud_api_signal_type.map(|v| v.wire()));
+        }
+    }
+
+    /// `CompanionEmailInviteAction`: WAM event 8576 on the `regular` channel.
+    ///
+    /// Declared in `WAWebCompanionEmailInviteActionWamEvent`. Sampling weights `[1, 1, 1]` as the catalog lists them;
+    /// the weight a buffer carries can be overridden at runtime.
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct CompanionEmailInviteAction {
+        /// `dedupKey` (id 4).
+        pub dedup_key: Option<i64>,
+        /// `webcEmailInviteAction` (id 1).
+        pub webc_email_invite_action: Option<enums::WebcEmailInviteActionType>,
+        /// `webcEmailInviteCount` (id 2).
+        pub webc_email_invite_count: Option<i64>,
+        /// `webcEmailInviteEntryPoint` (id 3).
+        pub webc_email_invite_entry_point: Option<enums::WebcEmailInviteEntryPointType>,
+        /// `webcEmailInviteFailedCount` (id 5).
+        pub webc_email_invite_failed_count: Option<i64>,
+        /// `webcEmailInviteSentCount` (id 6).
+        pub webc_email_invite_sent_count: Option<i64>,
+        /// `webcEmailInviteServerSendResult` (id 7).
+        pub webc_email_invite_server_send_result:
+            Option<enums::WebcEmailInviteServerSendResultType>,
+    }
+
+    impl WamEvent for CompanionEmailInviteAction {
+        const NAME: &'static str = "CompanionEmailInviteAction";
+        const CODE: u32 = 8576;
+        const CHANNEL: Channel = Channel::Regular;
+        const WEIGHTS: [u32; 3] = [1, 1, 1];
+        const PRIVATE_STATS_ID: Option<i64> = None;
+
+        fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(4, self.dedup_key);
+            fields.integer(1, self.webc_email_invite_action.map(|v| v.wire()));
+            fields.integer(2, self.webc_email_invite_count);
+            fields.integer(3, self.webc_email_invite_entry_point.map(|v| v.wire()));
+            fields.integer(5, self.webc_email_invite_failed_count);
+            fields.integer(6, self.webc_email_invite_sent_count);
+            fields.integer(
+                7,
+                self.webc_email_invite_server_send_result.map(|v| v.wire()),
+            );
+        }
+    }
+
+    /// Historical SDK event from whatspec ae388092; no current Web call-site evidence.
+    /// `StatusRowView`: WAM event 1656 on the `regular` channel.
+    ///
+    /// Declared in `WAWebStatusRowViewWamEvent`. Sampling weights `[1, 1, 1]` as the catalog lists them;
+    /// the weight a buffer carries can be overridden at runtime.
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct StatusRowView {
+        /// `dedupKey` (id 11).
+        pub dedup_key: Option<i64>,
+        /// `psaCampaigns` (id 8).
+        pub psa_campaigns: Option<String>,
+        /// `statusRowEntryMethod` (id 5).
+        pub status_row_entry_method: Option<enums::StatusRowEntryMethod>,
+        /// `statusRowIndex` (id 4).
+        pub status_row_index: Option<i64>,
+        /// `statusRowSection` (id 3).
+        pub status_row_section: Option<enums::StatusRowSection>,
+        /// `statusRowUnreadItemCount` (id 7).
+        pub status_row_unread_item_count: Option<i64>,
+        /// `statusRowViewCount` (id 6).
+        pub status_row_view_count: Option<i64>,
+        /// `statusSessionId` (id 1).
+        pub status_session_id: Option<i64>,
+        /// `statusViewerSessionId` (id 2).
+        pub status_viewer_session_id: Option<i64>,
+        /// `unifiedSessionId` (id 9).
+        pub unified_session_id: Option<String>,
+        /// `updatesTabSessionId` (id 10).
+        pub updates_tab_session_id: Option<i64>,
+    }
+
+    impl WamEvent for StatusRowView {
+        const NAME: &'static str = "StatusRowView";
+        const CODE: u32 = 1656;
+        const CHANNEL: Channel = Channel::Regular;
+        const WEIGHTS: [u32; 3] = [1, 1, 1];
+        const PRIVATE_STATS_ID: Option<i64> = None;
+
+        fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(11, self.dedup_key);
+            fields.string(8, self.psa_campaigns.as_deref());
+            fields.integer(5, self.status_row_entry_method.map(|v| v.wire()));
+            fields.integer(4, self.status_row_index);
+            fields.integer(3, self.status_row_section.map(|v| v.wire()));
+            fields.integer(7, self.status_row_unread_item_count);
+            fields.integer(6, self.status_row_view_count);
+            fields.integer(1, self.status_session_id);
+            fields.integer(2, self.status_viewer_session_id);
+            fields.string(9, self.unified_session_id.as_deref());
+            fields.integer(10, self.updates_tab_session_id);
+        }
+    }
+
+    /// Historical SDK event from whatspec ae388092; no current Web call-site evidence.
+    /// `GroupInviteLinkClick`: WAM event 3526 on the `regular` channel.
+    ///
+    /// Declared in `WAWebGroupInviteLinkClickWamEvent`. Sampling weights `[1, 1, 1]` as the catalog lists them;
+    /// the weight a buffer carries can be overridden at runtime.
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct GroupInviteLinkClick {
+        /// `dedupKey` (id 5).
+        pub dedup_key: Option<i64>,
+        /// `groupInviteLinkClickAction` (id 3).
+        pub group_invite_link_click_action: Option<enums::GroupInviteLinkClickActionType>,
+        /// `groupInviteLinkClickGroupId` (id 4).
+        pub group_invite_link_click_group_id: Option<String>,
+        /// `groupInviteLinkEntryPoint` (id 1).
+        pub group_invite_link_entry_point: Option<enums::GroupInviteLinkEntryPoint>,
+        /// `groupTypeClient` (id 2).
+        pub group_type_client: Option<enums::GroupTypeClient>,
+    }
+
+    impl WamEvent for GroupInviteLinkClick {
+        const NAME: &'static str = "GroupInviteLinkClick";
+        const CODE: u32 = 3526;
+        const CHANNEL: Channel = Channel::Regular;
+        const WEIGHTS: [u32; 3] = [1, 1, 1];
+        const PRIVATE_STATS_ID: Option<i64> = None;
+
+        fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(5, self.dedup_key);
+            fields.integer(3, self.group_invite_link_click_action.map(|v| v.wire()));
+            fields.string(4, self.group_invite_link_click_group_id.as_deref());
+            fields.integer(1, self.group_invite_link_entry_point.map(|v| v.wire()));
+            fields.integer(2, self.group_type_client.map(|v| v.wire()));
+        }
+    }
+
+    /// Historical SDK event from whatspec ae388092; no current Web call-site evidence.
+    /// `DangerousFileOpenStatsV2`: WAM event 6708 on the `private` channel.
+    ///
+    /// Declared in `WAWebDangerousFileOpenStatsV2WamEvent`. Sampling weights `[1, 1, 1]` as the catalog lists them;
+    /// the weight a buffer carries can be overridden at runtime.
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct DangerousFileOpenStatsV2 {
+        /// `harmfulFileWarningClickthroughAction` (id 1).
+        pub harmful_file_warning_clickthrough_action:
+            Option<enums::HarmfulFileWarningClickthroughAction>,
+        /// `harmfulFileWarningSenderRelationship` (id 2).
+        pub harmful_file_warning_sender_relationship:
+            Option<enums::HarmfulFileWarningSenderRelationship>,
+    }
+
+    impl WamEvent for DangerousFileOpenStatsV2 {
+        const NAME: &'static str = "DangerousFileOpenStatsV2";
+        const CODE: u32 = 6708;
+        const CHANNEL: Channel = Channel::Private;
+        const WEIGHTS: [u32; 3] = [1, 1, 1];
+        const PRIVATE_STATS_ID: Option<i64> = Some(0);
+
+        fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(
+                1,
+                self.harmful_file_warning_clickthrough_action
+                    .map(|v| v.wire()),
+            );
+            fields.integer(
+                2,
+                self.harmful_file_warning_sender_relationship
+                    .map(|v| v.wire()),
+            );
+        }
+    }
+
+    /// Historical SDK event from whatspec ae388092; no current Web call-site evidence.
+    /// `GroupInviteLinkPageVisit`: WAM event 7380 on the `regular` channel.
+    ///
+    /// Declared in `WAWebGroupInviteLinkPageVisitWamEvent`. Sampling weights `[1, 1, 1]` as the catalog lists them;
+    /// the weight a buffer carries can be overridden at runtime.
+    #[derive(Debug, Clone, Default, PartialEq)]
+    pub struct GroupInviteLinkPageVisit {
+        /// `dedupKey` (id 4).
+        pub dedup_key: Option<i64>,
+        /// `groupId` (id 1).
+        pub group_id: Option<String>,
+        /// `inviteLinkEntryPoint` (id 2).
+        pub invite_link_entry_point: Option<enums::InviteLinkEntryPointType>,
+        /// `userJourneyEventMs` (id 3).
+        pub user_journey_event_ms: Option<i64>,
+    }
+
+    impl WamEvent for GroupInviteLinkPageVisit {
+        const NAME: &'static str = "GroupInviteLinkPageVisit";
+        const CODE: u32 = 7380;
+        const CHANNEL: Channel = Channel::Regular;
+        const WEIGHTS: [u32; 3] = [1, 1, 1];
+        const PRIVATE_STATS_ID: Option<i64> = None;
+
+        fn encode(&self, fields: &mut EventFields<'_>) {
+            fields.integer(4, self.dedup_key);
+            fields.string(1, self.group_id.as_deref());
+            fields.integer(2, self.invite_link_entry_point.map(|v| v.wire()));
+            fields.integer(3, self.user_journey_event_ms);
         }
     }
 }

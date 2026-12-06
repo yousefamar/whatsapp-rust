@@ -12,9 +12,8 @@
 //! cargo run -p whatspec-codegen -- --update-lock --rev main
 //! ```
 //!
-//! Regeneration is all-or-nothing on purpose. Every artifact carries the same
-//! `waVersion` stamp, and the version a device announces is generated from it,
-//! so refreshing one domain alone is the drift this tool exists to remove.
+//! Regeneration writes all domains together. Independently qualified captures
+//! retain their source version until their reference programs are requalified.
 
 // A CLI's output is its interface; the workspace print lints are aimed at the
 // library, where diagnostics belong in `log`.
@@ -25,6 +24,7 @@ mod ir;
 mod naming;
 mod source;
 
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -56,6 +56,8 @@ struct Options {
     git_ref: String,
     /// Skip the `protoc` step, for a machine that has no protoc.
     skip_proto_desc: bool,
+    verify_iq_bundles: Option<PathBuf>,
+    verify_iq_contextual: Option<PathBuf>,
 }
 
 const USAGE: &str = "\
@@ -66,6 +68,8 @@ Usage: cargo run -p whatspec-codegen -- [options]
   --update-lock          Re-pin the lock to --rev and rewrite it.
   --rev <git-ref>        Ref to pin when updating the lock (default: main).
   --skip-proto-desc      Do not run protoc after writing the .proto.
+  --verify-iq-bundles <dir> Verify restored IQ oracle bundles and module spans.
+  --verify-iq-contextual <dir> Verify the dedicated contextual IQ source projection.
   -h, --help             This message.
 ";
 
@@ -81,8 +85,27 @@ struct Artifact {
 fn main() -> Result<()> {
     let opts = parse_args(std::env::args().skip(1))?;
     let repo_root = repo_root();
+    let _artifact_lock = lock_artifacts(&repo_root, opts.check)?;
+    if let Some(dir) = &opts.verify_iq_bundles {
+        emit::iq_conformance::verify_bundles(dir)?;
+        println!("reviewed IQ bundle and module hashes match");
+    }
+    if let Some(dir) = &opts.verify_iq_contextual {
+        emit::iq_contextual::verify_projection(&std::fs::read_to_string(
+            dir.join("iq/index.json"),
+        )?)?;
+    }
     let lock_path = repo_root.join("tools/whatspec-codegen/whatspec.lock.json");
     let mut lock = Lock::read(&lock_path)?;
+    if opts.verify_iq_contextual.is_none() {
+        let revision = emit::iq_contextual::revision()?;
+        let contextual_ir = source::fetch_pinned(
+            &lock.repo,
+            &revision,
+            &repo_root.join("target/whatspec-iq-ir"),
+        )?;
+        emit::iq_contextual::verify_projection(&contextual_ir.text("iq/index.json")?)?;
+    }
 
     if opts.update_lock {
         lock.rev = source::resolve_rev(&lock.repo, &opts.git_ref)?;
@@ -109,6 +132,7 @@ fn main() -> Result<()> {
     // Before the lock is touched: the emitters reject a lost proto anchor, an
     // invalid token table and an unrepresentable version, and a lock pinning a
     // build that no committed artifact describes is worse than no new lock.
+    emit::iq_conformance::validate_revision(&lock.rev)?;
     let artifacts = build(&ir, &wa_version)?;
     if opts.check {
         return check(&repo_root, &artifacts);
@@ -138,6 +162,23 @@ fn main() -> Result<()> {
     Ok(())
 }
 
+fn lock_artifacts(root: &Path, check: bool) -> Result<std::fs::File> {
+    let dir = root.join("target/whatspec-codegen");
+    std::fs::create_dir_all(&dir)?;
+    let lock = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(dir.join("artifacts.lock"))?;
+    if check {
+        lock.lock_shared()?;
+    } else {
+        lock.lock()?;
+    }
+    Ok(lock)
+}
+
 fn parse_args(args: impl Iterator<Item = String>) -> Result<Options> {
     let mut opts = Options {
         origin: Origin::Pinned,
@@ -145,6 +186,8 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Options> {
         update_lock: false,
         git_ref: "main".to_string(),
         skip_proto_desc: false,
+        verify_iq_bundles: None,
+        verify_iq_contextual: None,
     };
     let mut args = args.peekable();
     while let Some(arg) = args.next() {
@@ -152,6 +195,18 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Options> {
             "--check" => opts.check = true,
             "--update-lock" => opts.update_lock = true,
             "--skip-proto-desc" => opts.skip_proto_desc = true,
+            "--verify-iq-bundles" => {
+                opts.verify_iq_bundles = Some(PathBuf::from(
+                    args.next()
+                        .context("--verify-iq-bundles needs a directory")?,
+                ))
+            }
+            "--verify-iq-contextual" => {
+                opts.verify_iq_contextual = Some(PathBuf::from(
+                    args.next()
+                        .context("--verify-iq-contextual needs a directory")?,
+                ))
+            }
             "--from" => {
                 let dir = args.next().context("--from needs a directory")?;
                 opts.origin = Origin::Local(PathBuf::from(dir));
@@ -246,6 +301,21 @@ fn stamped_version(ir: &Ir) -> Result<String> {
 }
 
 fn build(ir: &Ir, wa_version: &str) -> Result<Vec<Artifact>> {
+    // Upstream retains these specialized projections from the qualified capture.
+    // Their byte guards below prevent a new catalog from silently replacing it.
+    let group_version = emit::group_normalization::VERSION;
+    ensure!(
+        ir.get("notif/group-envelope.json")? == include_bytes!("../fixtures/group_envelope.json"),
+        "qualified group envelope fixture differs from pinned IR"
+    );
+    ensure!(
+        ir.get("notif/group-link.json")? == include_bytes!("../fixtures/group_link.json"),
+        "qualified group link fixture differs from pinned IR"
+    );
+    ensure!(
+        ir.get("notif/group-unlink.json")? == include_bytes!("../fixtures/group_unlink.json"),
+        "qualified group unlink fixture differs from pinned IR"
+    );
     let abprops: ir::AbPropsIr =
         serde_json::from_str(&ir.text("abprops/index.json")?).context("parsing the abprops IR")?;
     let appstate: ir::AppstateIr = serde_json::from_str(&ir.text("appstate/index.json")?)
@@ -260,8 +330,9 @@ fn build(ir: &Ir, wa_version: &str) -> Result<Vec<Artifact>> {
         serde_json::from_str(&ir.text("srvreq/index.json")?).context("parsing the srvreq IR")?;
     let stanza: ir::StanzaIr =
         serde_json::from_str(&ir.text("stanza/index.json")?).context("parsing the stanza IR")?;
-    let mex: ir::MexIr =
+    let mut mex: ir::MexIr =
         serde_json::from_str(&ir.text("mex/index.json")?).context("parsing the mex IR")?;
+    emit::mex::preserve_compatibility(&mut mex)?;
     let tokens: ir::TokensIr =
         serde_json::from_str(&ir.text("tokens/index.json")?).context("parsing the tokens IR")?;
     let wam: ir::WamIr =
@@ -269,6 +340,7 @@ fn build(ir: &Ir, wa_version: &str) -> Result<Vec<Artifact>> {
     let wam = emit::wam::generate(&wam, wa_version)?;
 
     let appstate_generated = emit::appstate::generate(&appstate)?;
+    let (mex_operations, mex_debug_shapes) = emit::mex::generate(&mex);
     // Same `Generated` as schemas: both artifacts come from one IR pass,
     // so one verb set cannot update without the other.
     let appstate_known_verbs = format!(
@@ -278,6 +350,41 @@ fn build(ir: &Ir, wa_version: &str) -> Result<Vec<Artifact>> {
     );
 
     Ok(vec![
+        Artifact {
+            path: "wacore/src/stanza/groups/normalization_conformance.rs",
+            content: emit::group_normalization::conformance(group_version)?,
+            rust: true,
+        },
+        Artifact {
+            path: "wacore/src/stanza/groups/actions_conformance.rs",
+            content: emit::group_actions_conformance::generate(group_version)?,
+            rust: true,
+        },
+        Artifact {
+            path: "wacore/src/stanza/groups/envelope_conformance.rs",
+            content: emit::group_envelope_conformance::generate(group_version)?,
+            rust: true,
+        },
+        Artifact {
+            path: "wacore/src/stanza/groups/link_generated.rs",
+            content: emit::group_link_normalization::generate(group_version)?,
+            rust: true,
+        },
+        Artifact {
+            path: "wacore/src/stanza/groups/envelope_generated.rs",
+            content: emit::group_envelope_normalization::generate(group_version)?,
+            rust: true,
+        },
+        Artifact {
+            path: "wacore/src/stanza/groups/create_conformance.rs",
+            content: emit::group_create_conformance::generate(group_version)?,
+            rust: true,
+        },
+        Artifact {
+            path: "wacore/src/stanza/groups/unlink_generated.rs",
+            content: emit::group_normalization::generate(group_version)?,
+            rust: true,
+        },
         Artifact {
             path: "wacore/src/version/generated.rs",
             content: emit::version::generate(wa_version)?,
@@ -304,13 +411,38 @@ fn build(ir: &Ir, wa_version: &str) -> Result<Vec<Artifact>> {
             rust: true,
         },
         Artifact {
+            path: "wacore/src/iq/community_create.rs",
+            content: emit::community_create::generate(&ir.text("iq/index.json")?, wa_version)?,
+            rust: true,
+        },
+        Artifact {
+            path: "wacore/src/iq/pilot_conformance.rs",
+            content: emit::iq_conformance::generate(&ir.text("iq/index.json")?, wa_version)?,
+            rust: true,
+        },
+        Artifact {
+            path: "wacore/src/iq/pilots.rs",
+            content: emit::iq_pilots::generate(&ir.text("iq/index.json")?, wa_version)?,
+            rust: true,
+        },
+        Artifact {
+            path: "wacore/src/iq/contextual.rs",
+            content: emit::iq_contextual::generate(wa_version)?,
+            rust: true,
+        },
+        Artifact {
             path: "wacore/src/stanza/wire_tags.rs",
             content: emit::notif::generate(&notif, &srvreq, &stanza)?,
             rust: true,
         },
         Artifact {
             path: "wacore/src/iq/mex_operations.rs",
-            content: emit::mex::generate(&mex),
+            content: mex_operations,
+            rust: true,
+        },
+        Artifact {
+            path: "wacore/src/iq/mex_debug_shapes.rs",
+            content: mex_debug_shapes,
             rust: true,
         },
         Artifact {
@@ -327,6 +459,11 @@ fn build(ir: &Ir, wa_version: &str) -> Result<Vec<Artifact>> {
             path: "wacore/binary/src/tokens.json",
             content: emit::tokens::generate(&tokens)?,
             rust: false,
+        },
+        Artifact {
+            path: "wacore/binary/src/token_maps.generated.rs",
+            content: emit::token_maps::generate(&tokens, wa_version)?,
+            rust: true,
         },
         Artifact {
             path: "plugins/wam-catalog/src/generated.rs",
@@ -347,20 +484,119 @@ fn build(ir: &Ir, wa_version: &str) -> Result<Vec<Artifact>> {
 }
 
 fn write(root: &Path, artifacts: &[Artifact]) -> Result<()> {
-    for a in artifacts {
-        let path = root.join(a.path);
-        let content = finalize(root, a)?;
+    let prepared = artifacts
+        .iter()
+        .map(|a| {
+            finalize(root, a)
+                .with_context(|| format!("formatting {}", a.path))
+                .map(|content| (a, content))
+        })
+        .collect::<Result<Vec<_>>>()?;
+
+    let mut updates = Vec::new();
+    for (a, content) in prepared {
+        let mut path = root.join(a.path);
+        let metadata = match std::fs::metadata(&path) {
+            Ok(metadata) => {
+                ensure!(metadata.is_file(), "{} is not a file", path.display());
+                Some(metadata)
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error).with_context(|| format!("reading {}", path.display())),
+        };
+        let original = metadata
+            .as_ref()
+            .map(|_| std::fs::read(&path).with_context(|| format!("reading {}", path.display())))
+            .transpose()?;
         // Leave the mtime alone when nothing changed: these files feed build
         // scripts whose rerun-if-changed would otherwise rebuild the workspace.
-        if std::fs::read_to_string(&path).is_ok_and(|old| old == content) {
+        if original.as_deref() == Some(content.as_bytes()) {
             println!("unchanged {}", a.path);
             continue;
         }
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
+        if path.is_symlink() {
+            path = path.canonicalize()?;
         }
-        std::fs::write(&path, &content).with_context(|| format!("writing {}", path.display()))?;
-        println!("wrote     {}", a.path);
+        let parent = path.parent().context("artifact must have a parent")?;
+        std::fs::create_dir_all(parent)?;
+        let permissions = metadata.as_ref().map(std::fs::Metadata::permissions);
+        let previous = original
+            .as_ref()
+            .map(|bytes| stage(parent, bytes, permissions.clone()))
+            .transpose()
+            .with_context(|| format!("backing up {}", path.display()))?;
+        let next = stage(parent, content.as_bytes(), permissions)
+            .with_context(|| format!("staging {}", path.display()))?;
+        updates.push(ArtifactUpdate {
+            name: a.path,
+            path,
+            next,
+            previous,
+        });
+    }
+    publish(updates)
+}
+
+struct ArtifactUpdate {
+    name: &'static str,
+    path: PathBuf,
+    next: tempfile::NamedTempFile,
+    previous: Option<tempfile::NamedTempFile>,
+}
+
+fn stage(
+    parent: &Path,
+    bytes: &[u8],
+    permissions: Option<std::fs::Permissions>,
+) -> std::io::Result<tempfile::NamedTempFile> {
+    let builder = &mut tempfile::Builder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        builder.permissions(std::fs::Permissions::from_mode(0o666));
+    }
+    let mut file = builder.tempfile_in(parent)?;
+    file.write_all(bytes)?;
+    if let Some(permissions) = permissions {
+        file.as_file().set_permissions(permissions)?;
+    }
+    Ok(file)
+}
+
+fn publish(updates: Vec<ArtifactUpdate>) -> Result<()> {
+    let mut published: Vec<(&str, PathBuf, Option<tempfile::NamedTempFile>)> = Vec::new();
+    for ArtifactUpdate {
+        name,
+        path,
+        next,
+        previous,
+    } in updates
+    {
+        if let Err(error) = next.persist(&path) {
+            let mut rollback_failures = Vec::new();
+            for (_, path, backup) in published.into_iter().rev() {
+                let result = match backup {
+                    Some(file) => file.persist(&path).map(|_| ()).map_err(|err| err.error),
+                    None => std::fs::remove_file(&path),
+                };
+                if let Err(error) = result {
+                    rollback_failures.push(format!("{}: {error}", path.display()));
+                }
+            }
+            let error =
+                anyhow::Error::new(error.error).context(format!("writing {}", path.display()));
+            if rollback_failures.is_empty() {
+                return Err(error);
+            }
+            return Err(error.context(format!(
+                "restoring generated files failed: {}",
+                rollback_failures.join(", ")
+            )));
+        }
+        published.push((name, path, previous));
+    }
+    for (name, _, _) in published {
+        println!("wrote     {name}");
     }
     Ok(())
 }
@@ -530,6 +766,11 @@ mod tests {
         let o = parse(&["--update-lock", "--rev", "abc"]).expect("flags");
         assert!(o.update_lock);
         assert_eq!(o.git_ref, "abc");
+        let o = parse(&["--verify-iq-bundles", "/tmp/bundles"]).expect("bundle verification");
+        assert_eq!(
+            o.verify_iq_bundles.as_deref(),
+            Some(Path::new("/tmp/bundles"))
+        );
     }
 
     #[test]
@@ -537,6 +778,7 @@ mod tests {
         assert!(parse(&["--wat"]).is_err());
         assert!(parse(&["--from"]).is_err(), "--from needs a value");
         assert!(parse(&["--rev"]).is_err(), "--rev needs a value");
+        assert!(parse(&["--verify-iq-bundles"]).is_err());
         // --check proves the tree matches the lock; --update-lock rewrites the
         // lock to match the tree. Together they prove nothing.
         assert!(parse(&["--check", "--update-lock"]).is_err());
@@ -565,6 +807,117 @@ mod tests {
     fn repo_root_holds_the_workspace_manifest() {
         assert!(repo_root().join("Cargo.toml").is_file());
         assert!(repo_root().join("wacore/src/iq/abprops.rs").is_file());
+    }
+
+    #[test]
+    fn write_keeps_artifacts_unchanged_when_later_formatting_fails() {
+        let root = repo_root()
+            .join("target/whatspec-codegen")
+            .join(format!("write-test-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("target")).unwrap();
+        std::fs::write(root.join("target/whatspec-codegen"), "blocked").unwrap();
+        let operations = "mex_operations.rs";
+        let shapes = "mex_debug_shapes.rs";
+        std::fs::write(root.join(operations), "fn old_operation() {}\n").unwrap();
+        std::fs::write(root.join(shapes), "struct OldShape;\n").unwrap();
+
+        let result = write(
+            &root,
+            &[
+                Artifact {
+                    path: operations,
+                    content: "fn new_operation() {}\n".into(),
+                    rust: false,
+                },
+                Artifact {
+                    path: shapes,
+                    content: "struct NewShape;\n".into(),
+                    rust: true,
+                },
+            ],
+        );
+        let written_operations = std::fs::read_to_string(root.join(operations)).unwrap();
+        let written_shapes = std::fs::read_to_string(root.join(shapes)).unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+
+        let error = result.unwrap_err();
+        assert_eq!(error.to_string(), "formatting mex_debug_shapes.rs");
+        assert!(
+            error.downcast_ref::<std::io::Error>().is_some(),
+            "{error:#}"
+        );
+        assert_eq!(written_operations, "fn old_operation() {}\n");
+        assert_eq!(written_shapes, "struct OldShape;\n");
+    }
+
+    #[test]
+    fn write_keeps_earlier_artifacts_when_a_later_destination_is_unwritable() {
+        let root = repo_root()
+            .join("target/whatspec-codegen")
+            .join(format!("write-io-test-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("mex_debug_shapes.rs")).unwrap();
+        let operations = root.join("mex_operations.rs");
+        std::fs::write(&operations, "old").unwrap();
+        let result = write(
+            &root,
+            &[
+                Artifact {
+                    path: "mex_operations.rs",
+                    content: "new".into(),
+                    rust: false,
+                },
+                Artifact {
+                    path: "mex_debug_shapes.rs",
+                    content: "new".into(),
+                    rust: false,
+                },
+            ],
+        );
+        let content = std::fs::read_to_string(operations).unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+
+        assert!(result.is_err());
+        assert_eq!(content, "old");
+    }
+
+    #[test]
+    fn publish_restores_replaced_files_and_removes_new_files_on_failure() {
+        let dir = repo_root().join("target/whatspec-codegen");
+        std::fs::create_dir_all(&dir).unwrap();
+        let fixture = tempfile::tempdir_in(dir).unwrap();
+        let root = fixture.path();
+        let existing = root.join("mex_operations.rs");
+        let created = root.join("schemas.rs");
+        let blocked = root.join("mex_debug_shapes.rs");
+        std::fs::write(&existing, "old").unwrap();
+        std::fs::create_dir(&blocked).unwrap();
+
+        let error = publish(vec![
+            ArtifactUpdate {
+                name: "mex_operations.rs",
+                path: existing.clone(),
+                next: stage(root, b"new", None).unwrap(),
+                previous: Some(stage(root, b"old", None).unwrap()),
+            },
+            ArtifactUpdate {
+                name: "schemas.rs",
+                path: created.clone(),
+                next: stage(root, b"new", None).unwrap(),
+                previous: None,
+            },
+            ArtifactUpdate {
+                name: "mex_debug_shapes.rs",
+                path: blocked.clone(),
+                next: stage(root, b"new", None).unwrap(),
+                previous: None,
+            },
+        ])
+        .unwrap_err();
+
+        assert_eq!(error.to_string(), format!("writing {}", blocked.display()));
+        assert_eq!(std::fs::read_to_string(existing).unwrap(), "old");
+        assert!(!created.exists());
+        assert!(blocked.is_dir());
     }
 
     fn ir_from(files: &[(&str, String)]) -> Ir {

@@ -1,12 +1,12 @@
 //! The public call event stream, owned by the control plane.
 //!
-//! This is the type a consumer reads from `CallHandle::events()` and a media backend raises through
+//! This is the type a consumer reads from `CallHandle::take_events()` and a media backend raises through
 //! [`VoipMediaSession::subscribe`](super::VoipMediaSession::subscribe). It used to be the engine's
 //! `CallEvent`, which meant the public API depended on the media engine's enum. It lives here now:
 //! neutral, engine-free, with every payload naming a neutral type. `crate::voip::CallEvent` is a
 //! re-export, so the historical path still resolves, but the type belongs to the control plane.
 //!
-//! Signaling-born events (`VideoStateChanged`, `GroupUpdated`, `WaitingRoomUpdated`, `HandRaised`,
+//! Signaling-born events (`PeerVideoStateChanged`, `GroupUpdated`, `WaitingRoomUpdated`, `HandRaised`,
 //! `ScreenShareChanged`, `Reaction`) are produced by the signaling handler, not the media engine;
 //! they share this one stream so a consumer has a single ordered view of the call.
 
@@ -31,6 +31,12 @@ use super::{
 pub enum CallEvent {
     /// The relay accepted our allocate (an allocate/binding success arrived); media path is live.
     RelayAllocated,
+    /// A direct call was accepted and its constructed media plane has an allocated relay.
+    /// Outgoing calls require the verified answer's receive keys to be installed first;
+    /// incoming media is opened only after the local acceptance was sent successfully.
+    /// Relay allocation while the peer is still ringing never raises this event.
+    /// This is setup readiness, not proof of RTP reception or audible sound.
+    MediaConnected,
     /// A standard Opus packet carried through MLOW's in-profile escape while PCM/MLOW I/O is
     /// selected. Shells with an Opus decoder can play it; codec selection still follows signaling.
     ForeignAudio(Bytes),
@@ -54,16 +60,10 @@ pub enum CallEvent {
     MediaSetupFailed(String),
     /// Replacing a migrated relay transport did not finish within the reconnect deadline.
     RelayReconnectTimedOut,
-    /// The peer's `<video state=N>` signaling arrived (upgrade requested/accepted, stopped, ...).
+    /// A committed peer `<video state=N>` notification with its signaling identity.
     ///
-    /// The compatibility spelling of [`Self::PeerVideoStateChanged`]; identity-aware consumers
-    /// should use that one and ignore this. A media backend never raises it.
-    VideoStateChanged {
-        state: VideoState,
-        orientation: Option<u8>,
-        upgrade_token: Option<MediaVideoUpgradeToken>,
-    },
-    /// A committed peer video-state notification with its signaling identity.
+    /// Published once per committed notification after the typed ACK and transition checks.
+    /// A media backend never raises it.
     PeerVideoStateChanged {
         source: Jid,
         call_creator: Jid,
@@ -213,10 +213,10 @@ impl CallEvent {
                 ..
             } => source.heap_bytes() + call_creator.heap_bytes(),
             Self::RelayAllocated
+            | Self::MediaConnected
             | Self::RelayAllocateFailed(_)
             | Self::RelayAllocateTimedOut
             | Self::RelayReconnectTimedOut
-            | Self::VideoStateChanged { .. }
             | Self::WaitingRoomHeartbeatFailed
             | Self::GroupControlRejected { .. }
             | Self::GroupRekeyFailed

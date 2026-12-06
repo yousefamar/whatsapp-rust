@@ -28,12 +28,12 @@
 #![allow(clippy::disallowed_methods)]
 
 use async_trait::async_trait;
-use buffa::Message;
 use bytes::Bytes;
 use std::sync::Arc;
 use std::sync::Mutex as StdMutex;
 use std::sync::atomic::AtomicU32;
 use std::time::Duration;
+use waproto::protobuf::Message;
 
 use wacore::handshake::NoiseHandshake;
 use wacore::libsignal::protocol::KeyPair;
@@ -64,11 +64,7 @@ struct InProcessServer {
 impl InProcessServer {
     fn new() -> Self {
         let identity_kp = KeyPair::generate(&mut rand::rng());
-        let server_static_pub: [u8; 32] = identity_kp
-            .public_key
-            .public_key_bytes()
-            .try_into()
-            .expect("X25519 pub key is 32 bytes");
+        let server_static_pub: [u8; 32] = *identity_kp.public_key.public_key_bytes();
         let cert_chain_bytes = build_cert_chain_bytes(&server_static_pub);
         Self {
             identity_kp,
@@ -77,11 +73,7 @@ impl InProcessServer {
     }
 
     fn server_static_pub(&self) -> [u8; 32] {
-        self.identity_kp
-            .public_key
-            .public_key_bytes()
-            .try_into()
-            .expect("X25519 pub key is 32 bytes")
+        *self.identity_kp.public_key.public_key_bytes()
     }
 }
 
@@ -114,7 +106,7 @@ struct CaptureTransport {
 
 #[async_trait]
 impl Transport for CaptureTransport {
-    async fn send(&self, data: Bytes) -> anyhow::Result<()> {
+    async fn send(&self, data: Bytes) -> Result<(), whatsapp_rust::transport::TransportError> {
         self.sent.lock().unwrap().push(data);
         Ok(())
     }
@@ -153,7 +145,7 @@ async fn xx_serve_hello_only(
     noise.authenticate(&client_eph_pub);
 
     let server_eph = KeyPair::generate(&mut rand::rng());
-    let server_eph_pub: [u8; 32] = server_eph.public_key.public_key_bytes().try_into().unwrap();
+    let server_eph_pub: [u8; 32] = *server_eph.public_key.public_key_bytes();
     noise.authenticate(&server_eph_pub);
     noise
         .mix_shared_secret(server_eph.private_key.serialize(), &client_eph_pub)
@@ -164,14 +156,16 @@ async fn xx_serve_hello_only(
         .unwrap();
     let encrypted_payload = noise.encrypt(&server.cert_chain_bytes).unwrap();
 
-    let server_hello = wa::HandshakeMessage {
-        server_hello: buffa::MessageField::some(wa::handshake_message::ServerHello {
-            ephemeral: Some(server_eph_pub.to_vec()),
-            r#static: Some(encrypted_static),
-            payload: Some(encrypted_payload),
-            ..Default::default()
-        }),
-        ..Default::default()
+    let server_hello = {
+        let mut proto = wa::HandshakeMessage::default();
+        proto.server_hello = waproto::protobuf::MessageField::some({
+            let mut proto = wa::handshake_message::ServerHello::default();
+            proto.ephemeral = Some(server_eph_pub.to_vec());
+            proto.r#static = Some(encrypted_static);
+            proto.payload = Some(encrypted_payload);
+            proto
+        });
+        proto
     };
     let sh_bytes = server_hello.encode_to_vec();
     let framed = wacore::framing::encode_frame(&sh_bytes, None).unwrap();
@@ -202,7 +196,7 @@ async fn xx_serve_full(
     noise.authenticate(&client_eph_pub);
 
     let server_eph = KeyPair::generate(&mut rand::rng());
-    let server_eph_pub: [u8; 32] = server_eph.public_key.public_key_bytes().try_into().unwrap();
+    let server_eph_pub: [u8; 32] = *server_eph.public_key.public_key_bytes();
     noise.authenticate(&server_eph_pub);
     noise
         .mix_shared_secret(server_eph.private_key.serialize(), &client_eph_pub)
@@ -213,14 +207,16 @@ async fn xx_serve_full(
         .unwrap();
     let encrypted_payload = noise.encrypt(&server.cert_chain_bytes).unwrap();
 
-    let server_hello = wa::HandshakeMessage {
-        server_hello: buffa::MessageField::some(wa::handshake_message::ServerHello {
-            ephemeral: Some(server_eph_pub.to_vec()),
-            r#static: Some(encrypted_static),
-            payload: Some(encrypted_payload),
-            ..Default::default()
-        }),
-        ..Default::default()
+    let server_hello = {
+        let mut proto = wa::HandshakeMessage::default();
+        proto.server_hello = waproto::protobuf::MessageField::some({
+            let mut proto = wa::handshake_message::ServerHello::default();
+            proto.ephemeral = Some(server_eph_pub.to_vec());
+            proto.r#static = Some(encrypted_static);
+            proto.payload = Some(encrypted_payload);
+            proto
+        });
+        proto
     };
     let sh_bytes = server_hello.encode_to_vec();
     let framed = wacore::framing::encode_frame(&sh_bytes, None).unwrap();
@@ -268,7 +264,7 @@ async fn ik_serve_accept(
     let _payload = noise.decrypt(&encrypted_payload).unwrap();
 
     let server_eph = KeyPair::generate(&mut rand::rng());
-    let server_eph_pub: [u8; 32] = server_eph.public_key.public_key_bytes().try_into().unwrap();
+    let server_eph_pub: [u8; 32] = *server_eph.public_key.public_key_bytes();
     noise.authenticate(&server_eph_pub);
     noise
         .mix_shared_secret(server_eph.private_key.serialize(), &client_eph_pub)
@@ -278,14 +274,16 @@ async fn ik_serve_accept(
         .unwrap();
     let encrypted_cert = noise.encrypt(&server.cert_chain_bytes).unwrap();
 
-    let server_hello = wa::HandshakeMessage {
-        server_hello: buffa::MessageField::some(wa::handshake_message::ServerHello {
-            ephemeral: Some(server_eph_pub.to_vec()),
-            r#static: None,
-            payload: Some(encrypted_cert),
-            ..Default::default()
-        }),
-        ..Default::default()
+    let server_hello = {
+        let mut proto = wa::HandshakeMessage::default();
+        proto.server_hello = waproto::protobuf::MessageField::some({
+            let mut proto = wa::handshake_message::ServerHello::default();
+            proto.ephemeral = Some(server_eph_pub.to_vec());
+            proto.r#static = None;
+            proto.payload = Some(encrypted_cert);
+            proto
+        });
+        proto
     };
     let sh_bytes = server_hello.encode_to_vec();
     let framed = wacore::framing::encode_frame(&sh_bytes, None).unwrap();
@@ -670,16 +668,18 @@ async fn ik_serve_fallback_with_corrupt_payloads(
     wait_for_send(transport, 1).await;
 
     let server_eph = KeyPair::generate(&mut rand::rng());
-    let server_eph_pub: [u8; 32] = server_eph.public_key.public_key_bytes().try_into().unwrap();
+    let server_eph_pub: [u8; 32] = *server_eph.public_key.public_key_bytes();
 
-    let server_hello = wa::HandshakeMessage {
-        server_hello: buffa::MessageField::some(wa::handshake_message::ServerHello {
-            ephemeral: Some(server_eph_pub.to_vec()),
-            r#static: Some(vec![0xCC; 32 + 16]),
-            payload: Some(vec![0xDE; 64]),
-            ..Default::default()
-        }),
-        ..Default::default()
+    let server_hello = {
+        let mut proto = wa::HandshakeMessage::default();
+        proto.server_hello = waproto::protobuf::MessageField::some({
+            let mut proto = wa::handshake_message::ServerHello::default();
+            proto.ephemeral = Some(server_eph_pub.to_vec());
+            proto.r#static = Some(vec![0xCC; 32 + 16]);
+            proto.payload = Some(vec![0xDE; 64]);
+            proto
+        });
+        proto
     };
     let sh_bytes = server_hello.encode_to_vec();
     let framed = wacore::framing::encode_frame(&sh_bytes, None).unwrap();
@@ -975,7 +975,7 @@ async fn ik_serve_force_fallback(
     noise.authenticate(&client_eph_pub);
 
     let server_eph = KeyPair::generate(&mut rand::rng());
-    let server_eph_pub: [u8; 32] = server_eph.public_key.public_key_bytes().try_into().unwrap();
+    let server_eph_pub: [u8; 32] = *server_eph.public_key.public_key_bytes();
     noise.authenticate(&server_eph_pub);
     noise
         .mix_shared_secret(server_eph.private_key.serialize(), &client_eph_pub)
@@ -986,14 +986,16 @@ async fn ik_serve_force_fallback(
         .unwrap();
     let encrypted_cert = noise.encrypt(&server.cert_chain_bytes).unwrap();
 
-    let server_hello = wa::HandshakeMessage {
-        server_hello: buffa::MessageField::some(wa::handshake_message::ServerHello {
-            ephemeral: Some(server_eph_pub.to_vec()),
-            r#static: Some(encrypted_static),
-            payload: Some(encrypted_cert),
-            ..Default::default()
-        }),
-        ..Default::default()
+    let server_hello = {
+        let mut proto = wa::HandshakeMessage::default();
+        proto.server_hello = waproto::protobuf::MessageField::some({
+            let mut proto = wa::handshake_message::ServerHello::default();
+            proto.ephemeral = Some(server_eph_pub.to_vec());
+            proto.r#static = Some(encrypted_static);
+            proto.payload = Some(encrypted_cert);
+            proto
+        });
+        proto
     };
     let sh_bytes = server_hello.encode_to_vec();
     let framed = wacore::framing::encode_frame(&sh_bytes, None).unwrap();
@@ -1124,16 +1126,18 @@ async fn ik_with_stale_cache_invalidates_and_increments_counter() {
     // ServerHello so the client's read_server_hello errors out at
     // decrypt of the cert (Core handshake error → invalidation runs).
     let bogus_server_eph = KeyPair::generate(&mut rand::rng()).public_key;
-    let bogus_server_eph_bytes: [u8; 32] = bogus_server_eph.public_key_bytes().try_into().unwrap();
-    let server_hello = wa::HandshakeMessage {
-        server_hello: buffa::MessageField::some(wa::handshake_message::ServerHello {
-            ephemeral: Some(bogus_server_eph_bytes.to_vec()),
-            r#static: None,
-            // `payload` here is just garbage — AEAD MAC check will fail.
-            payload: Some(vec![0xAB; 64]),
-            ..Default::default()
-        }),
-        ..Default::default()
+    let bogus_server_eph_bytes: [u8; 32] = *bogus_server_eph.public_key_bytes();
+    let server_hello = {
+        let mut proto = wa::HandshakeMessage::default();
+        proto.server_hello = waproto::protobuf::MessageField::some({
+            let mut proto = wa::handshake_message::ServerHello::default();
+            proto.ephemeral = Some(bogus_server_eph_bytes.to_vec());
+            proto.r#static = None; // `payload` here is just garbage — AEAD MAC check will fail.
+
+            proto.payload = Some(vec![0xAB; 64]);
+            proto
+        });
+        proto
     };
     let sh_bytes = server_hello.encode_to_vec();
     let framed = wacore::framing::encode_frame(&sh_bytes, None).unwrap();

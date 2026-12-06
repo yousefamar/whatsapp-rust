@@ -102,11 +102,6 @@ const EXEMPT: &[(&str, &str)] = &[
          extension host; fixed for the client's lifetime, not workload-driven",
     ),
     (
-        "stanza_router",
-        "one handler per protocol tag, populated by `create_stanza_router` at \
-         construction and never written again",
-    ),
-    (
         "device_topology",
         "the changed-users log is a fixed-length ring (TOPOLOGY_LOG_CAPACITY); \
          overflow degrades memos to a recompute rather than retaining more",
@@ -670,8 +665,8 @@ fn a_newtype_or_alias_does_not_hide_its_collection() {
     );
     assert_eq!(
         path("InboundCommitBatcher").as_deref(),
-        Some("InboundCommitBatcher::Vec"),
-        "the offline-drain commit batch is a Vec behind a newtype"
+        Some("InboundCommitBatcher::BatchState::Vec"),
+        "the offline-drain Vec must remain visible through the batcher state"
     );
     assert!(
         path("SyncTtlCache").is_some(),

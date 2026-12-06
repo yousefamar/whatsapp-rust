@@ -10,22 +10,24 @@ use xtask_support::{capture, run};
 
 #[derive(Subcommand)]
 pub enum Task {
+    /// Bind successful qualification evidence to the caller's exact commit.
+    QualificationSha,
     /// Read the installed libc version for the benchmark cache key.
     LibcVersion,
+    /// Partition the complete Cargo client benchmark inventory without dropping new targets.
+    CodspeedTargets {
+        #[arg(long)]
+        shard: usize,
+        #[arg(long)]
+        shards: usize,
+    },
+    /// Select connected retention measurements for changes to their inputs.
+    ConnectedRetentionInputs,
     /// Wait for the local self-signed mock service used by E2E/bench jobs.
     WaitForMock,
     /// Reject direct native pool references outside the SQLite platform shim.
     GuardSqliteShim,
-    /// Run semver-checks while streaming its merged output into semver.log.
-    SemverCheck,
-    /// Append an informational semver result and bounded log tail to the job summary.
-    SemverSummary {
-        #[arg(long)]
-        outcome: String,
-        #[arg(long, default_value = "semver.log")]
-        log: PathBuf,
-    },
-    /// Validate a release version before publishing and emit version/tag outputs.
+    /// Validate published package versions and emit version/tag outputs.
     ReleaseVersion,
     /// Create the requested release tag only if it is absent remotely.
     ReleaseTag,
@@ -33,6 +35,8 @@ pub enum Task {
     GithubRelease,
     /// Validate a main dispatch's compiler before it reaches rustup or the measurement process.
     SizeToolchain,
+    /// Merge the event's frozen base into its exact head before size measurement.
+    SizePrepare,
     /// Download the PR base's validated main measurement, independent of graph publication.
     SizeBaseline {
         #[arg(long, default_value = "size-out")]
@@ -85,6 +89,39 @@ fn quiet(command: &mut Command) -> Result<bool> {
 fn env(name: &str) -> Result<String> {
     std::env::var(name).with_context(|| format!("{name} must be set"))
 }
+fn prepare_size_comparison(root: &Path, base: &str, head: &str) -> Result<()> {
+    for sha in [base, head] {
+        ensure!(
+            sha.len() == 40 && sha.bytes().all(|byte| byte.is_ascii_hexdigit()),
+            "size comparison requires full commit SHAs"
+        );
+    }
+    let status = capture(
+        Command::new("git")
+            .current_dir(root)
+            .args(["status", "--porcelain"]),
+    )?;
+    ensure!(
+        status.stdout.is_empty(),
+        "size comparison requires a clean checkout"
+    );
+    run(Command::new("git")
+        .current_dir(root)
+        .args(["checkout", "--detach", head]))?;
+    // Never use the moving merge ref: it can include main commits absent from the baseline.
+    run(Command::new("git").current_dir(root).args([
+        "-c",
+        "user.name=Size comparison",
+        "-c",
+        "user.email=size-comparison@users.noreply.github.com",
+        "-c",
+        "commit.gpgsign=false",
+        "merge",
+        "--no-edit",
+        "--no-ff",
+        base,
+    ]))
+}
 fn version_valid(version: &str) -> bool {
     regex::Regex::new(r"^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$")
         .is_ok_and(|r| r.is_match(version))
@@ -100,9 +137,9 @@ fn size_toolchain<'a>(
         default
     };
     ensure!(
-        regex::Regex::new(r"\Anightly-[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])\z")?
+        regex::Regex::new(r"\A([0-9]+\.[0-9]+\.[0-9]+|nightly-[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01]))\z")?
             .is_match(selected),
-        "binary size toolchain must be a dated nightly, nightly-YYYY-MM-DD"
+        "binary size toolchain must be an exact stable version or dated nightly"
     );
     Ok((selected, selected == default))
 }
@@ -182,52 +219,126 @@ fn install_libc_debug() -> Result<()> {
     }
     Ok(())
 }
+fn codspeed_targets(metadata: &Value, shard: usize, shards: usize) -> Result<String> {
+    let package = metadata["packages"]
+        .as_array()
+        .context("Cargo metadata packages")?
+        .iter()
+        .find(|package| package["name"] == "whatsapp-rust")
+        .context("client package missing from Cargo metadata")?;
+    let mut names = package["targets"]
+        .as_array()
+        .context("Cargo metadata targets")?
+        .iter()
+        .filter(|target| {
+            target["kind"]
+                .as_array()
+                .is_some_and(|kinds| kinds.iter().any(|kind| kind == "bench"))
+        })
+        .map(|target| target["name"].as_str().context("benchmark target name"))
+        .collect::<Result<Vec<_>>>()?;
+    names.sort_unstable();
+    ensure!(
+        shards > 0 && shards <= names.len() && shard < shards,
+        "invalid benchmark shard"
+    );
+    ensure!(
+        names.windows(2).all(|pair| pair[0] != pair[1]),
+        "duplicate benchmark target"
+    );
+    // Outputs become shell words in both the build and measurement steps.
+    ensure!(
+        names.iter().all(|name| !name.is_empty()
+            && !name.starts_with('-')
+            && name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))),
+        "unsafe benchmark target name"
+    );
+    Ok(names
+        .into_iter()
+        .skip(shard)
+        .step_by(shards)
+        .map(|name| format!("--bench {name}"))
+        .collect::<Vec<_>>()
+        .join(" "))
+}
+
+fn connected_retention_inputs(root: &Path, base: &str, head: &str) -> Result<&'static str> {
+    for sha in [base, head] {
+        ensure!(
+            sha.len() == 40 && sha.bytes().all(|byte| byte.is_ascii_hexdigit()),
+            "connected retention requires full commit SHAs"
+        );
+    }
+    let status = Command::new("git")
+        .current_dir(root)
+        .args([
+            "diff",
+            "--quiet",
+            "--no-ext-diff",
+            "--no-renames",
+            base,
+            head,
+            "--",
+            ".",
+            ":(exclude,literal).github/workflows/main.yml",
+            ":(exclude,literal).github/workflows/wasm.yml",
+            ":(exclude,literal).github/workflows/e2e.yml",
+        ])
+        .status()?;
+    match status.code() {
+        Some(0) => Ok("false"),
+        Some(1) => Ok("true"),
+        _ => anyhow::bail!("could not compare connected retention inputs: {status}"),
+    }
+}
+
 pub fn run_task(root: &Path, task: Task) -> Result<()> {
     match task {
-        Task::SemverCheck => {
-            use std::io::Read;
-            let (mut reader, writer) = std::io::pipe()?;
-            let mut command = Command::new("cargo");
-            command
-                .args([
-                    "semver-checks",
-                    "check-release",
-                    "--color",
-                    "never",
-                    "-p",
-                    "wacore",
-                    "-p",
-                    "wacore-binary",
-                    "-p",
-                    "waproto",
-                ])
-                .current_dir(root)
-                .stdout(writer.try_clone()?)
-                .stderr(writer);
-            let mut child = command.spawn()?;
-            drop(command);
-            let mut log = std::fs::File::create(root.join("semver.log"))?;
-            let mut stdout = std::io::stdout().lock();
-            let mut buffer = [0u8; 8192];
-            loop {
-                let n = reader.read(&mut buffer)?;
-                if n == 0 {
-                    break;
-                }
-                log.write_all(&buffer[..n])?;
-                stdout.write_all(&buffer[..n])?;
-                stdout.flush()?;
-            }
+        Task::ConnectedRetentionInputs => {
+            let base = env("BASE_REVISION")?;
+            let head = env("HEAD_REVISION")?;
+            let measure = connected_retention_inputs(root, &base, &head)?;
+            println!("Connected retention measurement needed: {measure}");
+            output("measure", measure)?;
+        }
+        Task::QualificationSha => {
+            let expected = env("EXPECTED_SHA")?;
+            let actual = String::from_utf8(
+                capture(
+                    Command::new("git")
+                        .args(["rev-parse", "HEAD"])
+                        .current_dir(root),
+                )?
+                .stdout,
+            )?;
             ensure!(
-                child.wait()?.success(),
-                "semver-checks reported a failure; see semver.log"
+                actual.trim() == expected,
+                "qualification checkout does not match requested SHA"
             );
+            summary(format!("Qualified commit: `{expected}`\n").as_bytes())?;
         }
         Task::LibcVersion => {
             let v = String::from_utf8(
                 capture(Command::new("dpkg-query").args(["-W", "-f=${Version}", "libc6"]))?.stdout,
             )?;
             output("version", v.trim())?;
+        }
+        Task::CodspeedTargets { shard, shards } => {
+            let metadata: Value = serde_json::from_slice(
+                &capture(Command::new("cargo").current_dir(root).args([
+                    "metadata",
+                    "--locked",
+                    "--no-deps",
+                    "--format-version",
+                    "1",
+                ]))?
+                .stdout,
+            )?;
+            let args = codspeed_targets(&metadata, shard, shards)?;
+            println!("Client benchmark shard {shard}/{shards}: {args}");
+            output("args", &args)?;
         }
         Task::WaitForMock => {
             for _ in 0..30 {
@@ -268,33 +379,13 @@ pub fn run_task(root: &Path, task: Task) -> Result<()> {
                 violations.join("\n")
             );
         }
-        Task::SemverSummary { outcome, log } => {
-            let verdict = if outcome == "success" {
-                "No breaking changes detected against the last published release."
-            } else {
-                "Breaking changes detected. This does not block the PR — bump the\nminor version if the break is intended."
-            };
-            let tail = match std::fs::read(log) {
-                Ok(bytes) => String::from_utf8_lossy(&bytes[bytes.len().saturating_sub(200000)..])
-                    .into_owned(),
-                Err(_) => {
-                    "cargo-semver-checks did not run; see the failed setup step above.\n".into()
-                }
-            };
-            summary(format!("## cargo-semver-checks (informational)\n\n{verdict}\n\n<details><summary>Output (tail; full log in the semver-checks-log artifact)</summary>\n\n```\n{tail}```\n\n</details>\n").as_bytes())?;
-        }
         Task::ReleaseVersion => {
-            let text = std::fs::read_to_string(root.join("Cargo.toml"))?;
-            let version = text
-                .lines()
-                .find(|l| l.starts_with("version"))
-                .and_then(|l| l.split('"').nth(1))
-                .context("package version missing")?;
+            let version = super::package_consumers::release_version(root)?.to_string();
             ensure!(
-                version_valid(version),
+                version_valid(&version),
                 "refusing release: expected MAJOR.MINOR.PATCH[-prerelease], no build metadata"
             );
-            output("version", version)?;
+            output("version", &version)?;
             output("tag", &format!("v{version}"))?;
         }
         Task::ReleaseTag => {
@@ -342,6 +433,9 @@ pub fn run_task(root: &Path, task: Task) -> Result<()> {
                 size_toolchain(&env("GITHUB_EVENT_NAME")?, &requested, &default)?;
             output("toolchain", selected)?;
             output("publish", if publish { "true" } else { "false" })?;
+        }
+        Task::SizePrepare => {
+            prepare_size_comparison(root, &env("BASE_SHA")?, &env("HEAD_SHA")?)?;
         }
         Task::SizeBaseline { head, out_dir } => {
             let repo = env("GITHUB_REPOSITORY")?;
@@ -442,10 +536,216 @@ pub fn run_task(root: &Path, task: Task) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn benchmark_metadata(names: &[String]) -> Value {
+        serde_json::json!({"packages": [
+            {"name": "other", "targets": [{"name": "foreign", "kind": ["bench"]}]},
+            {"name": "whatsapp-rust", "targets": names.iter()
+                .map(|name| serde_json::json!({"name": name, "kind": ["bench"]}))
+                .chain([serde_json::json!({"name": "library", "kind": ["lib"]})])
+                .collect::<Vec<_>>()}
+        ]})
+    }
+
+    #[test]
+    fn benchmark_shards_cover_every_target_once_including_new_targets() {
+        for count in 1..=17 {
+            let names = (0..count)
+                .map(|index| format!("bench_{index:02}"))
+                .collect::<Vec<_>>();
+            let mut shuffled = names.clone();
+            shuffled.reverse();
+            for shards in 1..=count {
+                let mut selected = Vec::new();
+                for shard in 0..shards {
+                    let args =
+                        codspeed_targets(&benchmark_metadata(&shuffled), shard, shards).unwrap();
+                    let words = args.split_whitespace().collect::<Vec<_>>();
+                    assert!(!words.is_empty());
+                    let (pairs, remainder) = words.as_chunks::<2>();
+                    assert!(remainder.is_empty());
+                    for pair in pairs {
+                        assert_eq!(pair[0], "--bench");
+                        selected.push(pair[1].to_owned());
+                    }
+                    assert_eq!(
+                        args,
+                        codspeed_targets(&benchmark_metadata(&names), shard, shards).unwrap()
+                    );
+                }
+                selected.sort();
+                assert_eq!(selected, names, "count={count}, shards={shards}");
+            }
+        }
+    }
+
+    #[test]
+    fn benchmark_shards_reject_incomplete_or_unsafe_inventories() {
+        let valid = benchmark_metadata(&["bench".into()]);
+        for (shard, shards) in [(0, 0), (1, 1), (0, 2)] {
+            assert!(codspeed_targets(&valid, shard, shards).is_err());
+        }
+        for names in [
+            vec![],
+            vec!["same", "same"],
+            vec![""],
+            vec!["space name"],
+            vec!["$(id)"],
+            vec!["--help"],
+            vec!["line\nbreak"],
+        ] {
+            let names = names.into_iter().map(String::from).collect::<Vec<_>>();
+            assert!(codspeed_targets(&benchmark_metadata(&names), 0, 1).is_err());
+        }
+        assert!(codspeed_targets(&serde_json::json!({"packages": []}), 0, 1).is_err());
+    }
+    fn git(root: &Path, args: &[&str]) -> String {
+        String::from_utf8(
+            capture(Command::new("git").current_dir(root).args(args))
+                .unwrap()
+                .stdout,
+        )
+        .unwrap()
+        .trim()
+        .to_owned()
+    }
+
+    fn test_repository() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        git(root, &["init", "-q", "-b", "main"]);
+        git(root, &["config", "user.name", "Test"]);
+        git(root, &["config", "user.email", "test@example.invalid"]);
+        git(root, &["config", "commit.gpgsign", "false"]);
+        std::fs::write(root.join("shared"), "common\n").unwrap();
+        git(root, &["add", "."]);
+        git(root, &["commit", "-qm", "common"]);
+        git(root, &["branch", "pr"]);
+        dir
+    }
+
+    #[test]
+    fn connected_retention_keeps_non_excluded_changes_and_rejects_missing_revisions() {
+        let dir = test_repository();
+        let root = dir.path();
+        let base = git(root, &["rev-parse", "HEAD"]);
+        std::fs::create_dir_all(root.join(".github/workflows")).unwrap();
+        for workflow in ["main", "wasm", "e2e"] {
+            std::fs::write(
+                root.join(format!(".github/workflows/{workflow}.yml")),
+                "name: fixture\n",
+            )
+            .unwrap();
+        }
+        git(root, &["add", "."]);
+        git(root, &["commit", "-qm", "unrelated workflows"]);
+        let excluded = git(root, &["rev-parse", "HEAD"]);
+        assert_eq!(
+            connected_retention_inputs(root, &base, &excluded).unwrap(),
+            "false"
+        );
+
+        std::fs::write(
+            root.join(".github/workflows/codspeed.yml"),
+            "name: performance\n",
+        )
+        .unwrap();
+        git(root, &["add", "."]);
+        git(root, &["commit", "-qm", "change CodSpeed"]);
+        let codspeed = git(root, &["rev-parse", "HEAD"]);
+        assert_eq!(
+            connected_retention_inputs(root, &excluded, &codspeed).unwrap(),
+            "true"
+        );
+
+        git(root, &["mv", "-f", "shared", ".github/workflows/main.yml"]);
+        git(root, &["commit", "-qm", "rename into excluded workflow"]);
+        let renamed = git(root, &["rev-parse", "HEAD"]);
+        assert_eq!(
+            connected_retention_inputs(root, &codspeed, &renamed).unwrap(),
+            "true"
+        );
+
+        std::fs::write(root.join("Cargo.toml"), "# manifest change\n").unwrap();
+        git(root, &["add", "."]);
+        git(root, &["commit", "-qm", "change build inputs"]);
+        let source = git(root, &["rev-parse", "HEAD"]);
+        assert_eq!(
+            connected_retention_inputs(root, &renamed, &source).unwrap(),
+            "true"
+        );
+        assert!(connected_retention_inputs(root, &"0".repeat(40), &source).is_err());
+    }
+
+    #[test]
+    fn size_comparison_includes_frozen_base_but_excludes_later_main_commits() {
+        let dir = test_repository();
+        let root = dir.path();
+        std::fs::write(root.join("base-only"), "base\n").unwrap();
+        git(root, &["add", "."]);
+        git(root, &["commit", "-qm", "frozen base"]);
+        let base = git(root, &["rev-parse", "HEAD"]);
+        std::fs::write(root.join("later-main"), "unrelated\n").unwrap();
+        git(root, &["add", "."]);
+        git(root, &["commit", "-qm", "later main"]);
+        git(root, &["switch", "-q", "pr"]);
+        std::fs::write(root.join("head-only"), "head\n").unwrap();
+        git(root, &["add", "."]);
+        git(root, &["commit", "-qm", "PR change"]);
+        let head = git(root, &["rev-parse", "HEAD"]);
+        assert!(!root.join("base-only").exists());
+        git(root, &["switch", "-q", "main"]);
+        git(root, &["merge", "--no-edit", "--no-ff", &head]);
+        assert!(root.join("later-main").exists());
+        prepare_size_comparison(root, &base, &base).unwrap();
+        assert_eq!(git(root, &["rev-parse", "HEAD"]), base);
+        assert!(!root.join("head-only").exists());
+        assert!(!root.join("later-main").exists());
+        prepare_size_comparison(root, &base, &head).unwrap();
+        assert_eq!(git(root, &["show", "HEAD:base-only"]), "base");
+        assert_eq!(git(root, &["show", "HEAD:head-only"]), "head");
+        assert!(!root.join("later-main").exists());
+        assert_eq!(git(root, &["status", "--porcelain"]), "");
+    }
+
+    #[test]
+    fn size_comparison_preserves_a_current_head_and_refuses_dirty_checkouts() {
+        let dir = test_repository();
+        let root = dir.path();
+        let base = git(root, &["rev-parse", "HEAD"]);
+        std::fs::write(root.join("head-only"), "head\n").unwrap();
+        git(root, &["add", "."]);
+        git(root, &["commit", "-qm", "PR change"]);
+        let head = git(root, &["rev-parse", "HEAD"]);
+        std::fs::write(root.join("uncommitted"), "dirty\n").unwrap();
+        assert!(prepare_size_comparison(root, &base, &head).is_err());
+        std::fs::remove_file(root.join("uncommitted")).unwrap();
+        prepare_size_comparison(root, &base, &head).unwrap();
+        assert_eq!(git(root, &["rev-parse", "HEAD"]), head);
+    }
+
+    #[test]
+    fn size_comparison_refuses_conflicts_and_invalid_heads() {
+        let dir = test_repository();
+        let root = dir.path();
+        std::fs::write(root.join("shared"), "base\n").unwrap();
+        git(root, &["commit", "-qam", "base change"]);
+        let base = git(root, &["rev-parse", "HEAD"]);
+        git(root, &["switch", "-q", "pr"]);
+        std::fs::write(root.join("shared"), "head\n").unwrap();
+        git(root, &["commit", "-qam", "head change"]);
+        let head = git(root, &["rev-parse", "HEAD"]);
+        assert!(prepare_size_comparison(root, &base, &"0".repeat(40)).is_err());
+        assert_eq!(git(root, &["rev-parse", "HEAD"]), head);
+        assert!(prepare_size_comparison(root, "--help", &head).is_err());
+        assert!(prepare_size_comparison(root, &base, &head).is_err());
+        assert_eq!(git(root, &["status", "--porcelain"]), "UU shared");
+    }
+
     #[test]
     fn size_compiler_override_is_dispatch_only_and_does_not_publish() {
-        let default = "nightly-2026-06-16";
-        let alternate = "nightly-2026-07-01";
+        let default = "1.100.0";
+        let alternate = "1.99.1";
         for event in ["push", "pull_request"] {
             assert_eq!(
                 size_toolchain(event, alternate, default).unwrap(),
@@ -462,6 +762,10 @@ mod tests {
             size_toolchain("workflow_dispatch", alternate, default).unwrap(),
             (alternate, false)
         );
+        assert_eq!(
+            size_toolchain("workflow_dispatch", "nightly-2026-06-16", default).unwrap(),
+            ("nightly-2026-06-16", false)
+        );
         let workflow = include_str!("../../../.github/workflows/binary-size.yml");
         assert!(workflow.contains(&format!("default: {default}")));
         assert!(workflow.contains(&format!("RUSTUP_TOOLCHAIN: {default}")));
@@ -477,6 +781,10 @@ mod tests {
             "+nightly-2026-06-16",
             "nightly",
             "stable",
+            "1.100",
+            "1.100.0-beta",
+            "1.100.0\n",
+            "1.100.0;id",
             "../toolchain",
             "nightly-2026-06-16 --profile complete",
             "nightly-2026-06-16;id",
@@ -488,7 +796,7 @@ mod tests {
             "nightly-2026-13-16",
         ] {
             assert!(
-                size_toolchain("workflow_dispatch", requested, "nightly-2026-06-16").is_err(),
+                size_toolchain("workflow_dispatch", requested, "1.100.0").is_err(),
                 "{requested:?}"
             );
         }

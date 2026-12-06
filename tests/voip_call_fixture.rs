@@ -1,12 +1,13 @@
 //! External-consumer coverage of the opt-in fixture and current handler policy.
 #![cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
 
-use anyhow::Result;
 use std::sync::Arc;
 use std::time::Duration;
 use wacore::types::events::Event;
 use wacore_binary::{Jid, Node, Server, builder::NodeBuilder};
 use whatsapp_rust::{test_support::CallFixture, voip::CallHandle};
+
+type Result<T, E = Box<dyn std::error::Error + Send + Sync>> = std::result::Result<T, E>;
 
 fn start(
     fixture: &CallFixture,
@@ -78,11 +79,11 @@ async fn dormant(fixture: &CallFixture) -> Result<CallHandle> {
 #[tokio::test]
 async fn builder_returns_real_dormant_handle_only_after_offer_completion() -> Result<()> {
     let fixture = CallFixture::new().await?;
-    assert!(fixture.client().is_connected());
+    assert!(fixture.client().is_socket_connected());
     assert!(fixture.client().is_logged_in());
     fixture
         .client()
-        .wait_for_connected(Duration::from_secs(1))
+        .wait_for_session_ready(Duration::from_secs(1))
         .await?;
     let start = start(&fixture);
     let offer = fixture.next_offer().await?;
@@ -109,7 +110,11 @@ async fn builder_returns_real_dormant_handle_only_after_offer_completion() -> Re
     assert_eq!(handle.call_id(), id);
     assert_eq!(handle.peer_jid(), *fixture.peer());
     assert!(
-        handle.events().try_recv().is_err(),
+        handle
+            .take_events()
+            .expect("first acquisition")
+            .try_recv()
+            .is_err(),
         "no relay or media readiness was invented"
     );
     fixture.shutdown().await?;
@@ -290,12 +295,21 @@ async fn initial_peer_survives_phone_cache_loss_and_early_spoofed_winner() -> Re
             let fixture = fixture.clone();
             async move { fixture.inject(accept).await }
         });
+        // Preserve the initial-peer/cache-loss regression while rejecting the old characterization
+        // of a foreign identity as the winner. Only a peer-authenticated accept may select it.
+        let injection = if spoofed {
+            injection.await??;
+            None
+        } else {
+            Some(injection)
+        };
+        let expected = (!spoofed).then_some(&winner);
         tokio::time::timeout(Duration::from_secs(1), async {
             while fixture
                 .call_snapshot(&id)
                 .and_then(|session| session.answering_device)
                 .as_ref()
-                != Some(&winner)
+                != expected
             {
                 tokio::task::yield_now().await;
             }
@@ -304,8 +318,13 @@ async fn initial_peer_survives_phone_cache_loss_and_early_spoofed_winner() -> Re
         assert!(!starting.is_finished());
         offer.complete()?;
         let handle = starting.await??;
-        injection.await??;
-        assert_eq!(handle.peer_jid(), winner);
+        if let Some(injection) = injection {
+            injection.await??;
+        }
+        assert_eq!(
+            handle.peer_jid(),
+            expected.unwrap_or(fixture.peer()).clone()
+        );
         assert_eq!(handle.initial_peer_jid(), fixture.peer());
         assert_eq!(handle.clone().initial_peer_jid(), fixture.peer());
         assert!(
@@ -323,6 +342,54 @@ async fn initial_peer_survives_phone_cache_loss_and_early_spoofed_winner() -> Re
 }
 
 #[tokio::test]
+async fn cancelling_the_real_builder_reaps_its_pending_offer() -> Result<()> {
+    let fixture = CallFixture::new().await?;
+    let starting = start(&fixture);
+    let offer = fixture.next_offer().await?;
+    let stanza_id = offer
+        .stanza()
+        .as_node_ref()
+        .attrs()
+        .optional_string("id")
+        .unwrap()
+        .into_owned();
+    let id = offer
+        .stanza()
+        .as_node_ref()
+        .get_optional_child("offer")
+        .unwrap()
+        .attrs()
+        .optional_string("call-id")
+        .unwrap()
+        .into_owned();
+    assert!(fixture.call_snapshot(&id).is_some());
+    starting.abort();
+    assert!(
+        starting
+            .await
+            .err()
+            .expect("cancelled startup")
+            .is_cancelled()
+    );
+    assert!(fixture.call_snapshot(&id).is_none());
+    // NoiseSocket owns an already queued transport write independently of its caller.
+    // Its late success/ACK must not resurrect the cancelled generation.
+    offer.complete()?;
+    fixture
+        .inject(
+            NodeBuilder::new("ack")
+                .attr("class", "call")
+                .attr("type", "offer")
+                .attr("id", stanza_id)
+                .build(),
+        )
+        .await?;
+    assert!(fixture.call_snapshot(&id).is_none());
+    fixture.shutdown().await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn dropped_offer_refuses_send_and_dropped_fixture_reaps_a_real_handle() -> Result<()> {
     let fixture = CallFixture::new().await?;
     let first = start(&fixture);
@@ -335,7 +402,7 @@ async fn dropped_offer_refuses_send_and_dropped_fixture_reaps_a_real_handle() ->
     let client = fixture.client().clone();
     drop(fixture);
     tokio::time::timeout(Duration::from_secs(5), handle.wait_ended()).await?;
-    assert!(!client.is_connected());
+    assert!(!client.is_socket_connected());
     Ok(())
 }
 
@@ -390,7 +457,7 @@ async fn busy_sibling_keeps_ringing_but_late_nonbusy_reject_currently_ends_winne
 }
 
 #[tokio::test]
-async fn current_handler_accepts_an_unrung_device_as_first_winner() -> Result<()> {
+async fn direct_accept_rejects_a_foreign_user_as_first_winner() -> Result<()> {
     let fixture = CallFixture::new().await?;
     let handle = dormant(&fixture).await?;
     let uninvited = Jid::new("444444444444444", Server::Lid).with_device(7);
@@ -405,8 +472,8 @@ async fn current_handler_accepts_an_unrung_device_as_first_winner() -> Result<()
         .await?;
     assert_eq!(
         handle.peer_jid(),
-        uninvited,
-        "characterize the handler, do not invent authorization in the fixture"
+        *fixture.peer(),
+        "the production handler must reject a different user's answer"
     );
     fixture.shutdown().await?;
     Ok(())
@@ -464,16 +531,16 @@ async fn peer_video_queue_keeps_sender_state_and_upgrade_token_in_order() -> Res
         .inject(video_stanza(&sibling, VideoState::Stopped, 0))
         .await?;
 
-    let events = handle.events();
+    let mut events = handle.take_events().expect("first acquisition");
     let queued: Vec<_> = std::iter::from_fn(|| events.try_recv().ok()).collect();
     assert_eq!(
         queued.len(),
-        8,
-        "one source event and one legacy event per committed direct state"
+        4,
+        "exactly one identity-bearing event per committed direct state"
     );
     let observed: Vec<_> = queued
-        .chunks_exact(2)
-        .map(|pair| {
+        .iter()
+        .map(|event| {
             let CallEvent::PeerVideoStateChanged {
                 source,
                 call_creator,
@@ -481,20 +548,11 @@ async fn peer_video_queue_keeps_sender_state_and_upgrade_token_in_order() -> Res
                 orientation,
                 upgrade_token,
                 ..
-            } = &pair[0]
+            } = event
             else {
-                panic!("expected source-bearing event, got {:?}", pair[0]);
+                panic!("expected source-bearing event, got {event:?}");
             };
             assert_eq!(call_creator, &creator);
-            assert_eq!(
-                pair[1],
-                CallEvent::VideoStateChanged {
-                    state: *state,
-                    orientation: *orientation,
-                    upgrade_token: *upgrade_token,
-                },
-                "legacy construction remains source-compatible and tokens match exactly"
-            );
             (source.clone(), *state, *orientation, *upgrade_token)
         })
         .collect();
@@ -580,7 +638,7 @@ async fn peer_video_metadata_reports_routed_sender_and_supplied_creator_without_
             .build()
     };
     fixture.inject(video(VideoState::Stopped)).await?;
-    let events = handle.events();
+    let mut events = handle.take_events().expect("first acquisition");
     assert_eq!(
         events.try_recv()?,
         CallEvent::PeerVideoStateChanged {
@@ -591,18 +649,14 @@ async fn peer_video_metadata_reports_routed_sender_and_supplied_creator_without_
             upgrade_token: None,
         }
     );
-    assert_eq!(
-        events.try_recv()?,
-        CallEvent::VideoStateChanged {
-            state: VideoState::Stopped,
-            orientation: None,
-            upgrade_token: None,
-        }
+    assert!(
+        matches!(events.try_recv(), Err(async_channel::TryRecvError::Empty)),
+        "the committed notification must not have a compatibility companion"
     );
     fixture.inject(video(VideoState::Unknown(99))).await?;
     assert!(
-        events.is_empty(),
-        "an ignored transition must publish neither variant"
+        matches!(events.try_recv(), Err(async_channel::TryRecvError::Empty)),
+        "an ignored transition must not publish an event"
     );
     assert_eq!(handle.peer_jid(), winner);
     fixture.shutdown().await?;
